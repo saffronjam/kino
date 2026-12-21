@@ -1,0 +1,257 @@
+use super::*;
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Response, StatusCode},
+    routing::get,
+};
+use futures::TryStreamExt;
+use kino_media::{ffmpeg, probe::*};
+use kino_protocol::{Block, Command, Source};
+use std::path::Path;
+use tokio::{fs, io::AsyncReadExt, net::TcpListener};
+struct Proxy(tokio::task::JoinHandle<()>);
+impl Drop for Proxy {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+async fn proxy(client: Client, job: String, size: u64) -> Result<(Proxy, String)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let path = format!("/{}", secret());
+    let url = format!("http://{}{path}", listener.local_addr()?);
+    let app = Router::new().route(
+        &path,
+        get(move |h: HeaderMap| {
+            let mut rpc = client.clone();
+            let job = job.clone();
+            async move {
+                let mut status = 200;
+                let mut start = 0;
+                let mut end = size - 1;
+                if let Some(r) = h.get("range") {
+                    let (a, b) = r
+                        .to_str()
+                        .ok()
+                        .and_then(|s| s.strip_prefix("bytes="))
+                        .and_then(|s| s.split_once('-'))
+                        .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?;
+                    start = a.parse().map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?;
+                    end = end.min(b.parse().unwrap_or(end));
+                    if start > end {
+                        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+                    }
+                    status = 206;
+                }
+                let stream = rpc
+                    .read(Source { job, start, end })
+                    .await
+                    .map_err(|_| StatusCode::BAD_GATEWAY)?
+                    .into_inner()
+                    .map_ok(|b| b.data);
+                let mut res = Response::builder()
+                    .status(status)
+                    .header("accept-ranges", "bytes")
+                    .header("content-length", end - start + 1);
+                if status == 206 {
+                    res = res.header("content-range", format!("bytes {start}-{end}/{size}"));
+                }
+                Ok(res.body(Body::from_stream(stream)).unwrap())
+            }
+        }),
+    );
+    Ok((
+        Proxy(tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        })),
+        url,
+    ))
+}
+async fn upload(client: &mut Client, dir: &Path, job: &str, name: &str) -> Result<()> {
+    let mut f = fs::File::open(dir.join(name)).await?;
+    let (tx, rx) = mpsc::channel(4);
+    let job = job.to_string();
+    let name = name.to_string();
+    let writer = async move {
+        let mut buf = vec![0; 128 * 1024];
+        loop {
+            let n = f.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            tx.send(Block {
+                job: job.clone(),
+                name: name.clone(),
+                data: buf[..n].to_vec(),
+            })
+            .await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (written, res) = tokio::join!(writer, client.upload(ReceiverStream::new(rx)));
+    res?;
+    written.context("upload interrupted")?;
+    Ok(())
+}
+pub async fn run(
+    mut client: Client,
+    d: Device,
+    cmd: Command,
+    root: Option<PathBuf>,
+    window: watch::Receiver<f64>,
+    out: mpsc::Sender<Report>,
+) -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let mut c = ffmpeg();
+    c.current_dir(dir);
+    let _proxy;
+    let accelerated =
+        !cmd.hdr && !cmd.copy_video && d.hardware_scale && d.decode.contains(&cmd.decode);
+    device_input(&mut c, &d, accelerated);
+    c.args([
+        "-ss",
+        &cmd.offset.to_string(),
+        "-format_whitelist",
+        kino_media::FORMATS,
+    ]);
+    if let Some(root) = root {
+        let root = root.canonicalize()?;
+        let path = root.join(&cmd.source).canonicalize()?;
+        ensure!(
+            path.starts_with(&root) && path.is_file() && path.metadata()?.len() == cmd.size,
+            "Shared media mismatch"
+        );
+        c.args(["-protocol_whitelist", "file", "-i"]).arg(path);
+    } else {
+        let (task, url) = proxy(client.clone(), cmd.job.clone(), cmd.size).await?;
+        _proxy = task;
+        c.args(["-protocol_whitelist", "tcp,http", "-i", &url]);
+    }
+    c.args(["-map", &format!("0:{}", cmd.video_index)]);
+    if cmd.audio_index != u32::MAX {
+        c.args(["-map", &format!("0:{}", cmd.audio_index)]);
+    }
+    if cmd.copy_video {
+        c.args(["-c:v", "copy"]);
+    } else {
+        let mut filters = Vec::new();
+        if cmd.hdr {
+            filters.push(TONEMAP.to_string());
+        }
+        if accelerated {
+            filters.push(scaler(&d.kind, cmd.height));
+        } else {
+            filters.push(format!(
+                "scale=-2:{},format={}",
+                cmd.height,
+                if d.kind == "QSV" { "nv12" } else { "yuv420p" }
+            ));
+        }
+        c.args([
+            "-vf",
+            &filters.join(","),
+            "-force_key_frames",
+            "expr:gte(t,n_forced*4)",
+            "-b:v",
+            &format!("{}k", cmd.kbps),
+            "-maxrate",
+            &format!("{}k", cmd.kbps),
+            "-bufsize",
+            &format!("{}k", cmd.kbps * 2),
+        ]);
+        device_output(&mut c, &d, "h264");
+    }
+    if cmd.copy_audio {
+        c.args(["-c:a", "copy"]);
+    } else {
+        c.args(["-c:a", "aac", "-ac", "2", "-b:a", "160k"]);
+    }
+    c.args([
+        "-sn",
+        "-map_metadata",
+        "-1",
+        "-f",
+        "hls",
+        "-hls_time",
+        "4",
+        "-hls_segment_type",
+        "fmp4",
+        "-hls_flags",
+        "temp_file",
+        "-hls_playlist_type",
+        "event",
+        "-hls_segment_filename",
+        "part%d.m4s",
+        "index.m3u8",
+    ]);
+    let mut child = c.spawn()?;
+    let mut count = 0;
+    let mut last = String::new();
+    let mut stopped = false;
+    let mut tick = time::Instant::now();
+    let mut prev = 0.0;
+    loop {
+        time::sleep(Duration::from_millis(120)).await;
+        let status = child.try_wait()?;
+        if let Some(s) = status {
+            ensure!(s.success(), "FFmpeg exited with {s}");
+        }
+        if let Ok(index) = fs::read_to_string(dir.join("index.m3u8")).await {
+            let seconds = index
+                .lines()
+                .filter_map(|s| {
+                    s.strip_prefix("#EXTINF:")?
+                        .split(',')
+                        .next()?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .sum::<f64>();
+            let pause = seconds >= *window.borrow() && status.is_none();
+            if stopped != pause
+                && let Some(pid) = child.id()
+            {
+                // Pause the producer while the viewer is behind the encode window.
+                unsafe {
+                    libc::kill(
+                        pid as i32,
+                        if pause { libc::SIGSTOP } else { libc::SIGCONT },
+                    );
+                }
+                stopped = pause;
+                tick = time::Instant::now();
+            }
+            if index != last {
+                if count == 0 {
+                    upload(&mut client, dir, &cmd.job, "init.mp4").await?;
+                }
+                let total = index.lines().filter(|s| s.ends_with(".m4s")).count();
+                while count < total {
+                    let file = format!("part{count}.m4s");
+                    upload(&mut client, dir, &cmd.job, &file).await?;
+                    fs::remove_file(dir.join(file)).await?;
+                    count += 1;
+                }
+                fs::write(dir.join("published.m3u8"), &index).await?;
+                upload(&mut client, dir, &cmd.job, "published.m3u8").await?;
+                let speed = (seconds - prev) / tick.elapsed().as_secs_f64().max(0.01);
+                prev = seconds;
+                tick = time::Instant::now();
+                out.send(Report {
+                    job: cmd.job.clone(),
+                    state: "running".into(),
+                    seconds,
+                    speed,
+                    ..Default::default()
+                })
+                .await?;
+                last = index;
+            }
+        }
+        if status.is_some() {
+            ensure!(count > 0, "No segments produced");
+            return Ok(());
+        }
+    }
+}

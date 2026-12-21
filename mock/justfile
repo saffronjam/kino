@@ -1,0 +1,9 @@
+# Start the Kino preview on localhost.
+dev:
+    bun install --frozen-lockfile
+    bun run dev
+
+# Check types and build the static preview.
+build:
+    bun install --frozen-lockfile
+    bun run build

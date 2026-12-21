@@ -1,0 +1,5 @@
+*
+!.tools/bin/ffmpeg
+!.tools/bin/ffprobe
+!target/release/kino-server
+!target/release/kino-worker

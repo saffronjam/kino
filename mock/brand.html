@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kino · Brand studies</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; color:#f8f6fa; font-family:'DM Sans Variable',sans-serif; background:#141217; height:100dvh; display:flex; flex-direction:column }
+    iframe { display:block; width:100%; flex:1; min-height:0; border:0 }
+    aside { display:flex; justify-content:center; gap:clamp(20px,4vw,70px); align-items:center; padding:14px 2vw; background:#08080a; border-bottom:1px solid #ffffff25 }
+    button { font:inherit; border:1px solid transparent; background:none; color:inherit; cursor:pointer; padding:0 }
+    button:focus-visible { outline:2px solid white; outline-offset:3px }
+    #marks { display:grid; grid-template-columns:repeat(4,1fr); gap:8px }
+    #marks button { display:grid; justify-items:center; gap:6px; padding:11px 1.8vw 8px; border-radius:10px; background:#171719 }
+    #marks button:hover { background:#27272c }
+    #marks button[aria-pressed=true] { border-color:#a3a2aa; background:#242427 }
+    #marks small { font-size:12px; color:#b6b5ba }
+    #marks [aria-pressed=true] small {color:#fff}
+    .lockup { display:flex; align-items:center; gap:.21em; font-weight:710; font-size:26px; letter-spacing:-.055em; line-height:1 }
+    .lockup img { height:1em }
+    .classic {font-weight:840; letter-spacing:-.067em}
+    .palette {display:flex; flex-direction:column; gap:9px; min-width:172px}
+    #colors,output {display:flex; align-items:center; justify-content:space-between; gap:8px }
+    #colors button { background:var(--swatch); width:27px; height:27px; border-radius:50%; border:3px solid #08080a }
+    #colors button:is(:hover,[aria-pressed=true]) {box-shadow:0 0 0 1px var(--swatch)}
+    output {font-size:13px; padding:0 3px}
+    code {color:#b6b5ba; font-size:12px}
+    @media(max-width:800px){
+      aside {flex-direction:column; gap:12px; padding:10px 8px}
+      #marks {gap:5px; width:min(100%,520px)}
+      #marks button {padding:8px 0 6px}
+      #marks small {font-size:11px}
+      .lockup {font-size:clamp(17px,5vw,25px)}
+      .palette {flex-direction:row; width:min(100%,520px); justify-content:space-between}
+      output {flex-direction:column; gap:0; align-items:end; font-size:12px}
+      code {font-size:10px}
+    }
+  </style>
+</head>
+<body>
+  <aside aria-label="Kino brand comparison">
+    <div id="marks" role="group" aria-label="Logo and suggested accent"></div>
+    <div class="palette">
+      <div id="colors" role="group" aria-label="Change accent only"></div>
+      <output aria-live="polite"></output>
+    </div>
+  </aside>
+  <iframe title="Kino preview" src="/#home" allowfullscreen></iframe>
+  <script type="module">
+    import '@fontsource-variable/dm-sans/index.css'
+
+    const colors = {
+      saffron: '#FFC261',
+      iris: '#B5AEFF',
+      mint: '#85E1C1',
+      ivory: '#F6EDE0',
+      pink: '#FFB6D2',
+    }
+    const marks = {
+      mosaic: {
+        label: 'Mosaic', color: 'saffron',
+        path: `<path fill-rule="evenodd" d="M5 3H20Q24 3 24 7V33Q24 37 20 37H5Q1 37 1 33V7Q1 3 5 3ZM9 14.7V25.3Q9 27.1 10.6 26.1L19 21.1Q20.8 20 19 18.9L10.6 13.9Q9 12.9 9 14.7Z"/>
+           <rect x="27" y="3" width="12" height="14" rx="3.5"/>
+           <rect x="27" y="20" width="12" height="17" rx="3.5"/>`,
+      },
+      motion: {
+        label: 'Motion', color: 'iris',
+        path: `<ellipse cx="3" cy="20" rx="2.7" ry="17" opacity=".52"/>
+          <ellipse cx="13" cy="20" rx="5.3" ry="17" opacity=".76"/>
+          <ellipse cx="30.3" cy="20" rx="9.7" ry="17"/>`,
+      },
+      type: {
+        label: 'Wordmark', color: 'mint',
+        path: `<path fill="#fff" d="M1 3h8v19l9-11h9.6L16.7 23.4 28 37h-10L9 25.3V37H1ZM29 11h8v26h-8ZM41 11h7.6v3.7C53.6 7 68 9 68 21.2V37h-8V22.3c0-7.3-11-6.7-11 1V37h-8Z"/>
+          <circle cx="33" cy="4.7" r="4.4"/>
+          <path fill-rule="evenodd" d="M84.8 10a14 14 0 1 0 0 28 14 14 0 0 0 0-28ZM81 18.6v10.8q0 1.7 1.5.8l9-5.3q1.6-.9 0-1.8l-9-5.3q-1.5-.9-1.5.8Z"/>`,
+      },
+      classic: { label: 'Original', color: 'pink' },
+    }
+    const frame = document.querySelector('iframe')
+    const original = await fetch('/mark.svg').then(response => response.text())
+    function logo(id, hex) {
+      const {path} = marks[id]
+      const svg = path
+        ? `<svg xmlns="http://www.w3.org/2000/svg" fill="${hex}" viewBox="0 0 ${id === 'type' ? 100 : 40} 40">${path}</svg>`
+        : original.replace(/fill="[^"]+"/, 'fill="' + hex + '"')
+      return 'data:image/svg+xml,' + encodeURIComponent(svg)
+    }
+
+    const buttons = document.querySelector('#marks')
+    const swatches = document.querySelector('#colors')
+    for (const [id, mark] of Object.entries(marks)) {
+      const button = document.createElement('button')
+      button.value = id
+      button.innerHTML = `<span class="lockup ${id}"><img alt="" src="${logo(id, colors[mark.color])}">${id === 'type' ? '' : 'Kino'}</span><small>${mark.label}</small>`
+      button.onclick = () => select(id, mark.color)
+      buttons.append(button)
+    }
+    for (const [name, hex] of Object.entries(colors)) {
+      const button = document.createElement('button')
+      button.value = name
+      button.style.setProperty('--swatch', hex)
+      button.title = name[0].toUpperCase() + name.slice(1)
+      button.setAttribute('aria-label', button.title)
+      button.onclick = () => select(current, name)
+      swatches.append(button)
+    }
+    let current, accent
+    function select(id, name) {
+      current = Object.hasOwn(marks,id) ? id : 'mosaic'
+      accent = Object.hasOwn(colors,name) ? name : marks[current].color
+      history.replaceState(null, '', '#' + current + '/' + accent)
+      for (const b of buttons.children) b.setAttribute('aria-pressed', b.value === current)
+      for (const b of swatches.children) b.setAttribute('aria-pressed', b.value === accent)
+      document.querySelector('output').innerHTML = `${accent[0].toUpperCase()+accent.slice(1)}<code>${colors[accent]}</code>`
+      preview()
+    }
+    function preview() {
+      const doc = frame.contentDocument
+      if (!doc?.head) return
+      const style = doc.querySelector('#brand-preview') ?? doc.createElement('style')
+      style.id = 'brand-preview'
+      style.textContent = `
+        :root {--accent:${colors[accent]} !important; --accent-hover:color-mix(in srgb,var(--accent),white 28%) !important}
+        .brand img {content:url("${logo(current, colors[accent])}"); width:auto!important; height:1em}
+        ${current === 'classic' ? '' : '.brand {font-weight:710!important; letter-spacing:-.055em!important; gap:.21em!important}'}
+        ${current === 'type' ? '.brand {display:block!important; width:2.52em; height:1em; overflow:hidden; padding:0!important} .brand img{margin-left:0!important} .admin .brand{margin-left:28px}' : ''}
+        .toggle[aria-checked=true] .toggle-track {background:color-mix(in srgb,var(--accent) 50%,#111)!important}
+      `
+      doc.head.append(style)
+    }
+    const read = () => select(...location.hash.slice(1).split('/'))
+    frame.addEventListener('load', preview)
+    window.addEventListener('hashchange',read)
+    read()
+  </script>
+</body>
+</html>

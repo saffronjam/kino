@@ -1,0 +1,186 @@
+use super::*;
+use axum::response::sse::{Event, Sse};
+use kino_protocol::{Command, command::Action};
+use std::convert::Infallible;
+pub async fn events(State(a): State<App>, h: HeaderMap) -> Result<Response> {
+    auth::user(&a, &h).await?.require_admin()?;
+    let events = async_stream::stream! {
+        loop {
+            if !auth::user(&a, &h).await.is_ok_and(|u| u.admin) { break; }
+            let mut snapshot = {
+                let pool = a.pool.lock().await;
+                let workers:Value = pool.workers.iter().map(|(id,w)| (
+                    id.clone(), json!({"inventory":w.inventory,"usage":w.usage,"last":w.last})
+                )).collect();
+                json!({"time":now(),"workers":workers,"sessions":pool.sessions.values().collect::<Vec<_>>()})
+            };
+            snapshot["server"] = json!(&*a.usage.read().await);
+            snapshot["job"] = json!(&*a.library.jobs.lock().await);
+            yield Ok::<_,Infallible>(Event::default().data(snapshot.to_string()));
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    Ok(Sse::new(events).into_response())
+}
+pub async fn action(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::user(&a, &h).await?;
+    user.require_admin()?;
+    let key = field(&v, "id");
+    let op = field(&v, "action");
+    match op {
+        "worker" | "invite" | "recover" => {
+            let target = if op == "recover" { key } else { "" };
+            let token = auth::ticket(&a.db, op, target).await?;
+            let link = if op == "worker" {
+                token
+            } else {
+                format!("{}/#{op}/{token}", a.origin)
+            };
+            return Ok(Json(json!({"link":link})));
+        }
+        "cancel" => {
+            sqlx::query("DELETE FROM tickets WHERE id=?")
+                .bind(key)
+                .execute(&a.db)
+                .await?;
+        }
+        "role" | "suspend" => {
+            require(key != user.id, "You cannot change your own access")?;
+            let mut tx = a.db.begin().await?;
+            let query = if op == "role" {
+                "UPDATE users SET admin=NOT admin WHERE id=?"
+            } else {
+                "UPDATE users SET suspended=NOT suspended WHERE id=?"
+            };
+            sqlx::query(query).bind(key).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM sessions WHERE user=?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM tickets WHERE target=?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+        }
+        "policy" => {
+            let p: Policy = serde_json::from_value(v["value"].clone())?;
+            require(
+                (1..=64).contains(&p.limit)
+                    && p.devices.values().all(|d| (1..=64).contains(&d.limit)),
+                "Capacity must be between 1 and 64",
+            )?;
+            sqlx::query("UPDATE workers SET policy=? WHERE id=? AND revoked=0")
+                .bind(serde_json::to_string(&p)?)
+                .bind(key)
+                .execute(&a.db)
+                .await?;
+            if let Some(w) = a.pool.lock().await.workers.get_mut(key) {
+                w.policy = p;
+            }
+        }
+        "probe" => {
+            let pool = a.pool.lock().await;
+            let w = pool.workers.get(key).ok_or(Error::Bad("Worker offline"))?;
+            require(
+                !pool.sessions.values().any(|s| s.worker == key),
+                "Wait for playback to finish",
+            )?;
+            w.send
+                .try_send(Ok(Command {
+                    action: Action::Probe.into(),
+                    ..Default::default()
+                }))
+                .map_err(|_| Error::Bad("Worker busy"))?;
+        }
+        "revoke" => {
+            sqlx::query("UPDATE workers SET revoked=1 WHERE id=?")
+                .bind(key)
+                .execute(&a.db)
+                .await?;
+            a.pool.lock().await.disconnect(key);
+        }
+        "settings" => {
+            let cfg: Settings = serde_json::from_value(v["value"].clone())?;
+            require(
+                (1..=64).contains(&cfg.streams)
+                    && (12..=300).contains(&cfg.ahead)
+                    && (1..=1440).contains(&cfg.scan_minutes)
+                    && ["en", "sv"].contains(&cfg.language.as_str())
+                    && cfg.order.len() == 3
+                    && Settings::default()
+                        .order
+                        .iter()
+                        .all(|e| cfg.order.contains(e)),
+                "Invalid settings",
+            )?;
+            sqlx::query("INSERT OR REPLACE INTO config VALUES('settings',?)")
+                .bind(serde_json::to_string(&cfg)?)
+                .execute(&a.db)
+                .await?;
+            *a.settings.write().await = cfg;
+        }
+        "scan" | "refresh" => {
+            if op == "refresh" {
+                a.library
+                    .refresh
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            a.library.scan.notify_one();
+        }
+        "pause" => {
+            let mut job = a.library.jobs.lock().await;
+            job.paused = !job.paused;
+        }
+        "resolve" => {
+            let info: String = sqlx::query_scalar("SELECT info FROM media WHERE id=?")
+                .bind(key)
+                .fetch_one(&a.db)
+                .await?;
+            let mut m: kino_media::Media = serde_json::from_str(&info)?;
+            require(m.duration > 0., "Cannot identify unreadable video")?;
+            let title = field(&v, "title").trim();
+            require(!title.is_empty() && title.len() < 300, "Invalid title")?;
+            m.title = title.into();
+            m.identified = true;
+            m.year = v["year"].as_u64().map(|y| y as u32);
+            m.issue.clear();
+            library::update(&a, key, &m).await?;
+        }
+        "credential" => {
+            providers::set(&a, key, field(&v, "value")).await?;
+        }
+        "test" => {
+            require(providers::KEYS[..2].contains(&key), "Unknown provider")?;
+            providers::test(&a, key).await?;
+            return Ok(Json(json!({})));
+        }
+        "" => {}
+        _ => return Err(Error::Bad("Unknown operation")),
+    }
+    let users: Vec<(String, String, bool, bool)> =
+        sqlx::query_as("SELECT id,name,admin,suspended FROM users ORDER BY name")
+            .fetch_all(&a.db)
+            .await?;
+    let tickets: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT id,kind,expires FROM tickets WHERE expires>unixepoch()")
+            .fetch_all(&a.db)
+            .await?;
+    let review:Vec<(String,String,String,bool)>=sqlx::query_as("SELECT id,path,info,available FROM media WHERE available=0 OR json_extract(info,'$.issue')!=''").fetch_all(&a.db).await?;
+    let rows: Vec<(String, String, String, String, i64)> =
+        sqlx::query_as("SELECT id,name,inventory,policy,expires FROM workers WHERE revoked=0")
+            .fetch_all(&a.db)
+            .await?;
+    let mut workers = Vec::new();
+    for (id, name, inv, p, expiry) in rows {
+        workers.push(json!({"id":id,"name":name,"inventory":serde_json::from_str::<Value>(&inv)?,"policy":serde_json::from_str::<Policy>(&p)?,"expires":expiry}));
+    }
+    let integrations = providers::status(&a).await;
+    Ok(Json(
+        json!({"users":users,"workers":workers,"tickets":tickets,"integrations":integrations,"review":review,"settings":&*a.settings.read().await,"media":a.media}),
+    ))
+}

@@ -1,0 +1,65 @@
+.sim-trigger {color:var(--muted); position:relative}
+.sim-trigger.active,.sim-trigger:hover,.sim-heading>svg {color:var(--accent)}
+.sim-trigger.active::after {content:""; position:absolute; width:6px; height:6px; right:6px; top:6px; border-radius:50%; background:currentColor}
+.play-header .sim-trigger {margin-left:auto; background:#08090b85; color:white}
+.play-header .sim-trigger.active {color:var(--accent)}
+.sim-drawer {margin:0 0 0 auto; padding:0; border:0; border-left:1px solid var(--hair); width:min(400px,100vw); max-width:none; height:100dvh; max-height:none; background:#141518; color:var(--ink); --line:var(--hair); --surface:var(--bg); box-shadow:-8px 0 48px #0005}
+.sim-drawer::backdrop {background:#08090b80}
+.sim-drawer>div {display:flex; flex-direction:column; padding:0 22px; min-height:100%}
+.sim-heading,.sim-machine,.sim-bottom {display:flex; align-items:center; gap:10px; padding:18px 0; border-bottom:1px solid var(--hair)}
+.sim-heading h2 {font-size:21px; margin-right:auto}
+.sim-heading kbd {border:1px solid #ffffff30; border-radius:5px; font:500 12px monospace; color:var(--muted); padding:3px 6px}
+.sim-heading .icon-btn {margin-right:-8px}
+.sim-machine {justify-content:space-between; font-size:14px; padding:20px 0}
+.sim-machine .choice {min-width:145px}
+.sim-machine small {font-size:13px; margin-top:4px}
+.sim-drawer h3 {font-size:15px; margin:23px 0 11px}
+.sim-drawer .switcher button {flex:1; padding-inline:6px; font-size:13px}
+.sim-list {margin:12px -6px 20px}
+.sim-list small {margin:17px 9px 5px; font-size:12px; font-weight:550}
+.sim-list button {border-radius:7px; padding:9px 10px; width:100%; justify-content:space-between; font-size:14px; color:#e4e6ed}
+.sim-list button:hover {background:#ffffff0b}
+.sim-list button[aria-pressed=true] {color:var(--accent); background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.sim-bottom {background:#141518; position:sticky; bottom:0; border-top:1px solid var(--hair); margin-top:auto}
+.sim-bottom button {flex:1; font-size:14px; height:38px}
+.library-state,.play-state {display:flex; justify-content:center; flex-direction:column; align-items:center; gap:14px; text-align:center}
+.library-state {min-height:90dvh; padding:80px var(--gutter)}
+.library-state>svg,.play-state>svg {color:var(--accent); width:34px; height:34px}
+.library-state p,.play-state p {color:#c6c8cf; max-width:42ch}
+.library-state .button,.play-state .button,.file-unavailable .button {height:44px; margin-top:8px; font-size:15px}
+.skeleton i {display:block; background:linear-gradient(110deg,#191a1e 35%,#242529 50%,#191a1e 65%); background-size:250% 100%; animation:shimmer 2s linear infinite; border-radius:9px}
+.skeleton>div>i {width:23%; height:24px; margin-bottom:22px}
+.skeleton .mosaic-grid {margin-bottom:38px}
+.skeleton .skeleton-title {padding-top:10vh}
+.skeleton .skeleton-title i:first-child {height:80px; width:35%}
+.skeleton .skeleton-title i:nth-child(3) {height:80px; width:50%}
+@keyframes shimmer {to{background-position:-250% 0}}
+.search-results p button {color:var(--accent)}
+.search-results p svg {vertical-align:middle}
+.file-unavailable {border-left:2px solid var(--warning); padding-left:16px}
+.file-unavailable small {margin:6px 0}
+.play-state {position:absolute; inset:0; background:#07080be0; padding:24px; overflow:auto; z-index:3}
+.play-state.loading {background:#090a0d70; pointer-events:none}
+.play-state h2 {font-size:clamp(23px,2vw,32px)}
+.play-state .actions {flex-wrap:wrap; justify-content:center}
+.player .play-header {z-index:4}
+.play-warning {position:absolute; left:var(--pad); top:calc(var(--pad) + 72px); max-width:min(440px,92vw); display:flex; align-items:start; gap:12px; padding:16px; background:#141518f7; border:1px solid #ffffff20; border-radius:10px; box-shadow:0 6px 28px #0005; font-size:15px; z-index:2}
+.play-warning>svg,.play-warning div button {color:var(--warning)}
+.play-warning small {margin-top:4px; color:#c6c8cf; font-size:14px}
+.play-warning div button {margin-top:10px; font-weight:570; font-size:14px}
+.play-warning>button {margin-left:auto; padding:3px}
+.player .popup {z-index:5}
+@media(max-width:720px){
+  .sim-drawer>div {padding-inline:16px}
+  .sim-machine .choice {min-width:128px}
+  .play-warning {top:96px}
+  .play-state {font-size:14px; gap:10px}
+  .play-state .actions {gap:6px}
+  .play-state .button {font-size:14px}
+}
+@media(max-height:500px){
+  .play-state {padding-top:68px; gap:6px}
+  .play-state>svg {height:24px; width:24px}
+  .play-state .button {height:35px}
+  .play-warning {top:78px}
+}

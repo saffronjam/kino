@@ -1,0 +1,411 @@
+use super::*;
+use kino_media::{Media, ffmpeg, input, inspect, naming, run};
+use notify::{RecursiveMode, Watcher};
+use serde::Serialize;
+use std::collections::HashMap;
+use tokio::{
+    fs,
+    sync::{Mutex, Notify},
+    time,
+};
+use walkdir::WalkDir;
+
+#[derive(Default, Serialize)]
+pub struct Jobs {
+    pub running: bool,
+    pub paused: bool,
+    pub stage: String,
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+    pub error: String,
+}
+#[derive(Default)]
+pub struct Library {
+    pub jobs: Mutex<Jobs>,
+    pub scan: Notify,
+    pub refresh: std::sync::atomic::AtomicBool,
+}
+pub async fn watch(a: App) {
+    let trigger = a.clone();
+    let mut watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        if let Ok(e) = ev
+            && !e.kind.is_access()
+        {
+            trigger.library.scan.notify_one();
+        }
+    })
+    .ok();
+    if let Some(w) = &mut watcher
+        && let Err(e) = w.watch(&a.media, RecursiveMode::Recursive)
+    {
+        tracing::warn!("Watcher unavailable: {e}");
+    }
+    loop {
+        let refresh = a
+            .library
+            .refresh
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        *a.library.jobs.lock().await = Jobs {
+            running: true,
+            stage: "Scan library".into(),
+            ..Default::default()
+        };
+        let result = scan(&a, refresh).await;
+        {
+            let mut job = a.library.jobs.lock().await;
+            job.running = false;
+            job.current.clear();
+            job.stage = "Idle".into();
+            if let Err(e) = result {
+                job.error = e.to_string();
+                tracing::warn!("{e}");
+            }
+        }
+        let seconds = a.settings.read().await.scan_minutes.max(1) * 60;
+        tokio::select! {_=time::sleep(Duration::from_secs(seconds as u64))=>{},_=a.library.scan.notified()=>time::sleep(Duration::from_secs(2)).await}
+    }
+}
+async fn stage(a: &App, label: &str, i: usize, path: &str) {
+    loop {
+        let mut job = a.library.jobs.lock().await;
+        job.stage = label.into();
+        job.done = i;
+        job.current = path.into();
+        if !job.paused {
+            return;
+        }
+        drop(job);
+        time::sleep(Duration::from_millis(300)).await;
+    }
+}
+fn stamp(path: &Path) -> String {
+    let Ok(m) = path.metadata() else {
+        return String::new();
+    };
+    format!("{}-{:?}", m.len(), m.modified().ok())
+}
+type Files = HashMap<String, Vec<PathBuf>>;
+fn discover(root: PathBuf) -> anyhow::Result<(Vec<String>, Files)> {
+    let mut paths = Vec::new();
+    let mut sidecars: Files = HashMap::new();
+    for entry in WalkDir::new(&root)
+        .into_iter()
+        .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.') || e.depth() == 0)
+    {
+        let e = entry?;
+        if !e.file_type().is_file() {
+            continue;
+        }
+        let path = e.path();
+        let ext = path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        match ext.as_str() {
+            "mkv" | "mp4" | "webm" | "m4v" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts"
+            | "ogv" => paths.push(
+                path.strip_prefix(&root)?
+                    .to_str()
+                    .context("Non-UTF8 media path")?
+                    .to_owned(),
+            ),
+            "vtt" | "srt" | "jpg" | "jpeg" => {
+                let parent = path.parent().unwrap().display().to_string();
+                sidecars.entry(parent).or_default().push(path.into());
+            }
+            _ => {}
+        }
+    }
+    paths.sort();
+    for subs in sidecars.values_mut() {
+        subs.sort();
+    }
+    Ok((paths, sidecars))
+}
+async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
+    let root = a.media.clone();
+    let (paths, files) = tokio::task::spawn_blocking(move || discover(root)).await??;
+    let rows: Vec<(String, String, String, String)> =
+        sqlx::query_as("SELECT path,id,stamp,info FROM media")
+            .fetch_all(&a.db)
+            .await?;
+    let mut old: HashMap<_, _> = rows
+        .into_iter()
+        .map(|(p, id, stamp, info)| (p, (id, stamp, info)))
+        .collect();
+    let total = paths.len();
+    a.library.jobs.lock().await.total = total;
+    let mut work = Vec::new();
+    for (i, p) in paths.iter().enumerate() {
+        stage(a, "Scan library", i, p).await;
+        let path = stream::source(a, p).await?;
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        let extras: Vec<_> = files
+            .get(&path.parent().unwrap().display().to_string())
+            .into_iter()
+            .flatten()
+            .filter(|s| {
+                s.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("{stem}."))
+            })
+            .collect();
+        let version = digest(&format!(
+            "{}{:?}",
+            stamp(&path),
+            extras.iter().map(|s| (s, stamp(s))).collect::<Vec<_>>()
+        ));
+        let (uid, last, info) = old
+            .remove(p)
+            .unwrap_or_else(|| (id(), String::new(), String::new()));
+        let dir = a.dir.join("assets").join(&uid);
+        fs::create_dir_all(&dir).await?;
+        let current: Option<Media> = serde_json::from_str(&info).ok();
+        if version == last
+            && !refresh
+            && current.as_ref().is_some_and(|m| m.duration == 0. || m.art)
+        {
+            sqlx::query("UPDATE media SET available=1 WHERE id=? AND available=0")
+                .bind(uid)
+                .execute(&a.db)
+                .await?;
+            continue;
+        }
+        let mut m = match inspect(&path).await {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::warn!("{p}: {e}");
+                let mut m = naming(&path);
+                m.issue = "Cannot read video or duration".into();
+                m
+            }
+        };
+        if let Some(previous) = current.filter(|old| old.identified && m.duration > 0.0) {
+            m.title = previous.title;
+            m.year = previous.year;
+            m.identified = true;
+            m.issue.clear();
+        }
+        for s in extras {
+            let sub =
+                stream::source(a, s.strip_prefix(&a.media)?.to_str().unwrap_or_default()).await?;
+            let ext = sub
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            if ext.starts_with('j') {
+                if sub.metadata()?.len() < 16_000_000 {
+                    fs::copy(sub, dir.join("cover.jpg")).await?;
+                    m.art = true;
+                }
+                continue;
+            }
+            let lang = sub.file_stem().unwrap().to_string_lossy();
+            let lang = lang
+                .strip_prefix(&stem)
+                .unwrap_or_default()
+                .trim_matches('.');
+            let lang = if lang.is_empty() { "Default" } else { lang };
+            convert(&sub, &dir, &mut m, lang).await;
+        }
+        save(a, &uid, p, &version, &m, path.metadata()?.len()).await?;
+        if m.duration > 0. {
+            work.push((uid, path, dir, m));
+        }
+    }
+    if !a.media.is_dir() {
+        anyhow::bail!("Media mount is missing");
+    }
+    for (_, (uid, _, _)) in old {
+        sqlx::query("UPDATE media SET available=0 WHERE id=?")
+            .bind(uid)
+            .execute(&a.db)
+            .await?;
+    }
+    let cfg = a.settings.read().await.clone();
+    let mut previews = Vec::new();
+    let count = work.len();
+    a.library.jobs.lock().await.total = count;
+    for (i, (uid, path, dir, mut m)) in work.into_iter().enumerate() {
+        let label = path.strip_prefix(&a.media)?.display().to_string();
+        stage(a, "Match metadata", i, &label).await;
+        if providers::metadata(a, &mut m, &dir).await.is_err() {
+            m.issue = "Metadata lookup failed".into();
+        }
+        if !m.art {
+            stage(a, "Extract cover", i, &label).await;
+            let mut c = ffmpeg();
+            c.args(["-ss", &(m.duration * 0.2).min(300.).to_string()]);
+            input(&mut c, &path);
+            c.args([
+                "-map",
+                &format!("0:{}", m.video_index),
+                "-vf",
+                "scale=1280:-2",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "3",
+                "-update",
+                "1",
+            ])
+            .arg(dir.join("cover.jpg"));
+            m.art = run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists();
+        }
+        update(a, &uid, &m).await?;
+        if !m.embedded.is_empty() {
+            stage(a, "Extract subtitle tracks", i, &label).await;
+            let mut c = ffmpeg();
+            input(&mut c, &path);
+            for (index, t) in m.embedded.iter().enumerate() {
+                c.args(["-map", &format!("0:{}", t.index), "-c:s", "webvtt"])
+                    .arg(dir.join(format!("sub{}.vtt", m.subtitles.len() + index)));
+            }
+            if run(&mut c, 900).await.is_ok() {
+                for t in &m.embedded {
+                    let lang = match t.language.as_str() {
+                        "eng" => "en",
+                        "swe" => "sv",
+                        "" | "und" => "Embedded",
+                        x => x,
+                    };
+                    m.subtitles.push(format!("{lang} · track {}", t.index));
+                }
+            }
+        }
+        if cfg.subtitles && !m.subtitles.iter().any(|s| s.starts_with(&cfg.language)) {
+            stage(a, "Find subtitles", i, &label).await;
+            let remote = dir.join(format!("remote-{}.srt", cfg.language));
+            if remote.exists()
+                || providers::subtitle(a, &m, &cfg.language, &dir)
+                    .await
+                    .unwrap_or_default()
+            {
+                convert(&remote, &dir, &mut m, &cfg.language).await;
+            } else if m.issue.is_empty() {
+                m.issue = format!("No {} subtitles found", cfg.language);
+            }
+        }
+        update(a, &uid, &m).await?;
+        if cfg.previews {
+            previews.push((uid, path, dir, m, label));
+        }
+    }
+    a.library.jobs.lock().await.total = previews.len();
+    for (i, (uid, path, dir, mut m, label)) in previews.into_iter().enumerate() {
+        stage(a, "Generate seek previews", i, &label).await;
+        let mut c = ffmpeg();
+        input(&mut c, &path);
+        c.args(["-map",&format!("0:{}",m.video_index),"-vf","fps=1/10:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x10","-q:v","4"]).arg(dir.join("sheet%d.jpg"));
+        if run(&mut c, 7200).await.is_ok() {
+            while dir.join(format!("sheet{}.jpg", m.sheets + 1)).exists() {
+                m.sheets += 1;
+            }
+        }
+        update(a, &uid, &m).await?;
+    }
+    let mut job = a.library.jobs.lock().await;
+    job.total = total;
+    job.done = total;
+    Ok(())
+}
+async fn convert(path: &Path, dir: &Path, m: &mut Media, label: &str) {
+    let mut c = ffmpeg();
+    c.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "srt,webvtt",
+        "-i",
+    ])
+    .arg(path)
+    .arg(dir.join(format!("sub{}.vtt", m.subtitles.len())));
+    if run(&mut c, 12).await.is_ok() {
+        m.subtitles.push(label.into());
+    }
+}
+async fn save(
+    a: &App,
+    uid: &str,
+    path: &str,
+    stamp: &str,
+    m: &Media,
+    size: u64,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO media VALUES(?,?,?,?,?,unixepoch(),1)
+        ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,size=excluded.size,info=excluded.info,available=1"
+    ).bind(uid).bind(path).bind(stamp).bind(size as i64).bind(serde_json::to_string(m)?).execute(&a.db).await?;
+    Ok(())
+}
+pub async fn update(a: &App, uid: &str, m: &Media) -> anyhow::Result<()> {
+    sqlx::query("UPDATE media SET info=CASE
+        WHEN json_extract(info,'$.identified')=1 AND json_extract(?1,'$.identified')=0
+        THEN json_set(?1,'$.title',json_extract(info,'$.title'),'$.year',json_extract(info,'$.year'),'$.identified',json('true'),'$.issue','')
+        ELSE ?1 END WHERE id=?2")
+        .bind(serde_json::to_string(m)?)
+        .bind(uid)
+        .execute(&a.db)
+        .await?;
+    Ok(())
+}
+pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
+    let u = auth::user(&a, &h).await?;
+    let rows: Vec<(String, String, i64, f64, i64)> = sqlx::query_as(
+        "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0)
+         FROM media LEFT JOIN progress ON media.id=progress.media AND progress.user=?
+         WHERE available=1 ORDER BY added DESC,media.rowid DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&a.db)
+    .await?;
+    let mut items = Vec::new();
+    for (uid, info, added, pos, updated) in rows {
+        let mut m: Value = serde_json::from_str(&info)?;
+        if m["duration"] == 0.0 {
+            continue;
+        }
+        m["id"] = json!(uid);
+        m["added"] = json!(added);
+        m["position"] = json!(pos);
+        m["updated"] = json!(updated);
+        items.push(m);
+    }
+    Ok(Json(
+        json!({"items":items,"busy":a.library.jobs.lock().await.running}),
+    ))
+}
+pub async fn asset(
+    State(a): State<App>,
+    Param((uid, file)): Param<(String, String)>,
+    h: HeaderMap,
+) -> Result<Response> {
+    auth::user(&a, &h).await?;
+    let valid = uuid::Uuid::parse_str(&uid).is_ok()
+        && (file == "cover.jpg"
+            || [("sheet", ".jpg"), ("sub", ".vtt")].iter().any(|(s, e)| {
+                file.strip_prefix(s)
+                    .and_then(|x| x.strip_suffix(e))
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+            }));
+    require(valid, "Unknown asset")?;
+    let Ok(bytes) = fs::read(a.dir.join("assets").join(uid).join(&file)).await else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok((
+        [(
+            "content-type",
+            if file.ends_with("vtt") {
+                "text/vtt"
+            } else {
+                "image/jpeg"
+            },
+        )],
+        bytes,
+    )
+        .into_response())
+}

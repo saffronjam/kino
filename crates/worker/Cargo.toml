@@ -1,0 +1,27 @@
+[package]
+name = "kino-worker"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+futures.workspace = true
+kino-core.workspace = true
+kino-media.workspace = true
+kino-protocol.workspace = true
+libc.workspace = true
+openssl.workspace = true
+reqwest.workspace = true
+rpassword.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true

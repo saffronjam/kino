@@ -1,0 +1,24 @@
+{
+  "name": "kino-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "build": "bun -e \"import {rmSync} from 'node:fs'; rmSync('dist', {recursive:true,force:true})\" && bun build ./index.html --outdir=dist --minify --target=browser",
+    "dev": "bun --hot dev.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "5.2.8",
+    "lucide-react": "0.562.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "hls.js": "^1.6.15",
+    "@simplewebauthn/browser": "^13.2.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@playwright/test": "^1.58.0"
+  }
+}

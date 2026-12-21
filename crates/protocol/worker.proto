@@ -1,0 +1,41 @@
+syntax = "proto3";
+package kino.v1;
+service Scheduler {
+  rpc Channel(stream Report) returns (stream Command);
+  rpc Read(Source) returns (stream Block);
+  rpc Upload(stream Block) returns (Ack);
+  rpc Renew(Csr) returns (Renewal);
+}
+message Report {
+  string worker = 1;
+  string inventory_json = 2;
+  string usage_json = 3;
+  string job = 4;
+  string state = 5;
+  string detail = 6;
+  double seconds = 7;
+  double speed = 8;
+}
+message Command {
+  enum Action { START = 0; CANCEL = 1; WINDOW = 2; PROBE = 3; }
+  Action action = 1;
+  string job = 2;
+  string source = 3; // relative path when a shared root is mounted
+  uint64 size = 4;
+  string device = 5;
+  uint32 height = 6;
+  uint32 kbps = 7;
+  double offset = 8;
+  double until = 9;
+  uint32 audio_index = 10;
+  bool copy_audio = 11;
+  bool hdr = 12;
+  bool copy_video = 13;
+  string decode = 14;
+  uint32 video_index = 15;
+}
+message Source {string job=1; uint64 start=2; uint64 end=3;}
+message Block {string job=1; string name=2; bytes data=3;}
+message Ack {}
+message Csr {string pem=1;}
+message Renewal {string credentials_json=1;}

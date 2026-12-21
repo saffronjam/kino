@@ -1,0 +1,10 @@
+/.tools/
+/.kino/
+/target/
+/web/node_modules/
+/web/dist/
+.env*
+*.key
+*.pem
+/playwright-report/
+/test-results/
