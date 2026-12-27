@@ -1,0 +1,76 @@
+# Kino
+
+Kino is a browser player for a private media library. The server owns the catalog, accounts, playback decisions and browser traffic. Workers run FFmpeg for individual playback jobs. Source files are read-only.
+
+## Run locally
+
+Use Linux x86-64, a current stable Rust toolchain with rustfmt and Clippy, OpenSSL development headers, pkg-config, Bun 1.5, Bash, curl, xz and a recent just with recipe flags. Run commands from the repository root.
+
+1. Run `just setup` to install locked dependencies and the pinned FFmpeg tools. Run `just doctor` to check the toolchain and probe local devices.
+2. Run `just dev` for the default library at `.kino/media/` or `just dev --media PATH` for an existing library. Use a directory separate from server state.
+3. In a second terminal run `just bootstrap` once. Open the private link on the same origin, choose a username and create a discoverable passkey. Subsequent sign-ins only need the passkey.
+4. Open **Profile → Administration → Workers** and enable each permitted device, including software if wanted. Use **Compatibility** to limit codecs. Direct playback works without a worker.
+5. Invite viewers under **Users**. `just recover USERNAME` issues a one-use link to replace that account's passkeys and close existing sessions. Keep all setup, recovery and enrollment links private.
+
+The default dev origin is `http://localhost:3000`. Bun serves the UI and forwards API traffic to the loopback server on port 8080. The worker connects to port 7443. Restart the dev stack after Rust changes. Run `just` to see all commands.
+
+## Media and playback
+
+Use the title and year in movie filenames and the series title, first release year, season and episode in episode filenames. For example, with the default media root use
+
+- `.kino/media/Movies/Summer (2026)/Summer (2026).mp4`
+- `.kino/media/Movies/Summer (2026)/Summer (2026).sv.srt`
+- `.kino/media/Movies/Summer (2026)/Summer (2026).jpg`
+- `.kino/media/Series/Island (2024)/Season 01/Island (2024) S01E03.mkv`
+
+The server scans at startup, watches for changes and periodically rescans. It imports SRT and WebVTT sidecars, extracts embedded text tracks and generates a cover when needed. Seek previews use 160 × 90 frames at ten-second intervals in sheets of 100. Check **Library jobs** for progress and **Review queue** for unmatched or missing files.
+
+The browser reports its capabilities. Auto selects an available format at playback start. Direct play serves byte ranges. Workers can repackage tracks, convert audio or encode H.264 at a selected size. Workers read assigned ranges through gRPC or use a matching read-only `KINO_SHARED_MEDIA` root. They return fragmented MP4 segments to the server. **Activity** shows the processing path and bytes transferred. **Performance** collects samples while Administration is open.
+
+## Source map
+
+`Cargo.toml` defines a Rust workspace under `crates/`. Only the server and worker are executables. They share the other three crates so both ends agree on job messages, hardware capabilities and FFmpeg behavior. `web/` is the browser application with its own Bun lockfile and development server in `web/dev.ts`.
+
+| Path | Responsibility |
+| --- | --- |
+| `crates/core/src/` | Shared device inventory, limits, identities and host measurements |
+| `crates/media/src/` | Filename parsing, ffprobe inspection, FFmpeg commands and runtime hardware tests |
+| `crates/protocol/` | Worker RPC contract in `crates/protocol/worker.proto`. The build generates Rust bindings for `crates/protocol/src/` |
+| `crates/server/src/` | HTTP API, passkeys, SQLite, scans, providers, worker PKI and scheduling |
+| `crates/server/src/stream/` | Worker connections, source reads, segment uploads, renewal and scheduler tests |
+| `crates/server/migrations/` | Ordered SQLx schema changes. Add migrations for schema changes |
+| `crates/worker/src/` | Worker enrollment, job control, local source proxy and FFmpeg execution |
+| `web/src/` | React and TypeScript application, player and admin UI |
+| `web/tests/` | Bun unit tests and Chromium playback tests |
+| `mock/` | Standalone design reference with its own `mock/justfile`. No runtime dependency on this folder |
+| `mock/src/`, `mock/tests/` | Simulated playback, layouts, error states and prototype tests |
+| `mock/public/`, `mock/public/art/` | Prototype icons and sample artwork |
+
+Generated files live under `target/` for Rust, `web/node_modules/` for Bun dependencies and `web/dist/` for browser output. The prototype has separate `mock/node_modules/` and `mock/dist/` directories. Treat `.kino/` as private, persistent data.
+
+## Checks and packaging
+
+Keep recipe descriptions above the commands in `justfile`. Use flags for optional behavior. Update `Cargo.lock` and `web/bun.lock` alongside changes to their respective dependencies. The scripts under `scripts/` handle multi-process setup and cleanup for the recipes.
+
+- `just fmt`, `just check` and `just test` cover formatting, lint, types and unit tests.
+- `just test --integration` runs the full local suite. It uses test patterns, virtual passkeys and disposable state. It exercises each usable encoder on the host. Install the `bao` CLI to include the isolated PKI test.
+- `just build` bundles `web/dist/` into the release server and builds both Rust executables. `just container` uses Podman and `Containerfile` for separate server and worker images.
+
+| Script | Why it exists |
+| --- | --- |
+| `scripts/ffmpeg.sh` | `just setup` verifies a pinned download and places FFmpeg and ffprobe in `.tools/bin/` without replacing system tools |
+| `scripts/dev.sh` | `just dev` starts the three processes, enrolls a local worker on first use and cleans up on exit |
+| `scripts/integration.sh` | Builds disposable media, starts the server and two workers, then runs `web/tests/browser.ts` against both remote ranges and a shared root |
+| `scripts/bao-test.sh` | Runs a temporary TLS OpenBao instance to verify audience rejection, JWT rotation and worker certificate issuance |
+
+## Separate hosts and secrets
+
+Use `just server --media PATH` to run the bundled UI and API. For remote use, terminate browser HTTPS at a reverse proxy, set `KINO_ORIGIN` to the exact public origin without a trailing slash and set `KINO_BIND` for the HTTP listener. Set `KINO_WORKER_BIND` and a reachable HTTPS `KINO_WORKER_URL` before first start. The gRPC listener terminates mutual TLS itself. Use the same server state and origin when running identity commands.
+
+Run `just worker --server URL` with the HTTPS **web** origin for enrollment. Use `just join-token` or the Workers page to issue a single-use token valid for ten minutes. The worker prompts privately or reads `KINO_JOIN_FILE`. Each worker needs its own persistent identity directory. Use `KINO_SERVER_CA` for a private HTTPS trust anchor.
+
+Choose the signing provider before first start. The server pins its trust configuration. The default `builtin` provider stores the worker signing key locally. For OpenBao set `KINO_WORKER_PKI_PROVIDER=vault`, `KINO_VAULT_ADDR`, `KINO_VAULT_JWT_FILE` and `KINO_WORKER_CA_FILE`. Use `KINO_VAULT_CACERT` for the OpenBao HTTPS CA. The server rereads the projected JWT for each signing request. The default auth mount and role are `k3s` and `kino-server`. Grant that role update access to `kino-pki/sign/kino-worker` for client certificates with a maximum lifetime of seven days.
+
+Provider values set through `TMDB_TOKEN`, `OPENSUBTITLES_API_KEY`, `OPENSUBTITLES_USERNAME` and `OPENSUBTITLES_PASSWORD` are locked individually in the UI. To store values through the UI supply a persistent 32-byte hex `KINO_SECRET_KEY` from outside the repository. This protects provider values only. SQLite and the local CA files still require private storage.
+
+Back up consistent server state (`KINO_DATA`, default `.kino/server/`) including SQLite, RPC and signing material. Protect the encryption key separately. Keep worker identity data (`KINO_WORKER_DATA`, default `.kino/worker/`) private. Never commit media, state, keys, passkey links or provider credentials.
