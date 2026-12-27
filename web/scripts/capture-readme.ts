@@ -85,12 +85,13 @@ async function frame(page: Page, name: string, shots: Buffer[]) {
     height: height + 2 * gap,
   })
   await canvas.setContent(`<style>
-    body { margin: 0; padding: ${gap}px; display: flex; gap: ${gap}px; border-radius: 32px;
+    body { margin: 0; }
+    main { padding: ${gap}px; display: flex; gap: ${gap}px; border-radius: 36px; overflow: hidden;
       background: radial-gradient(ellipse at 9% 0%, #ffc375, transparent 62%),
                   radial-gradient(ellipse at 96% 100%, #41878e, transparent 56%), #492f40; }
     img { width: ${width}px; border-radius: 22px; box-shadow: 0 12px 30px #130a1b59;
       outline: 1px solid #ffffff2b; outline-offset: -1px; }
-    </style>${shots.map((shot) => `<img src="data:image/png;base64,${shot.toString('base64')}">`).join('')}`)
+    </style><main>${shots.map((shot) => `<img src="data:image/png;base64,${shot.toString('base64')}">`).join('')}</main>`)
   const framed = await canvas.screenshot({ omitBackground: true })
   await new Bun.Image(framed).webp({ quality: 91 }).write(resolve(output, name + '.webp'))
   await canvas.close()
