@@ -1,0 +1,81 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Search, X } from 'lucide-react'
+import { art, episode, type Media } from './api'
+import { useModalDialog } from './dialog'
+
+export function LibrarySearch({ items, close }: { items: Media[]; close: () => void }) {
+  const popup = useModalDialog()
+  const list = useRef<HTMLDivElement>(null)
+  const [query, search] = useState('')
+  const [selected, select] = useState<string>()
+  const term = query.trim().toLowerCase()
+  const results = useMemo(
+    () => (term ? items.filter((m) => m.title.toLowerCase().includes(term)).slice(0, 14) : []),
+    [items, term],
+  )
+  const index = results.findIndex((m) => m.id === selected)
+  const active = results[index]
+  const activeId = active && 'result-' + active.id
+  useLayoutEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
+    else list.current?.scrollTo(0, 0)
+  }, [activeId, term])
+  return (
+    <dialog ref={popup} className="search-popup" aria-label="Search" onCancel={close}>
+      <div className="search-field">
+        <Search />
+        <input
+          autoFocus
+          role="combobox"
+          aria-label="Search your library"
+          aria-autocomplete="list"
+          aria-expanded={results.length > 0}
+          aria-controls="search-results"
+          aria-activedescendant={activeId}
+          placeholder="Search your library"
+          value={query}
+          onChange={(e) => {
+            search(e.target.value)
+            select(undefined)
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || !results.length) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              location.hash = 'title/' + (active ?? results[0]).id
+              close()
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              const next =
+                e.key === 'ArrowDown'
+                  ? (index + 1) % results.length
+                  : index <= 0
+                    ? results.length - 1
+                    : index - 1
+              select(results[next].id)
+            }
+          }}
+        />
+        <button aria-label="Close" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div ref={list} id="search-results" className="search-results" role="listbox" aria-label="Titles">
+        {results.map((m) => (
+          <a
+            key={m.id}
+            id={'result-' + m.id}
+            role="option"
+            aria-selected={active === m}
+            tabIndex={-1}
+            onClick={close}
+            href={'#title/' + m.id}
+          >
+            {m.art && <img alt="" src={art(m)} />}
+            {m.title} {episode(m)}
+          </a>
+        ))}
+      </div>
+    </dialog>
+  )
+}

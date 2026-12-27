@@ -21,7 +21,6 @@ import {
   Tv,
   Trash2,
   UserRound,
-  X,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
@@ -31,6 +30,7 @@ import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
 import { ActionDialog } from './dialog'
 import { Setup } from './setup'
+import { LibrarySearch } from './search'
 import { PageScrollbar } from './scrollbar'
 import { episodesFor, titles } from './catalog'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
@@ -428,9 +428,8 @@ function App() {
     [error, fail] = useState('')
   const [prefs, preferences] = useState(false),
     [menu, open] = useState(false),
-    [query, search] = useState('')
-  const popup = useRef<HTMLDialogElement>(null),
-    profile = useRef<HTMLDivElement>(null)
+    [searchOpen, showSearch] = useState(false)
+  const profile = useRef<HTMLDivElement>(null)
   const [page, id, start] = route.split('/')
   const refresh = useCallback(() => {
     api<{ account: Account | null; bootstrapRequired: boolean }>('session')
@@ -447,7 +446,7 @@ function App() {
     const change = () => {
       navigate(location.hash.slice(1) || 'home')
       open(false)
-      popup.current?.close()
+      showSearch(false)
       window.scrollTo(0, 0)
     }
     const exit = () => {
@@ -537,14 +536,7 @@ function App() {
           ))}
         </nav>
         <div className="tools">
-          <button
-            className="icon-btn"
-            aria-label="Search"
-            onClick={() => {
-              search('')
-              popup.current?.showModal()
-            }}
-          >
+          <button className="icon-btn" aria-label="Search" onClick={() => showSearch(true)}>
             <Search size={22} />
           </button>
           <div className="profile" ref={profile}>
@@ -607,32 +599,7 @@ function App() {
           admin={acc.user.admin}
         />
       )}
-      <dialog ref={popup} className="search-popup" aria-label="Search">
-        <label>
-          <Search />
-          <input
-            autoFocus
-            placeholder="Search your library"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <button aria-label="Close" onClick={() => popup.current?.close()}>
-            <X />
-          </button>
-        </label>
-        <div className="search-results">
-          {query.trim() &&
-            items
-              .filter((m) => m.title.toLowerCase().includes(query.trim().toLowerCase()))
-              .slice(0, 14)
-              .map((m) => (
-                <a key={m.id} onClick={() => popup.current?.close()} href={'#title/' + m.id}>
-                  {m.art && <img alt="" src={art(m)} />}
-                  {m.title} {episode(m)}
-                </a>
-              ))}
-        </div>
-      </dialog>
+      {searchOpen && <LibrarySearch items={items} close={() => showSearch(false)} />}
       {prefs && (
         <PreferenceDialog
           cover={items.find((m) => m.art) ? art(items.find((m) => m.art)!) : undefined}
