@@ -147,6 +147,7 @@
 }
 .admin-button {
   gap: 8px;
+  line-height: 1;
   padding: 0 15px;
   white-space: nowrap;
   min-height: 34px;

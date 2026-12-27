@@ -84,7 +84,7 @@ Keep recipe descriptions above the commands in `justfile`. Use flags for optiona
 | Script | Why it exists |
 | --- | --- |
 | `scripts/ffmpeg.sh` | `just setup` verifies a pinned download and places FFmpeg and ffprobe in `.tools/bin/` without replacing system tools |
-| `scripts/dev.sh` | `just dev` starts the three processes, enrolls a local worker on first use and cleans up on exit |
+| `scripts/dev.sh` | `just dev` starts the three processes, prepares the local integration key, enrolls a local worker on first use and cleans up on exit |
 | `scripts/integration.sh` | Builds disposable media, starts the server and two workers, then runs `web/tests/browser.ts` against both remote ranges and a shared root |
 | `scripts/bao-test.sh` | Runs a temporary TLS OpenBao instance to verify audience rejection, JWT rotation and worker certificate issuance |
 
@@ -96,6 +96,8 @@ Run `just worker --server URL` with the HTTPS **web** origin for enrollment. Use
 
 Choose the signing provider before first start. The server pins its trust configuration. The default `builtin` provider stores the worker signing key locally. For OpenBao set `KINO_WORKER_PKI_PROVIDER=vault`, `KINO_VAULT_ADDR`, `KINO_VAULT_JWT_FILE` and `KINO_WORKER_CA_FILE`. Use `KINO_VAULT_CACERT` for the OpenBao HTTPS CA. The server rereads the projected JWT for each signing request. The default auth mount and role are `k3s` and `kino-server`. Grant that role update access to `kino-pki/sign/kino-worker` for client certificates with a maximum lifetime of seven days.
 
-Provider values set through `TMDB_TOKEN`, `OPENSUBTITLES_API_KEY`, `OPENSUBTITLES_USERNAME` and `OPENSUBTITLES_PASSWORD` are locked individually in the UI. To store values through the UI supply a persistent 32-byte hex `KINO_SECRET_KEY` from outside the repository. This protects provider values only. SQLite and the local CA files still require private storage.
+Under **Integrations**, each of `TMDB_TOKEN`, `OPENSUBTITLES_API_KEY`, `OPENSUBTITLES_USERNAME` and `OPENSUBTITLES_PASSWORD` is locked individually when supplied by the environment. Administrators can save the remaining fields in the browser. Test appears once the service has an API key or token. OpenSubtitles can also use a username and password together.
+
+`just dev` generates and reuses a private key at `$XDG_CONFIG_HOME/kino/dev.key` (default `$HOME/.config/kino/dev.key`) unless you provide `KINO_SECRET_KEY`. Other deployments need a persistent 32-byte hex `KINO_SECRET_KEY` supplied separately to enable browser editing. This protects provider values only. SQLite and the local CA files still require private storage.
 
 Back up consistent server state (`KINO_DATA`, default `.kino/server/`) including SQLite, RPC and signing material. Protect the encryption key separately. Keep worker identity data (`KINO_WORKER_DATA`, default `.kino/worker/`) private. Never commit media, state, keys, passkey links or provider credentials.

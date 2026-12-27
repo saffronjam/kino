@@ -842,14 +842,19 @@ function Integration({
   run: Run
 }) {
   const [edit, show] = useState(false)
+  const configured = data.integrations[keys[0]].set
+  const needsKey = keys.some((key) => {
+    const field = data.integrations[key]
+    return !field.locked && !field.editable
+  })
   return (
     <IntegrationCard
       name={name}
       detail={detail}
-      enabled={data.integrations[keys[0]].set}
+      enabled={configured}
       controls={
         <div className="service-actions">
-          <IntegrationTest credential={keys[0]} />
+          {configured && <IntegrationTest credential={keys[0]} />}
           <Btn click={() => show(!edit)}>
             {edit ? <X size={16} /> : <Settings2 size={16} />}
             {edit ? 'Close' : 'Configure'}
@@ -857,6 +862,14 @@ function Integration({
         </div>
       }
     >
+      {edit && needsKey && (
+        <div className="config-field">
+          <Line
+            title="Browser editing unavailable"
+            detail="Set KINO_SECRET_KEY on the server to encrypt saved credentials."
+          />
+        </div>
+      )}
       {edit &&
         keys.map((key) => {
           const info = data.integrations[key]
@@ -869,11 +882,9 @@ function Integration({
                     ? 'Managed by environment'
                     : info.error
                       ? 'Credential could not be decrypted'
-                      : !info.editable
-                        ? 'Set KINO_SECRET_KEY on the server to edit credentials'
-                        : info.set
-                          ? 'Saved securely'
-                          : 'Not set'
+                      : info.set
+                        ? 'Saved securely'
+                        : 'Not set'
                 }
               >
                 {info.locked ? (

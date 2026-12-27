@@ -6,6 +6,19 @@ export KINO_ORIGIN="http://localhost:${KINO_DEV_PORT:-3000}" KINO_BIND=127.0.0.1
 [[ -d "$KINO_MEDIA" ]] || { echo "Missing media directory $KINO_MEDIA" >&2; exit 1; }
 cargo build --locked --workspace
 mkdir -p "$KINO_DATA" "$KINO_WORKER_DATA"
+# Keep the local encryption key separate from the database and browser process.
+if [[ ! -v KINO_SECRET_KEY ]]; then
+ key_file="${XDG_CONFIG_HOME:-$HOME/.config}/kino/dev.key"
+ if [[ ! -e "$key_file" ]]; then
+  mkdir -p "$(dirname "$key_file")"
+  (set -o noclobber; openssl rand -hex 32 > "$key_file")
+ fi
+ KINO_SECRET_KEY=$(<"$key_file")
+fi
+if [[ ! "$KINO_SECRET_KEY" =~ ^[[:xdigit:]]{64}$ ]]; then
+ echo "Expected a 32-byte hexadecimal Kino development key" >&2
+ exit 1
+fi
 pids=()
 token=$(mktemp)
 cleanup() {
@@ -15,7 +28,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-target/debug/kino-server & pids+=("$!")
+KINO_SECRET_KEY="$KINO_SECRET_KEY" target/debug/kino-server & pids+=("$!")
 for _ in {1..150};do
  kill -0 "${pids[0]}"
  if [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/library) == 401 ]];then break;fi

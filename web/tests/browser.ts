@@ -156,16 +156,42 @@ async function privateLinks() {
 async function checkIntegrations() {
   await page.goto(url + '/#admin/integrations')
   const tmdb = page.getByRole('region', { name: 'TMDB' })
-  const test = tmdb.getByRole('button').first()
-  await expect(test).toHaveAccessibleName('Test')
+  const service = page.getByRole('region', { name: 'OpenSubtitles' })
   await expect(tmdb.locator('.integration-name .status-chip')).toHaveText('Not configured')
+  await expect(btn('Test')).toHaveCount(0)
+  await tmdb.getByRole('button', { name: 'Configure' }).click()
+  await expect(tmdb.getByText('Managed by environment')).toBeVisible()
+  await expect(tmdb.locator('input')).toHaveCount(0)
+  await tmdb.getByRole('button', { name: 'Close' }).click()
+  await service.getByRole('button', { name: 'Configure' }).click()
+  const field = service.getByLabel('OPENSUBTITLES_API_KEY')
+  await field.fill('disposable-test-key')
+  await service.getByRole('button', { name: 'Save' }).first().click()
+  await expect(field).toHaveValue('')
+  await expect(service.locator('.status-chip')).toHaveText('Configured')
+  await service.getByRole('button', { name: 'Close' }).click()
+  const test = service.getByRole('button').first()
+  await expect(test).toHaveAccessibleName('Test')
+  await page.setViewportSize({ width: 660, height: 830 })
+  for (const button of await service.locator('.service-actions button').all()) {
+    const offset = await button.evaluate((el) => {
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!
+      const range = new Range()
+      range.selectNodeContents(text)
+      const box = range.getBoundingClientRect()
+      const svg = el.querySelector('svg')!.getBoundingClientRect()
+      return Math.abs(box.y + box.height / 2 - svg.y - svg.height / 2)
+    })
+    expect(offset).toBeLessThan(0.6)
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
   await expect(page.locator('.integration-mark')).toHaveCount(3)
   for (const mark of await page.locator('.integration-mark').all()) {
     await expect(mark).toHaveCSS('background-image', /svg/)
   }
   const color = await test.evaluate((el) => getComputedStyle(el).color)
-  const rowHeight = await tmdb.evaluate((el) => el.getBoundingClientRect().height)
-  await tmdb.evaluate((el) => {
+  const rowHeight = await service.evaluate((el) => el.getBoundingClientRect().height)
+  await service.evaluate((el) => {
     const observer = new ResizeObserver(
       () =>
         (el.dataset.maxHeight = String(
@@ -175,17 +201,25 @@ async function checkIntegrations() {
     observer.observe(el)
     setTimeout(() => observer.disconnect(), 2000)
   })
+  // Keep the disposable key local and exercise both provider responses.
+  let reject = true
+  await page.route('**/api/admin', (route) => {
+    if (route.request().postDataJSON().action !== 'test') return route.continue()
+    return reject
+      ? route.fulfill({ status: 400, json: { error: 'Provider rejected the API key' } })
+      : route.fulfill({ json: {} })
+  })
   await test.click()
   await expect(test).toHaveAccessibleName('Testing')
   await expect(test.locator('svg')).toHaveCSS('animation-name', 'spin')
   await page.waitForTimeout(800)
   await expect(test).toHaveAccessibleName('Testing', { timeout: 100 })
-  await expect(test).toHaveAccessibleName('No credential configured')
+  await expect(test).toHaveAccessibleName('Provider rejected the API key')
   await expect(test.locator('svg')).toHaveCSS('color', 'rgb(255, 137, 132)')
   await expect(test).toHaveCSS('color', color)
   await page.waitForTimeout(300)
   assert.equal(
-    Number(await tmdb.getAttribute('data-max-height')),
+    Number(await service.getAttribute('data-max-height')),
     rowHeight,
     'Inline test feedback shifted the next card',
   )
@@ -197,17 +231,18 @@ async function checkIntegrations() {
     await page.screenshot({ path: work + '/../kino-integrations-mobile.jpg', animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 940 })
   await expect(test).toHaveAccessibleName('Test')
-  // Exercise the success state without provider credentials or a network call.
-  await page.route('**/api/admin', (route) =>
-    route.request().postDataJSON().action === 'test' ? route.fulfill({ json: {} }) : route.continue(),
-  )
+  reject = false
   await test.click()
   await expect(test).toHaveAccessibleName('Connected')
   await expect(test.locator('svg')).toHaveCSS('color', 'rgb(120, 219, 176)')
   await expect(test).toHaveCSS('color', color)
   await expect(test).toHaveAccessibleName('Test')
   await page.unroute('**/api/admin')
-  console.log('Integration icons, inline failure, simulated success and reset passed')
+  await service.getByRole('button', { name: 'Configure' }).click()
+  await service.getByRole('button', { name: 'Clear' }).click()
+  await expect(service.locator('.status-chip')).toHaveText('Not configured')
+  await expect(btn('Test')).toHaveCount(0)
+  console.log('Integration field locks, save, clear and inline test feedback passed')
 }
 async function until(test: () => Promise<boolean>, why: string) {
   for (let i = 0; i < 80; i++) {

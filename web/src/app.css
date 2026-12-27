@@ -505,6 +505,9 @@ button[aria-busy='true'] .busy-icon .spin {
   gap: 8px;
   animation: test-result 0.25s ease both;
 }
+.test-action[data-state='failed'] span {
+  line-height: 1.25;
+}
 .test-action[data-state='ok'] svg {
   color: var(--mint);
 }
