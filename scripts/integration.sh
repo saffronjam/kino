@@ -30,6 +30,10 @@ for n in 1 2;do
  target/debug/kino-worker --name "Worker$n" --data "$work/node$n" --join-file "$work/join$n" "${args[@]}" > "$work/worker$n.log" 2>&1 & pids+=("$!")
 done
 bun web/tests/browser.ts "$work"
+kill -TERM "${pids[@]}"
+for pid in "${pids[@]}"; do wait "$pid"; done
+pids=()
+echo 'Server and workers accepted SIGTERM and exited cleanly'
 if KINO_DATA="$work/invalid-provider" KINO_WORKER_PKI_PROVIDER=vault KINO_VAULT_ADDR=http://localhost \
  timeout 10 target/debug/kino-server --bind 127.0.0.1:0 --worker-bind 127.0.0.1:0 > "$work/invalid.log" 2>&1;then exit 1;fi
 grep -q 'Expected Vault HTTPS origin' "$work/invalid.log"

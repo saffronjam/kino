@@ -277,6 +277,10 @@ async fn main() -> anyhow::Result<()> {
         .tls_config(app.pki.tls.clone())?
         .add_service(SchedulerServer::new(stream::Rpc(app)))
         .serve(args.worker_bind);
-    tokio::select! {r=rpc=>r?,r=axum::serve(listener,router)=>r?,_=tokio::signal::ctrl_c()=>{}}
+    tokio::select! {
+        result = rpc => result?,
+        result = axum::serve(listener, router) => result?,
+        result = shutdown_signal() => result?,
+    }
     Ok(())
 }

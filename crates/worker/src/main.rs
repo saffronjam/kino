@@ -194,7 +194,14 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(&a.data)?;
-    let (mut cred, key) = identity(&a).await?;
+    let (cred, key) = identity(&a).await?;
+    tokio::select! {
+        result = shutdown_signal() => Ok(result?),
+        result = serve(a, cred, key) => result,
+    }
+}
+
+async fn serve(a: Args, mut cred: Credentials, key: PKey<Private>) -> Result<()> {
     let mut inv = kino_media::probe::inventory(a.name.clone()).await?;
     loop {
         if let Err(e) = connect(&a, &mut cred, &key, &mut inv).await {
