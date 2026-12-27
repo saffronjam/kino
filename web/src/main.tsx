@@ -22,7 +22,6 @@ import {
   Tv,
   Trash2,
   UserRound,
-  X,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
@@ -38,6 +37,7 @@ import { PageScrollbar } from './scrollbar'
 import { episodesFor, titles } from './catalog'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
+import { Mosaic, type Dismiss } from './mosaic'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
 const Player = lazy(() => import('./player'))
@@ -235,76 +235,6 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
         </div>
       ))}
     </div>
-  )
-}
-type Dismiss = (id: string) => Promise<boolean>
-function DismissButton({ item, dismiss }: { item: Media; dismiss: Dismiss }) {
-  const [pending, setPending] = useState(false)
-  const title = [item.title, episode(item)].filter(Boolean).join(' ')
-  return (
-    <button
-      type="button"
-      className="view-dismiss"
-      aria-label={'Remove ' + title + ' from Continue watching'}
-      aria-busy={pending}
-      aria-disabled={pending}
-      onClick={async (event) => {
-        if (pending) return
-        const button = event.currentTarget
-        setPending(true)
-        const removed = await dismiss(item.id)
-        setPending(false)
-        if (removed && document.activeElement === button) {
-          const card = button.closest('article')!
-          const next = card.nextElementSibling ?? card.previousElementSibling
-          const target =
-            next?.querySelector<HTMLAnchorElement>('.mosaic-photo') ??
-            card.closest('section')?.nextElementSibling?.querySelector<HTMLAnchorElement>('.mosaic-photo')
-          target?.focus({ preventScroll: true })
-        }
-      }}
-    >
-      <X size={18} />
-    </button>
-  )
-}
-function Mosaic({ items, heading, dismiss }: { items: Media[]; heading?: string; dismiss?: Dismiss }) {
-  if (!items.length) return null
-  return (
-    <section>
-      {heading && <h2>{heading}</h2>}
-      <div className="mosaic-grid">
-        {items.map((m) => (
-          <article key={m.id}>
-            <a className="mosaic-photo reveal" href={'#title/' + m.id}>
-              {m.art && (
-                <img alt="" loading="lazy" src={art(m)} onError={(e) => (e.currentTarget.hidden = true)} />
-              )}
-              <div>
-                <strong>{m.title}</strong>
-                <small>
-                  {[
-                    episode(m) || m.year,
-                    dismiss ? duration(m.duration - m.position) + ' left' : duration(m.duration),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </small>
-              </div>
-              {dismiss && m.duration > 0 && (
-                <span className="progress">
-                  <span style={{ width: (100 * m.position) / m.duration + '%' }} />
-                </span>
-              )}
-            </a>
-            <a className="view-play" href={'#play/' + m.id} aria-label={'Play ' + m.title}>
-              <Play fill="currentColor" />
-            </a>
-            {dismiss && <DismissButton item={m} dismiss={dismiss} />}
-          </article>
-        ))}
-      </div>
-    </section>
   )
 }
 function LoadingMosaic({ home }: { home: boolean }) {
