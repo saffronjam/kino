@@ -10,6 +10,40 @@ use kino_media::{ffmpeg, probe::*};
 use kino_protocol::{Block, Command, Source};
 use std::path::Path;
 use tokio::{fs, io::AsyncReadExt, net::TcpListener};
+
+// Stream copy starts at a preceding keyframe. The browser skips the pre-roll
+// while the worker preserves the source video and its matching audio.
+async fn keyframe(cmd: &Command, input: &Path, protocols: &str) -> Result<f64> {
+    let mut probe = kino_media::ffprobe();
+    probe
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            protocols,
+            "-format_whitelist",
+            kino_media::FORMATS,
+            "-read_intervals",
+            &format!("{}%+#1", cmd.offset),
+            "-select_streams",
+            &cmd.video_index.to_string(),
+            "-show_entries",
+            "packet=pts_time:format=start_time",
+            "-of",
+            "json",
+        ])
+        .arg(input);
+    let info: serde_json::Value = serde_json::from_slice(&kino_media::run(&mut probe, 12).await?)?;
+    let pts: f64 = info["packets"][0]["pts_time"]
+        .as_str()
+        .context("Missing seek timestamp")?
+        .parse()?;
+    let start = info["format"]["start_time"]
+        .as_str()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_default();
+    Ok((pts - start).clamp(0., cmd.offset))
+}
 struct Proxy(tokio::task::JoinHandle<()>);
 impl Drop for Proxy {
     fn drop(&mut self) {
@@ -106,28 +140,40 @@ pub async fn run(
     let mut c = ffmpeg();
     c.current_dir(dir);
     let _proxy;
-    let accelerated =
-        !cmd.hdr && !cmd.copy_video && d.hardware_scale && d.decode.contains(&cmd.decode);
+    let accelerated = !cmd.copy_video && d.hardware_filters(&cmd.decode, cmd.hdr);
     device_input(&mut c, &d, accelerated);
+    if cmd.copy_video {
+        c.arg("-noaccurate_seek");
+    }
     c.args([
         "-ss",
         &cmd.offset.to_string(),
         "-format_whitelist",
         kino_media::FORMATS,
     ]);
-    if let Some(root) = root {
+    let (input, protocols) = if let Some(root) = root {
         let root = root.canonicalize()?;
         let path = root.join(&cmd.source).canonicalize()?;
         ensure!(
             path.starts_with(&root) && path.is_file() && path.metadata()?.len() == cmd.size,
             "Shared media mismatch"
         );
-        c.args(["-protocol_whitelist", "file", "-i"]).arg(path);
+        (path, "file")
     } else {
         let (task, url) = proxy(client.clone(), cmd.job.clone(), cmd.size).await?;
         _proxy = task;
-        c.args(["-protocol_whitelist", "tcp,http", "-i", &url]);
+        (PathBuf::from(url), "tcp,http")
+    };
+    if cmd.copy_video && cmd.offset > 0. {
+        let start = keyframe(&cmd, &input, protocols).await?;
+        out.send(Report {
+            job: cmd.job.clone(),
+            keyframe: Some(start),
+            ..Default::default()
+        })
+        .await?;
     }
+    c.args(["-protocol_whitelist", protocols, "-i"]).arg(input);
     c.args(["-map", &format!("0:{}", cmd.video_index)]);
     if cmd.audio_index != u32::MAX {
         c.args(["-map", &format!("0:{}", cmd.audio_index)]);
@@ -163,6 +209,10 @@ pub async fn run(
         device_output(&mut c, &d, "h264");
     }
     if cmd.copy_audio {
+        if !cmd.copy_video && cmd.audio_index != u32::MAX {
+            // Accurate video seeks discard pre-roll. Drop matching early AAC packets too.
+            c.args(["-copypriorss:a", "0"]);
+        }
         c.args(["-c:a", "copy"]);
     } else {
         c.args(["-c:a", "aac", "-ac", "2", "-b:a", "160k"]);

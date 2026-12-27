@@ -125,6 +125,13 @@ impl Scheduler for Rpc {
                     w.inventory = inv;
                 }
                 if let Ok(s) = assigned(&mut pool, &wid, &msg.job) {
+                    if let Some(start) = msg.keyframe
+                        && s.cmd.copy_video
+                        && s.state == "starting"
+                        && (0.0..=s.cmd.offset).contains(&start)
+                    {
+                        s.cmd.offset = start;
+                    }
                     match msg.state.as_str() {
                         "failed" => {
                             s.error = msg.detail.chars().take(200).collect();
@@ -240,7 +247,7 @@ impl Scheduler for Rpc {
                 return Err(denied());
             }
         }
-        assigned(&mut *self.0.pool.lock().await, &wid, &first.job)?;
+        assigned(&mut *self.0.pool.lock().await, &wid, &first.job)?.upload_bytes += bytes as u64;
         fs::rename(tmp, dir.join(name)).await.map_err(fault)?;
         Ok(Reply::new(Ack {}))
     }

@@ -280,3 +280,13 @@
     min-height: calc(100dvh - 62px);
   }
 }
+.session-line .client,
+.session-expanded dd {
+  overflow-wrap: anywhere;
+}
+.session-line .client > span {
+  min-width: 0;
+}
+.session-expanded p[role='alert'] {
+  color: #ffac98;
+}

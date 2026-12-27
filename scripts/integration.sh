@@ -16,15 +16,21 @@ cleanup(){
 }
 trap cleanup EXIT
 ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine -t 25 -c:v libx264 -preset ultrafast -threads 5 -c:a aac "$KINO_MEDIA/Summer (2026).mp4"
-ffmpeg -v error -i "$KINO_MEDIA/Summer (2026).mp4" -c copy "$KINO_MEDIA/Island.S01E03.mkv"
 printf '1\n00:00:00,000 --> 00:00:15,000\nMy test subtitle\n' > "$KINO_MEDIA/Summer (2026).sv.srt"
+ffmpeg -v error -i "$KINO_MEDIA/Summer (2026).mp4" -i "$KINO_MEDIA/Summer (2026).sv.srt" \
+ -map 0 -map 1:s:0 -c:v copy -c:a ac3 -c:s srt -metadata:s:s:0 language=eng "$KINO_MEDIA/Island.S01E03.mkv"
 target/debug/kino-server bootstrap > "$work/url"
 target/debug/kino-server > "$work/server.log" 2>&1 & pids+=("$!")
 for _ in {1..100}; do if curl -sf "$KINO_ORIGIN/" >/dev/null;then break;fi;sleep .1;done
 kill -0 "${pids[0]}"
 for n in 1 2;do
  target/debug/kino-server join-token > "$work/join$n"
- target/debug/kino-worker --name "Worker$n" --data "$work/node$n" --join-file "$work/join$n" > "$work/worker$n.log" 2>&1 & pids+=("$!")
+ args=()
+ if [[ $n == 2 ]]; then args+=(--shared "$KINO_MEDIA"); fi
+ target/debug/kino-worker --name "Worker$n" --data "$work/node$n" --join-file "$work/join$n" "${args[@]}" > "$work/worker$n.log" 2>&1 & pids+=("$!")
 done
 bun web/tests/browser.ts "$work"
-if KINO_WORKER_PKI_PROVIDER=vault KINO_VAULT_ADDR='' target/debug/kino-server --bind 127.0.0.1:0 --worker-bind 127.0.0.1:0 >/dev/null 2>&1;then exit 1;fi
+if KINO_DATA="$work/invalid-provider" KINO_WORKER_PKI_PROVIDER=vault KINO_VAULT_ADDR=http://localhost \
+ timeout 10 target/debug/kino-server --bind 127.0.0.1:0 --worker-bind 127.0.0.1:0 > "$work/invalid.log" 2>&1;then exit 1;fi
+grep -q 'Expected Vault HTTPS origin' "$work/invalid.log"
+echo 'Invalid PKI configuration rejected'

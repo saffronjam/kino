@@ -40,6 +40,8 @@ pub fn write_secret(path: &Path, data: &[u8]) -> Result<()> {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Inventory {
     pub name: String,
+    #[serde(default)]
+    pub shared: bool,
     pub ffmpeg: String,
     pub devices: Vec<Device>,
     pub notes: Vec<String>,
@@ -58,6 +60,11 @@ pub struct Device {
     #[serde(default)]
     pub hardware_scale: bool,
     pub issues: Vec<String>,
+}
+impl Device {
+    pub fn hardware_filters(&self, codec: &str, hdr: bool) -> bool {
+        !hdr && self.hardware_scale && self.decode.iter().any(|c| c == codec)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]

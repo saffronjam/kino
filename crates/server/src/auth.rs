@@ -190,6 +190,7 @@ pub async fn finish(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) ->
         .ok_or(Error::Bad("Request expired"))?;
     let web = &a.auth.web;
     let mut tx = a.db.begin().await?;
+    let recovery = matches!(&state,Challenge::Register{kind,..} if kind=="recover");
     let user_id = match state {
         Challenge::Login(state) => {
             let response: PublicKeyCredential =
@@ -289,8 +290,11 @@ pub async fn finish(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) ->
         }
     };
     let token = secret();
-    if sqlx::query("INSERT INTO sessions SELECT ?,id,?,unixepoch()+2592000 FROM users WHERE id=? AND suspended=0").bind(digest(&token)).bind(h.get("user-agent").and_then(|u|u.to_str().ok()).unwrap_or("Browser").chars().take(180).collect::<String>()).bind(user_id).execute(&mut *tx).await?.rows_affected()==0{return Err(Error::Denied);}
+    if sqlx::query("INSERT INTO sessions SELECT ?,id,?,unixepoch()+2592000 FROM users WHERE id=? AND suspended=0").bind(digest(&token)).bind(h.get("user-agent").and_then(|u|u.to_str().ok()).unwrap_or("Browser").chars().take(180).collect::<String>()).bind(&user_id).execute(&mut *tx).await?.rows_affected()==0{return Err(Error::Denied);}
     tx.commit().await?;
+    if recovery {
+        stream::end_access(&a, &user_id, None).await;
+    }
     let (prefix, secure) = if a.origin.starts_with("https:") {
         ("__Host-", "; Secure")
     } else {
@@ -337,15 +341,17 @@ pub async fn account(
             require(sqlx::query("DELETE FROM credentials WHERE user=? AND id=? AND (SELECT count(*) FROM credentials WHERE user=?)>1").bind(&u.id).bind(key).bind(&u.id).execute(&a.db).await?.rows_affected()==1,"Keep one passkey")?;
         }
         "logout" | "revoke" => {
+            let login = if v["action"] == "logout" {
+                &u.session
+            } else {
+                key
+            };
             sqlx::query("DELETE FROM sessions WHERE user=? AND id=?")
                 .bind(&u.id)
-                .bind(if v["action"] == "logout" {
-                    &u.session
-                } else {
-                    key
-                })
+                .bind(login)
                 .execute(&a.db)
                 .await?;
+            stream::end_access(&a, &u.id, Some(login)).await;
         }
         "prefs" => {
             sqlx::query("UPDATE users SET prefs=? WHERE id=?")

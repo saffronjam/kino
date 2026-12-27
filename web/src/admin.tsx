@@ -19,11 +19,12 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { api, type Media, type Stream, date, duration, message } from './api'
+import { api, type Media, type Stream, date, message } from './api'
 import { Dropdown } from './dropdown'
 import { Brand } from './brand'
 import { Toggle } from './toggle'
 import { Performance, type Metrics } from './performance'
+import { SessionRow, working } from './playback'
 import { move } from './settings'
 
 type Settings = {
@@ -43,8 +44,9 @@ type Device = {
   decode: string[]
   issues: string[]
   scaling: boolean
+  hardware_scale: boolean
 }
-type Inventory = { devices: Device[]; ffmpeg: string; hdr: boolean; audio: boolean }
+type Inventory = { shared: boolean; devices: Device[]; ffmpeg: string; hdr: boolean; audio: boolean }
 type Rule = { enabled: boolean; limit: number; disabled: string[] }
 type Worker = {
   id: string
@@ -223,7 +225,20 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                 set({ devices: { ...p.devices, [d.id]: { ...r, ...patch } } })
               return (
                 <div key={d.id} className="admin-box device">
-                  <Line title={d.name} detail={d.kind + ' · ' + d.id}>
+                  <Line
+                    title={d.name}
+                    detail={
+                      d.kind +
+                      ' · ' +
+                      (d.hardware_scale
+                        ? 'Hardware scaling'
+                        : d.scaling
+                          ? 'CPU scaling'
+                          : 'Scaling unavailable') +
+                      ' · ' +
+                      d.id
+                    }
+                  >
                     {!compat && (
                       <>
                         <small>Capacity</small>
@@ -468,24 +483,20 @@ function Integration({
     </section>
   )
 }
-function Resources({ samples, workers }: { samples: Live[]; workers: Worker[] }) {
-  const [id, select] = useState('Server')
-  const names = ['Server', ...workers.map((w) => w.name + ' · ' + w.id.slice(0, 6))]
-  const key = workers[names.indexOf(id) - 1]?.id
-  const usage = (l: Live) => (key ? l.workers[key]?.usage : l.server)
-  const last = samples.at(-1),
-    node = last && usage(last)
-  const data: Metrics[] = []
-  for (let i = 1; i < samples.length; i++) {
-    const a = samples[i - 1],
-      b = samples[i],
-      prev = usage(a),
-      curr = usage(b)
+type Sample = Record<string, Metrics>
+type History = { live?: Live; previous?: Live; samples: Sample[] }
+
+// Keep two full snapshots for the activity table. Only chart values need a day of history.
+function measure(a: Live, b: Live): Sample {
+  const result: Sample = {}
+  for (const key of ['', ...Object.keys(b.workers)]) {
+    const prev = key ? a.workers[key]?.usage : a.server
+    const curr = key ? b.workers[key]?.usage : b.server
     if (!curr || !prev) continue
     const seconds = Math.max(1, b.time - a.time),
       delta = (k: 'sent' | 'received' | 'read') => Math.max(0, curr[k] - prev[k]) / seconds / 1e6
-    const work = b.sessions.filter((s) => s.worker && (!key || s.worker === key))
-    data.push({
+    const work = b.sessions.filter((s) => working(s) && (!key || s.worker === key))
+    result[key] = {
       out: delta('sent') * 8,
       incoming: delta('received') * 8,
       cpu: curr.cpu,
@@ -495,8 +506,17 @@ function Resources({ samples, workers }: { samples: Live[]; workers: Worker[] })
       decode: Math.max(0, ...curr.gpu.map((g) => g.decode ?? 0)),
       speed: work.reduce((n, s) => n + s.speed, 0),
       buffer: Math.max(0, ...work.map((s) => s.buffer)),
-    })
+    }
   }
+  return result
+}
+function Resources({ history, workers }: { history: History; workers: Worker[] }) {
+  const [id, select] = useState('Server')
+  const names = ['Server', ...workers.map((w) => w.name + ' · ' + w.id.slice(0, 6))]
+  const key = workers[names.indexOf(id) - 1]?.id ?? ''
+  const { live: last, samples } = history
+  const node = key ? last?.workers[key]?.usage : last?.server
+  const data = samples.map((sample) => sample[key]).filter(Boolean)
   return (
     <>
       <div className="admin-section-heading">
@@ -550,7 +570,7 @@ function Review({ row, run }: { row: Data['review'][number]; run: Run }) {
 }
 export default function Admin({ page, user }: { page: string; user: string }) {
   const [data, set] = useState<Data>(),
-    [samples, append] = useState<Live[]>([]),
+    [history, append] = useState<History>({ samples: [] }),
     [error, fail] = useState(''),
     [link, share] = useState(''),
     [drawer, toggle] = useState(false),
@@ -579,7 +599,11 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     source.onmessage = (e) => {
       const sample: Live = JSON.parse(e.data)
       connect(true)
-      append((list) => [...list.slice(-43200), sample])
+      append(({ live, samples }) => ({
+        previous: live,
+        live: sample,
+        samples: live ? [...samples.slice(-43199), measure(live, sample)] : [],
+      }))
     }
     source.onerror = () => connect(false)
     return () => source.close()
@@ -589,7 +613,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     toggle(false)
     share('')
   }, [page])
-  const live = samples.at(-1),
+  const live = history.live,
     job = live?.job
   const running = job?.running,
     connected = live && Object.keys(live.workers).join()
@@ -661,43 +685,25 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                     {!live?.sessions.length && (
                       <Line title="Nothing playing" detail="Active streams and transcodes appear here." />
                     )}
-                    {live?.sessions.map((s) => (
-                      <div key={s.id}>
-                        <Line
-                          title={s.title + ' · ' + s.name}
-                          detail={s.mode + ' · ' + s.quality + ' · ' + s.state}
-                        >
-                          <div>
-                            {duration(s.position)} / {duration(s.duration)}
-                            <small>{s.reason}</small>
-                          </div>
-                        </Line>
-                        <Line
-                          title={
-                            ((s.bytes * 8) / 1e6 / Math.max(1, live.time - s.opened)).toFixed(1) +
-                            ' Mbps average'
-                          }
-                          detail={
-                            (s.bytes / 1e6).toFixed(1) +
-                            ' MB served · ' +
-                            (s.source_bytes / 1e6).toFixed(1) +
-                            ' MB to worker'
-                          }
-                        >
-                          {s.worker && (
-                            <span>
-                              {s.speed.toFixed(1)}× · {s.seconds.toFixed(1)}s processed
-                            </span>
-                          )}
-                        </Line>
+                    {!!live?.sessions.length && (
+                      <div className="session-cols column-headings">
+                        <span>Title / viewer</span>
+                        <span>Processing</span>
+                        <span>Playback</span>
+                        <span>Position</span>
+                        <span className="rate">To viewer</span>
                       </div>
+                    )}
+                    {live?.sessions.map((s) => (
+                      <SessionRow key={s.id} s={s} now={live.time} previous={history.previous} />
                     ))}
                   </div>
                   <h2>Workers</h2>
                   <div className="admin-box">
                     {data.workers.map((w) => (
                       <Line key={w.id} title={w.name} detail={live?.workers[w.id] ? 'Online' : 'Offline'}>
-                        {live?.sessions.filter((s) => s.worker === w.id).length} / {w.policy.limit} jobs
+                        {live?.sessions.filter((s) => s.worker === w.id && working(s)).length} /{' '}
+                        {w.policy.limit} jobs
                       </Line>
                     ))}
                     <a className="line" href="#admin/workers">
@@ -706,7 +712,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                   </div>
                 </>
               )}
-              {page === 'performance' && <Resources samples={samples} workers={data.workers} />}
+              {page === 'performance' && <Resources history={history} workers={data.workers} />}
               {(page === 'workers' || page === 'compatibility') && (
                 <Workers data={data} live={live} run={run} compat={page === 'compatibility'} />
               )}

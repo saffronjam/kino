@@ -15,6 +15,8 @@ message Report {
   string detail = 6;
   double seconds = 7;
   double speed = 8;
+  // Source timestamp of the first keyframe when copying video after a seek.
+  optional double keyframe = 9;
 }
 message Command {
   enum Action { START = 0; CANCEL = 1; WINDOW = 2; PROBE = 3; }

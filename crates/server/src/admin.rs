@@ -66,6 +66,7 @@ pub async fn action(
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
+            stream::end_access(&a, key, None).await;
         }
         "policy" => {
             let p: Policy = serde_json::from_value(v["value"].clone())?;
@@ -87,7 +88,10 @@ pub async fn action(
             let pool = a.pool.lock().await;
             let w = pool.workers.get(key).ok_or(Error::Bad("Worker offline"))?;
             require(
-                !pool.sessions.values().any(|s| s.worker == key),
+                !pool
+                    .sessions
+                    .values()
+                    .any(|s| s.worker == key && s.working()),
                 "Wait for playback to finish",
             )?;
             w.send

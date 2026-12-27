@@ -28,6 +28,82 @@ pub struct Pool {
     turn: usize,
 }
 #[derive(Clone, Serialize, Default)]
+pub struct Pipeline {
+    decision: String,
+    container: String,
+    video: String,
+    height: u32,
+    hdr: bool,
+    audio: String,
+    channels: u32,
+    copy_audio: bool,
+    copy_video: bool,
+    output_height: u32,
+    video_kbps: u32,
+    worker_name: String,
+    shared: bool,
+    encoder: String,
+    filters: String,
+}
+impl Pipeline {
+    fn plan(
+        m: &Media,
+        audio: Option<&kino_media::Track>,
+        cmd: &Command,
+        mode: &str,
+        request: &Value,
+    ) -> Self {
+        let decision = match mode {
+            "Direct play" => "Your browser can play the original file.",
+            "Audio transcode" => {
+                "Kino keeps the original video and converts the selected audio to stereo AAC."
+            }
+            "Remux" if request["audio"].as_u64().unwrap_or(0) > 0 => {
+                "Kino repackages the selected audio track with the original video."
+            }
+            "Remux" => "Kino repackages the original tracks for browser playback.",
+            _ if request["forceTranscode"] == true => {
+                "The browser could not decode the original stream."
+            }
+            _ if field(request, "quality") != "Auto" => {
+                "Kino is encoding at the selected resolution and bitrate."
+            }
+            _ if m.hdr => "Kino converts HDR to SDR for browser playback.",
+            _ if m.height as u64 > request["maxHeight"].as_u64().unwrap_or(2160) => {
+                "The source exceeds the resolution reported by your browser."
+            }
+            _ => "Kino converts the video to H.264 for browser playback.",
+        };
+        Self {
+            decision: decision.into(),
+            container: m.container.clone(),
+            video: m.video.clone(),
+            height: m.height,
+            hdr: m.hdr,
+            audio: audio.map(|t| t.codec.clone()).unwrap_or_default(),
+            channels: audio.map_or(0, |t| t.channels),
+            copy_audio: cmd.copy_audio,
+            copy_video: cmd.copy_video,
+            output_height: if cmd.copy_video { m.height } else { cmd.height },
+            video_kbps: if cmd.copy_video { 0 } else { cmd.kbps },
+            ..Default::default()
+        }
+    }
+    fn assign(&mut self, inv: &Inventory, d: &Device) {
+        self.worker_name = inv.name.clone();
+        self.shared = inv.shared;
+        if !self.copy_video {
+            self.encoder = kino_media::probe::encoder(&d.kind, "h264");
+            self.filters = if d.hardware_filters(&self.video, self.hdr) {
+                if d.kind == "NVENC" { "CUDA" } else { "QSV" }
+            } else {
+                "CPU"
+            }
+            .into();
+        }
+    }
+}
+#[derive(Clone, Serialize, Default)]
 pub struct Session {
     pub id: String,
     pub job: String,
@@ -37,6 +113,7 @@ pub struct Session {
     pub media: String,
     pub title: String,
     pub mode: String,
+    pub pipeline: Pipeline,
     pub quality: String,
     pub reason: String,
     pub state: String,
@@ -48,6 +125,7 @@ pub struct Session {
     pub duration: f64,
     pub bytes: u64,
     pub source_bytes: u64,
+    pub upload_bytes: u64,
     pub opened: i64,
     pub last: i64,
     #[serde(skip)]
@@ -70,12 +148,12 @@ impl Session {
         };
         json!({"stream":self,"url":format!("/api/stream/{}/{}/{file}",self.id,self.job),"offset":self.cmd.offset,"height":self.cmd.height,"kbps":self.cmd.kbps})
     }
-    fn working(&self) -> bool {
+    pub(super) fn working(&self) -> bool {
         matches!(self.state.as_str(), "starting" | "running") && !self.worker.is_empty()
     }
 }
 impl Pool {
-    fn choose(&self, s: &Session, cfg: &Settings) -> Option<(String, String, String)> {
+    fn choose(&self, s: &Session, cfg: &Settings) -> Option<(String, &Device, String)> {
         let active: Vec<_> = self
             .sessions
             .values()
@@ -132,7 +210,7 @@ impl Pool {
         let w = &self.workers[wid];
         Some((
             wid.clone(),
-            d.id.clone(),
+            d,
             format!(
                 "{} · {} · priority {} · {}% occupied",
                 w.inventory.name,
@@ -146,9 +224,10 @@ impl Pool {
         let Some((worker, device, reason)) = self.choose(s, cfg) else {
             return false;
         };
+        s.pipeline.assign(&self.workers[&worker].inventory, device);
+        s.device = device.id.clone();
         self.turn = self.turn.wrapping_add(1);
         s.worker = worker;
-        s.device = device;
         s.reason = reason;
         s.job = id();
         s.cmd.job = s.job.clone();
@@ -201,6 +280,10 @@ pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
     let audio = m
         .audio
         .get(v["audio"].as_u64().unwrap_or_default() as usize);
+    require(
+        audio.is_some() || m.audio.is_empty(),
+        "Audio track unavailable",
+    )?;
     let position = v["position"]
         .as_f64()
         .unwrap_or_default()
@@ -229,6 +312,7 @@ pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
         user: user.id,
         login: user.session,
         mode: String::new(),
+        pipeline: Pipeline::default(),
         quality: String::new(),
         reason: String::new(),
         state: "running".into(),
@@ -240,6 +324,7 @@ pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
         duration: m.duration,
         bytes: 0,
         source_bytes: 0,
+        upload_bytes: 0,
         opened: now(),
         last: now(),
         last_output: now(),
@@ -324,6 +409,7 @@ pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
     }
     s.mode = mode.into();
     s.quality = name.into();
+    s.pipeline = Pipeline::plan(&m, audio, &cmd, mode, &v);
     s.cmd = cmd;
     if mode != "Direct play" {
         require(pool.assign(&mut s, &cfg), "Worker unavailable")?;
@@ -340,6 +426,20 @@ fn cleanup(a: &App, job: &str) {
     tokio::spawn(async move {
         let _ = tokio::fs::remove_dir_all(path).await;
     });
+}
+pub async fn end_access(a: &App, user: &str, login: Option<&str>) {
+    let mut pool = a.pool.lock().await;
+    let ended: Vec<_> = pool
+        .sessions
+        .extract_if(.., |_, s| {
+            s.user == user && login.is_none_or(|id| id == s.login)
+        })
+        .map(|(_, s)| s)
+        .collect();
+    for session in ended {
+        pool.stop(&session);
+        cleanup(a, &session.job);
+    }
 }
 pub async fn heartbeat(
     State(a): State<App>,

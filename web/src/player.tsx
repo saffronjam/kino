@@ -18,6 +18,7 @@ import {
 import Hls from 'hls.js'
 import { type Media, type Stream, api, episode, message } from './api'
 import { CaptionsLayer, type Cue } from './captions'
+import { average, clock, Facts, formats } from './playback'
 import type { Preferences } from './settings'
 
 type Plan = { stream: Stream; url: string; offset: number; options: string[]; height: number; kbps: number }
@@ -27,7 +28,6 @@ const labels: Record<string, string> = {
   '720p': '720p · 4 Mbps',
   '480p': '480p · 1.5 Mbps',
 }
-const clock = (s: number) => new Date(Math.max(0, s) * 1000).toISOString().slice(s < 3600 ? 14 : 11, 19)
 const seconds = (s: string) => s.split(':').reduce((n, x) => n * 60 + Number(x), 0)
 export function vtt(text: string): Cue[] {
   return text
@@ -148,7 +148,7 @@ export default function Player({
     fallback = useRef(false),
     generation = useRef(0),
     idle = useRef(0),
-    offset = useRef(0)
+    offset = useRef<number | null>(null)
   const [plan, show] = useState<Plan>(),
     [time, setTime] = useState(pos.current),
     [error, fail] = useState(''),
@@ -198,16 +198,41 @@ export default function Player({
   const stop = (id: string) => api('heartbeat', { id, position: pos.current, stop: true }).catch(() => {})
   function attach(p: Plan) {
     const el = video.current!
+    const version = generation.current
+    const target = pos.current
+    offset.current = null
     engine.current?.destroy()
     engine.current = null
     current.current = p
     show(p)
-    offset.current = p.offset
     const direct = p.stream.mode === 'Direct play'
-    const ready = () => {
-      if (current.current?.stream.job !== p.stream.job) return
-      if (direct) el.currentTime = pos.current
+    const active = () => current.current === p && generation.current === version
+    const ready = async () => {
+      if (!active()) return
+      let start = p.offset
+      if (target > 0 && !direct && p.stream.mode !== 'Transcode') {
+        // The worker has read the actual keyframe by the time metadata is available.
+        try {
+          let next: Plan
+          do {
+            next = await api<Plan>('heartbeat', { id: p.stream.id, position: target })
+            if (!active() || next.stream.job !== p.stream.job) return
+            if (next.stream.state === 'starting') await new Promise((resolve) => setTimeout(resolve, 100))
+          } while (active() && next.stream.state === 'starting')
+          if (!active()) return
+          start = next.offset
+        } catch (e) {
+          if (active()) {
+            fail(message(e))
+            load(false)
+          }
+          return
+        }
+      }
+      offset.current = start
+      if (target > start) el.currentTime = target - start
       void el.play().catch(() => {
+        if (!active()) return
         pause(true)
         load(false)
       })
@@ -225,7 +250,7 @@ export default function Player({
       hls.loadSource(p.url)
       hls.attachMedia(el)
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal && engine.current === hls) {
+        if (data.fatal && active() && engine.current === hls) {
           fail('Stream interrupted. Retry from your current position.')
           load(false)
         }
@@ -237,6 +262,8 @@ export default function Player({
   }
   async function start(q: string, a = audio, skip = false) {
     const version = ++generation.current
+    const position = pos.current
+    offset.current = null
     open('')
     load(true)
     fail('')
@@ -247,7 +274,7 @@ export default function Player({
       if (skip || fallback.current) caps.direct = false
       const body = {
         media: m.id,
-        position: pos.current,
+        position,
         audio: a,
         ...caps,
         forceTranscode: fallback.current,
@@ -279,7 +306,7 @@ export default function Player({
     }
   }
   function badMedia() {
-    if (!current.current) return
+    if (!current.current || !video.current?.error) return
     if (!fallback.current && current.current.stream.mode !== 'Transcode') {
       fallback.current = true
       void start('Auto', audio, true)
@@ -291,7 +318,8 @@ export default function Player({
   function seek(to: number) {
     const t = Math.max(0, Math.min(to, m.duration - 0.1))
     update(t)
-    if (current.current?.stream.mode === 'Direct play') video.current!.currentTime = t
+    if (current.current?.stream.mode === 'Direct play' && offset.current !== null)
+      video.current!.currentTime = t
     else void start(quality)
   }
   function toggle() {
@@ -408,9 +436,11 @@ export default function Player({
         onCanPlay={() => load(false)}
         onWaiting={() => load(true)}
         onTimeUpdate={(e) => {
-          if (e.currentTarget.readyState >= 1) update(e.currentTarget.currentTime + offset.current)
+          if (offset.current !== null && e.currentTarget.readyState >= 1)
+            update(Math.min(m.duration, e.currentTarget.currentTime + offset.current))
         }}
         onEnded={() => {
+          if (offset.current === null) return
           update(m.duration)
           back()
         }}
@@ -561,23 +591,17 @@ export default function Player({
               <X size={17} />
             </button>
           </div>
-          <p>{s.reason}</p>
-          <dl>
-            {Object.entries({
+          <p>{s.pipeline.decision}</p>
+          <Facts
+            rows={{
               Mode: s.mode,
-              Source: m.height + 'p · ' + m.video,
-              Output: plan!.height + 'p · ' + s.quality,
-              Network: ((s.bytes * 8) / 1e6 / Math.max(1, Date.now() / 1000 - s.opened)).toFixed(1) + ' Mbps',
+              ...formats(s),
+              'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
               Subtitles: m.subtitles[sub] || 'Off',
-            }).map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
+            }}
+          />
           {admin && (
-            <a className="back" href="#admin/activity" target="_blank" rel="noreferrer">
+            <a className="activity-link" href="#admin/activity" target="_blank" rel="noreferrer">
               Server activity
             </a>
           )}

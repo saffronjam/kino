@@ -74,6 +74,37 @@ fn opt_in_priority_and_fairness() {
     assert_eq!(pick(&p, &s, &cfg), "");
 }
 #[test]
+fn pipeline_tracks_acceleration_and_failover() {
+    let mut device = Device {
+        kind: "QSV".into(),
+        hardware_scale: true,
+        decode: vec!["hevc10".into()],
+        ..Default::default()
+    };
+    let mut pipeline = Pipeline {
+        video: "hevc10".into(),
+        ..Default::default()
+    };
+    let mut inventory = Inventory {
+        shared: true,
+        ..Default::default()
+    };
+    pipeline.assign(&inventory, &device);
+    assert_eq!(pipeline.filters, "QSV");
+    assert_eq!(pipeline.encoder, "h264_qsv");
+    assert!(pipeline.shared);
+    device.kind = "NVENC".into();
+    inventory.shared = false;
+    pipeline.assign(&inventory, &device);
+    assert_eq!(pipeline.filters, "CUDA");
+    assert_eq!(pipeline.encoder, "h264_nvenc");
+    assert!(!pipeline.shared);
+    pipeline.hdr = true;
+    pipeline.assign(&inventory, &device);
+    assert_eq!(pipeline.filters, "CPU");
+    assert_eq!(pipeline.encoder, "h264_nvenc");
+}
+#[test]
 fn restrict_segment_names() {
     assert!(output("part42.m4s"));
     for file in [

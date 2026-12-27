@@ -33,6 +33,7 @@ export type Media = {
 }
 export type Stream = {
   id: string
+  media: string
   job: string
   name: string
   worker: string
@@ -42,6 +43,24 @@ export type Stream = {
   duration: number
   bytes: number
   source_bytes: number
+  upload_bytes: number
+  pipeline: {
+    decision: string
+    container: string
+    video: string
+    height: number
+    hdr: boolean
+    audio: string
+    channels: number
+    copy_video: boolean
+    copy_audio: boolean
+    output_height: number
+    video_kbps: number
+    worker_name: string
+    encoder: string
+    filters: string
+    shared: boolean
+  }
   opened: number
   mode: string
   quality: string

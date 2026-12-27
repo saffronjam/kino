@@ -1,0 +1,131 @@
+import { useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import type { Stream } from './api'
+
+export const clock = (s: number) =>
+  new Date(Math.max(0, s) * 1000).toISOString().slice(s < 3600 ? 14 : 11, 19)
+export const working = (s: Stream) => Boolean(s.worker && ['starting', 'running'].includes(s.state))
+const mb = (n: number) => (n / 1e6).toFixed(1) + ' MB'
+const rate = (bytes: number, seconds: number) =>
+  ((bytes * 8) / 1e6 / Math.max(1, seconds)).toFixed(1) + ' Mbps'
+export const average = (s: Stream, now: number) => rate(s.bytes, now - s.opened)
+export function Facts({ rows }: { rows: Record<string, string> }) {
+  return (
+    <dl>
+      {Object.entries(rows).map(
+        ([k, v]) =>
+          v && (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  )
+}
+export function formats({ pipeline: p }: Stream) {
+  const video =
+    ({ h264: 'H.264', hevc10: 'HEVC 10-bit' } as Record<string, string>)[p.video] ?? p.video.toUpperCase()
+  const source = p.height + 'p · ' + video + (p.hdr ? ' HDR' : '')
+  const audio = p.audio ? p.audio.toUpperCase() + ' ' + p.channels + ' ch' : 'None'
+  return {
+    Source: source + ' · ' + p.container.toUpperCase(),
+    Output: p.copy_video
+      ? 'Video unchanged'
+      : p.output_height + 'p · H.264 · ' + p.video_kbps / 1000 + ' Mbps',
+    Audio: p.copy_audio ? audio : audio + ' → AAC stereo',
+    Encoder: p.encoder,
+    'Decode & scale': p.filters,
+    'Tone mapping': p.hdr && !p.copy_video ? 'HDR → SDR' : '',
+  }
+}
+
+export function SessionRow({
+  s,
+  now,
+  previous,
+}: {
+  s: Stream
+  now: number
+  previous?: { time: number; sessions: Stream[] }
+}) {
+  const [opened, expand] = useState(false)
+  const p = s.pipeline
+  const sample = previous?.sessions.find((other) => other.id === s.id)
+  const throughput = previous && sample ? rate(s.bytes - sample.bytes, now - previous.time) : '—'
+  const label = s.state === 'done' ? 'Ready' : s.state === 'running' ? 'Streaming' : s.state
+  return (
+    <div className="session-row">
+      <button
+        className="session-cols session-line"
+        onClick={() => expand(!opened)}
+        aria-expanded={opened}
+        aria-label={'Inspect ' + s.title}
+      >
+        <span className="session-media">
+          <img
+            src={'/api/assets/' + s.media + '/cover.jpg'}
+            alt=""
+            onError={(e) => (e.currentTarget.hidden = true)}
+          />
+          <span>
+            <strong>{s.title}</strong>
+            <small>{s.name}</small>
+          </span>
+        </span>
+        <span className="client">
+          <span>
+            {p.worker_name || 'Server'}
+            <small>{p.encoder || (s.worker ? 'HLS' : 'Original file')}</small>
+          </span>
+        </span>
+        <span className="method">
+          <span className={s.worker ? 'warning' : 'positive'}>
+            <i />
+            {s.mode}
+          </span>
+          <small>
+            {p.output_height}p · {label}
+          </small>
+        </span>
+        <span className="position">
+          {clock(s.position)} <span className="dim">/ {clock(s.duration)}</span>
+          <span className="progress">
+            <span style={{ width: (100 * s.position) / s.duration + '%' }} />
+          </span>
+        </span>
+        <span className="rate">
+          {throughput}
+          <small>{mb(s.bytes)}</small>
+        </span>
+        <ChevronDown size={17} />
+      </button>
+      {opened && (
+        <div className="session-expanded">
+          <div>
+            <strong>{s.mode}</strong>
+            <p>{p.decision}</p>
+            {s.worker && <p>{s.reason}</p>}
+            {s.error && <p role="alert">{s.error}</p>}
+            <a className="text-link" href={'#title/' + s.media}>
+              View title <ChevronRight size={15} />
+            </a>
+          </div>
+          <Facts rows={formats(s)} />
+          <Facts
+            rows={{
+              'Average to viewer': average(s, now),
+              'Sent to viewer': mb(s.bytes),
+              'Worker input': s.worker ? (p.shared ? 'Shared storage' : 'Server ranges') : '',
+              'Sent to worker': s.worker ? mb(s.source_bytes) : '',
+              'From worker': s.worker ? mb(s.upload_bytes) : '',
+              'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
+              'Processing speed': working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
+            }}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

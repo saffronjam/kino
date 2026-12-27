@@ -104,6 +104,7 @@ async fn connect(
         .keep_alive_timeout(Duration::from_secs(8));
     let mut client = SchedulerClient::new(endpoint.connect().await?);
     let (out, rx) = mpsc::channel(64);
+    inv.shared = a.shared.is_some();
     out.send(Report {
         worker: cred.id.clone(),
         inventory_json: serde_json::to_string(inv)?,
@@ -124,6 +125,7 @@ async fn connect(
                     Action::Probe => {
                         if controls.is_empty() {
                             *inv = kino_media::probe::inventory(a.name.clone()).await?;
+                            inv.shared = a.shared.is_some();
                             out.send(Report {
                                 inventory_json: serde_json::to_string(inv)?,
                                 ..Default::default()

@@ -122,8 +122,11 @@ pub fn naming(path: &Path) -> Media {
     }
     m
 }
+pub fn ffprobe() -> Command {
+    Command::new(std::env::var("KINO_FFPROBE").unwrap_or("ffprobe".into()))
+}
 pub async fn inspect(path: &Path) -> Result<Media> {
-    let mut c = Command::new(std::env::var("KINO_FFPROBE").unwrap_or("ffprobe".into()));
+    let mut c = ffprobe();
     c.args([
         "-v",
         "error",
