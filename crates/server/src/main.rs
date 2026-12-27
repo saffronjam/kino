@@ -255,6 +255,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/account", post(auth::account))
         .route("/api/enroll", post(stream::enroll))
         .route("/api/library", get(library::list))
+        .route("/api/library/dismiss", post(library::dismiss))
         .route("/api/assets/{id}/{file}", get(library::asset))
         .route("/api/play", post(stream::play))
         .route("/api/heartbeat", post(stream::heartbeat))

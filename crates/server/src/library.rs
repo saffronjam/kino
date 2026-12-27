@@ -417,10 +417,25 @@ pub async fn update(a: &App, uid: &str, m: &Media) -> anyhow::Result<()> {
         .await?;
     Ok(())
 }
+pub async fn dismiss(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    let u = auth::user(&a, &h).await?;
+    let media = field(&v, "media");
+    require(!media.is_empty(), "Missing media ID")?;
+    sqlx::query("UPDATE progress SET dismissed=1 WHERE user=? AND media=?")
+        .bind(u.id)
+        .bind(media)
+        .execute(&a.db)
+        .await?;
+    Ok(Json(json!({})))
+}
 pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let u = auth::user(&a, &h).await?;
-    let rows: Vec<(String, String, i64, f64, i64)> = sqlx::query_as(
-        "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0)
+    let rows: Vec<(String, String, i64, f64, i64, bool)> = sqlx::query_as(
+        "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0),coalesce(dismissed,0)
          FROM media LEFT JOIN progress ON media.id=progress.media AND progress.user=?
          WHERE available=1 ORDER BY added DESC,media.rowid DESC",
     )
@@ -428,7 +443,7 @@ pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     .fetch_all(&a.db)
     .await?;
     let mut items = Vec::new();
-    for (uid, info, added, pos, updated) in rows {
+    for (uid, info, added, pos, updated, dismissed) in rows {
         let mut m: Value = serde_json::from_str(&info)?;
         if m["duration"] == 0.0 {
             continue;
@@ -437,6 +452,7 @@ pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
         m["added"] = json!(added);
         m["position"] = json!(pos);
         m["updated"] = json!(updated);
+        m["dismissed"] = json!(dismissed);
         items.push(m);
     }
     Ok(Json(

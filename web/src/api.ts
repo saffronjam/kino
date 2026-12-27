@@ -18,6 +18,7 @@ export type Media = {
   duration: number
   position: number
   updated: number
+  dismissed: boolean
   added: number
   width: number
   height: number

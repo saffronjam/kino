@@ -22,6 +22,7 @@ import {
   Tv,
   Trash2,
   UserRound,
+  X,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
@@ -236,15 +237,38 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
     </div>
   )
 }
-function Mosaic({
-  items,
-  heading,
-  showProgress = false,
-}: {
-  items: Media[]
-  heading?: string
-  showProgress?: boolean
-}) {
+type Dismiss = (id: string) => Promise<boolean>
+function DismissButton({ item, dismiss }: { item: Media; dismiss: Dismiss }) {
+  const [pending, setPending] = useState(false)
+  const title = [item.title, episode(item)].filter(Boolean).join(' ')
+  return (
+    <button
+      type="button"
+      className="view-dismiss"
+      aria-label={'Remove ' + title + ' from Continue watching'}
+      aria-busy={pending}
+      aria-disabled={pending}
+      onClick={async (event) => {
+        if (pending) return
+        const button = event.currentTarget
+        setPending(true)
+        const removed = await dismiss(item.id)
+        setPending(false)
+        if (removed && document.activeElement === button) {
+          const card = button.closest('article')!
+          const next = card.nextElementSibling ?? card.previousElementSibling
+          const target =
+            next?.querySelector<HTMLAnchorElement>('.mosaic-photo') ??
+            card.closest('section')?.nextElementSibling?.querySelector<HTMLAnchorElement>('.mosaic-photo')
+          target?.focus({ preventScroll: true })
+        }
+      }}
+    >
+      <X size={18} />
+    </button>
+  )
+}
+function Mosaic({ items, heading, dismiss }: { items: Media[]; heading?: string; dismiss?: Dismiss }) {
   if (!items.length) return null
   return (
     <section>
@@ -261,13 +285,13 @@ function Mosaic({
                 <small>
                   {[
                     episode(m) || m.year,
-                    showProgress ? duration(m.duration - m.position) + ' left' : duration(m.duration),
+                    dismiss ? duration(m.duration - m.position) + ' left' : duration(m.duration),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
                 </small>
               </div>
-              {showProgress && m.duration > 0 && (
+              {dismiss && m.duration > 0 && (
                 <span className="progress">
                   <span style={{ width: (100 * m.position) / m.duration + '%' }} />
                 </span>
@@ -276,6 +300,7 @@ function Mosaic({
             <a className="view-play" href={'#play/' + m.id} aria-label={'Play ' + m.title}>
               <Play fill="currentColor" />
             </a>
+            {dismiss && <DismissButton item={m} dismiss={dismiss} />}
           </article>
         ))}
       </div>
@@ -354,17 +379,19 @@ function Browse({
   items,
   busy,
   admin,
+  dismiss,
 }: {
   page: string
   items: Media[]
   busy: boolean
   admin: boolean
+  dismiss: Dismiss
 }) {
   const [genre, filter] = useState('All genres'),
     [order, sort] = useState('Recently added')
   const series = page === 'series',
     home = page === 'home'
-  const active = items.filter((m) => m.position > 0).sort((a, b) => b.updated - a.updated)
+  const active = items.filter((m) => m.position > 0 && !m.dismissed).sort((a, b) => b.updated - a.updated)
   const all = titles(items.filter((m) => home || series === (m.episode !== null)))
   const loading = busy && !items.length
   const genres = Array.from(new Set(all.flatMap((m) => m.genres))).sort()
@@ -380,7 +407,7 @@ function Browse({
   return (
     <main className="view-body">
       {home ? (
-        <Mosaic heading="Continue watching" items={active} showProgress />
+        <Mosaic heading="Continue watching" items={active} dismiss={dismiss} />
       ) : (
         <div className="view-head">
           <h1>{series ? 'Series' : 'Movies'}</h1>
@@ -553,6 +580,30 @@ function App() {
       clearTimeout(timer)
     }
   }, [acc, route, attempt])
+  async function dismiss(media: string) {
+    try {
+      fail('')
+      await Promise.all([
+        api('library/dismiss', { media }),
+        new Promise((resolve) =>
+          setTimeout(resolve, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160),
+        ),
+      ])
+      library(
+        (current) =>
+          current && {
+            ...current,
+            items: current.items.map((item) => (item.id === media ? { ...item, dismissed: true } : item)),
+          },
+      )
+      // Invalidate any poll that started before the dismissal.
+      retry((n) => n + 1)
+      return true
+    } catch (e) {
+      fail(message(e))
+      return false
+    }
+  }
   const title = items.find((m) => m.id === id)
   if (acc === undefined) return <LoadingScreen />
   if (needsBootstrap && !(page === 'bootstrap' && id)) return <Setup refresh={refresh} />
@@ -681,6 +732,7 @@ function App() {
           items={items}
           busy={busy}
           admin={acc.user.admin}
+          dismiss={dismiss}
         />
       )}
       {searchOpen && <LibrarySearch items={items} close={() => showSearch(false)} />}

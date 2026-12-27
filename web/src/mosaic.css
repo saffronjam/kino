@@ -75,6 +75,11 @@
   grid-column: span 4;
   min-width: 0;
   container-type: inline-size;
+  transition: opacity var(--motion-fade);
+}
+.mosaic-grid article:has(.view-dismiss[aria-busy='true']) {
+  opacity: 0.3;
+  pointer-events: none;
 }
 .mosaic-grid article:nth-child(6n + 1) {
   grid-column: span 5;
@@ -170,6 +175,38 @@
   background: var(--accent);
   color: #171218;
 }
+.view-dismiss {
+  position: absolute;
+  top: var(--play-inset);
+  right: var(--play-inset);
+  width: clamp(34px, 2.2vw, 42px);
+  aspect-ratio: 1;
+  border: 1px solid #ffffff50;
+  border-radius: 50%;
+  background: #0c0d0f9c;
+  backdrop-filter: blur(15px);
+  transition:
+    opacity var(--motion-fade),
+    background var(--motion-fade),
+    color var(--motion-fade);
+}
+.view-dismiss::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+}
+.view-dismiss:hover,
+:where(:root:not([data-pointer-focus])) .view-dismiss:focus-visible {
+  color: var(--bg);
+  background: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mosaic-grid article:not(:hover, :focus-within) .view-dismiss {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .mosaic-grid .progress {
   position: absolute;
   z-index: 1;
@@ -242,5 +279,10 @@
     bottom: auto;
     right: 10px;
     width: 30px;
+  }
+  .mosaic-grid .view-dismiss {
+    top: 10px;
+    left: 10px;
+    right: auto;
   }
 }

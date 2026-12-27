@@ -480,7 +480,17 @@ pub async fn heartbeat(
     } else {
         s.position
     };
-    sqlx::query("INSERT INTO progress VALUES(?,?,?,unixepoch()) ON CONFLICT(user,media) DO UPDATE SET position=excluded.position,updated=excluded.updated").bind(&s.user).bind(&s.media).bind(pos).execute(&a.db).await?;
+    // A paused player on another device can keep sending the same position.
+    sqlx::query(
+        "INSERT INTO progress(user,media,position,updated) VALUES(?,?,?,unixepoch())
+         ON CONFLICT(user,media) DO UPDATE SET position=excluded.position, updated=excluded.updated,
+         dismissed=CASE WHEN progress.position=excluded.position THEN progress.dismissed ELSE 0 END",
+    )
+    .bind(&s.user)
+    .bind(&s.media)
+    .bind(pos)
+    .execute(&a.db)
+    .await?;
     Ok(Json(s.view()))
 }
 pub async fn source(a: &App, path: &str) -> anyhow::Result<PathBuf> {
