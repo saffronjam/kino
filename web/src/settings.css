@@ -259,22 +259,6 @@
   position: relative;
   cursor: pointer;
 }
-.swatch input {
-  width: 23px;
-  height: 23px;
-  border: 1px solid #ffffff40;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-  border-radius: 50%;
-  overflow: hidden;
-}
-.swatch input::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-.swatch input::-webkit-color-swatch {
-  border: 0;
-}
 .pref-slider {
   grid-template-columns: 135px minmax(0, 1fr) 40px;
   align-items: center;

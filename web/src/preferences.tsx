@@ -3,6 +3,7 @@ import { Save, X } from 'lucide-react'
 import { useModalDialog } from './dialog'
 import { Dropdown } from './dropdown'
 import { CaptionPreview } from './captions'
+import { ColorPicker } from './color-picker'
 import { defaultPreferences, qualities, type Preferences } from './settings'
 export function PreferenceDialog({
   value,
@@ -28,22 +29,6 @@ export function PreferenceDialog({
           onChange={(v) => set({ ...draft, [key]: v })}
         />
       </div>
-    )
-  }
-  function swatch(key: 'color' | 'background', label: string) {
-    return (
-      <label className="pref-field">
-        {label}
-        <span className="swatch">
-          <input
-            aria-label={label}
-            type="color"
-            value={draft[key]}
-            onChange={(e) => set({ ...draft, [key]: e.target.value })}
-          />
-          {draft[key].toUpperCase()}
-        </span>
-      </label>
     )
   }
   function slider(key: 'position' | 'opacity', label: string, min: number, max: number) {
@@ -91,8 +76,16 @@ export function PreferenceDialog({
               {pick('size', 'Size', ['Small', 'Medium', 'Large', 'Extra large'])}
               {pick('weight', 'Weight', ['Regular', 'Medium', 'Bold'])}
               {pick('edge', 'Text effect', ['None', 'Shadow', 'Outline'])}
-              {swatch('color', 'Text color')}
-              {swatch('background', 'Background')}
+              <ColorPicker
+                label="Text color"
+                value={draft.color}
+                onChange={(color) => set({ ...draft, color })}
+              />
+              <ColorPicker
+                label="Background"
+                value={draft.background}
+                onChange={(background) => set({ ...draft, background })}
+              />
             </div>
             {slider('opacity', 'Background opacity', 0, 100)}
             {slider('position', 'Bottom offset', 5, 40)}

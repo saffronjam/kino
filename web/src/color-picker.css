@@ -1,0 +1,124 @@
+.swatch > svg {
+  margin-left: auto;
+  color: #c8cad2;
+  transition: transform var(--motion-fade);
+}
+.swatch[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.swatch:hover,
+.swatch[aria-expanded='true'] {
+  border-color: #ffffff4a;
+  background: #2a2b30;
+}
+.color-dot,
+.color-presets button {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 1px solid #ffffff40;
+  border-radius: 50%;
+}
+.color-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(282px, 100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  padding: 18px;
+  background: #1c1d21;
+  border: 1px solid #ffffff26;
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: 0 16px 42px #0009;
+}
+.color-panel:popover-open {
+  display: grid;
+  gap: 18px;
+  animation: open-dialog var(--motion-panel);
+}
+.color-panel:empty {
+  visibility: hidden;
+}
+.color-panel .react-colorful {
+  width: 100%;
+  height: clamp(115px, 19dvh, 166px);
+  gap: 17px;
+}
+.color-panel .react-colorful__saturation {
+  border: 0;
+  border-radius: 10px;
+  cursor: crosshair;
+}
+.color-panel .react-colorful__hue {
+  height: 11px;
+  border-radius: var(--control-radius);
+  cursor: pointer;
+}
+.color-panel .react-colorful__pointer {
+  width: 17px;
+  height: 17px;
+  box-shadow:
+    0 0 0 1px #0004,
+    0 2px 6px #0006;
+}
+.color-panel .react-colorful__interactive:focus-visible .react-colorful__pointer {
+  outline: 2px solid #151619;
+  outline-offset: 1px;
+}
+.color-presets,
+.color-entry,
+.color-entry label {
+  display: flex;
+  align-items: center;
+}
+.color-presets {
+  justify-content: space-between;
+}
+.color-presets button {
+  transition: transform var(--motion-fade);
+}
+.color-presets button:hover {
+  transform: scale(1.12);
+}
+.color-presets button[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px #1c1d21,
+    0 0 0 3px var(--ink);
+}
+.color-entry {
+  gap: 12px;
+}
+.color-entry label {
+  min-width: 0;
+  flex: 1;
+  background: #121316;
+  border: 1px solid #ffffff26;
+  padding-inline: 9px;
+  height: 36px;
+  border-radius: var(--control-radius);
+  color: var(--muted);
+}
+.color-entry label:focus-within {
+  border-color: var(--accent);
+}
+.color-entry .color-dot {
+  width: 18px;
+  height: 18px;
+  margin-right: 9px;
+}
+.color-entry input {
+  width: 100%;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  background: none;
+  color: var(--ink);
+  border: 0;
+  outline: none;
+}
+.color-entry .button {
+  font-size: 13px;
+  height: 36px;
+  gap: 6px;
+  padding-inline: 16px;
+}
