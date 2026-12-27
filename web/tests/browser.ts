@@ -40,6 +40,24 @@ async function request(path: string, body: object, expected = 200) {
 }
 const admin = (action = '', id = '', value?: unknown) => request('admin', { action, id, value })
 
+// Capture writes inside the test without changing the desktop clipboard.
+const clipboard: string[] = []
+await page.exposeFunction('recordCopy', (value: string) => clipboard.push(value))
+async function mockClipboard(mode: 'ok' | 'blocked' | 'missing') {
+  await page.evaluate((mode) => {
+    const writeText =
+      mode === 'ok'
+        ? Reflect.get(window, 'recordCopy')
+        : async () => {
+            throw new DOMException('Clipboard blocked', 'NotAllowedError')
+          }
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: mode === 'missing' ? undefined : { writeText },
+    })
+  }, mode)
+}
+
 async function privateLinks() {
   // Serve the same bundle on an intercepted HTTPS origin with disposable credentials.
   const origin = 'https://kino.test'
@@ -77,18 +95,13 @@ async function privateLinks() {
   assert(Math.abs(spin.y + spin.height / 2 - viewport.height / 2) < 1)
   sessionGate.resolve()
   await expect(loading).toBeHidden()
-  const clipboard: string[] = []
-  await page.exposeFunction('recordCopy', (value: string) => clipboard.push(value))
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: Reflect.get(window, 'recordCopy') },
-    }),
-  )
+  await mockClipboard('ok')
   for (const [button, copy, value] of [
     ['Create invite', 'Copy URL', link],
     ['Add new worker', 'Copy token', token],
   ]) {
     await btn(button).click()
+    if (button === 'Create invite') await btn('Create link').click()
     await expect(modal.getByRole('button', { name: copy })).toBeVisible()
     assert(!(await modal.innerHTML()).includes(value))
     await btn(copy).click()
@@ -98,6 +111,21 @@ async function privateLinks() {
     await expect(modal).toHaveCount(0)
     await page.goto(origin + '/#admin/workers')
   }
+  await mockClipboard('missing')
+  await btn('Add new worker').click()
+  await expect(modal.getByLabel('Copy token manually')).toHaveValue(token)
+  await expect(btn('Copy token')).toHaveCount(0)
+  await btn('Close').click()
+  await mockClipboard('blocked')
+  await page.goto(origin + '/#admin/users')
+  await btn('Create invite').click()
+  await btn('Create link').click()
+  await expect(btn('Copy URL')).toBeVisible()
+  assert(!(await modal.innerHTML()).includes(link))
+  await btn('Copy URL').click()
+  await expect(modal.getByLabel('Copy URL manually')).toHaveValue(link)
+  await expect(btn('Copy URL')).toHaveCount(0)
+  await btn('Close').click()
   for (const section of ['Movies', 'Series']) {
     await page.goto(origin + '/#' + section.toLowerCase())
     await expect(page.locator('.view-head h1')).toHaveText(section)
@@ -121,7 +149,7 @@ async function privateLinks() {
   await btn('Cancel').click()
   await page.goto(url)
   await page.unroute(origin + '/**')
-  console.log('HTTPS invite and join token copied without rendering their values')
+  console.log('HTTPS invite and token copy, missing clipboard and denied writes passed')
 }
 async function checkIntegrations() {
   await page.goto(url + '/#admin/integrations')
@@ -335,16 +363,44 @@ try {
   const viewer = await browser.newPage()
   await passkeyDevice(viewer)
   await page.goto(url + '/#admin/users')
+  assert(await page.evaluate(() => typeof navigator.clipboard?.writeText === 'function'))
+  await mockClipboard('ok')
+  const ticketCount = (await admin()).tickets.length
   await btn('Create invite').click()
-  const viewerLink = await modal.locator('code').innerText()
-  assert(viewerLink.startsWith(url + '/#invite/'))
+  const inviteName = modal.getByLabel('Invite name (optional)')
+  await expect(inviteName).toBeFocused()
+  await page.keyboard.press('Escape')
+  await request('admin', { action: 'invite', name: 'x'.repeat(65) }, 400)
+  assert.equal((await admin()).tickets.length, ticketCount)
+  await btn('Create invite').click()
+  await inviteName.fill('  Family room  ')
+  await btn('Create link').click()
+  await expect(btn('Copy URL')).toBeVisible()
+  assert(!(await modal.innerHTML()).includes('#invite/'))
+  await btn('Copy URL').click()
+  await expect(btn('Copied')).toBeVisible()
+  const viewerLink = clipboard.pop()
+  assert(viewerLink && viewerLink.startsWith(url + '/#invite/'))
   await page.keyboard.press('Escape')
   await expect(btn('Create invite')).toBeFocused()
   await expect(modal).toHaveCount(0)
+  await expect(page.getByText('Family room', { exact: true })).toBeVisible()
+  const [ticketId, , expires] = (await admin()).tickets[0]
+  await btn('Rename').first().click()
+  await expect(inviteName).toHaveValue('Family room')
+  await inviteName.fill('Alex')
+  await btn('Save').click()
+  await expect(modal).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Alex', { exact: true })).toBeVisible()
+  assert.deepEqual((await admin()).tickets[0], [ticketId, 'invite', expires, 'Alex'])
   await viewer.goto(viewerLink)
+  await expect(viewer.getByLabel('Username')).toHaveValue('')
   await viewer.getByLabel('Username').fill('viewer')
   await viewer.getByRole('button', { name: 'Create passkey' }).click()
   await expect(viewer.getByRole('button', { name: 'Profile' })).toBeVisible()
+  assert.equal((await admin()).tickets.length, ticketCount)
+  await request('admin', { action: 'rename-invite', id: ticketId, name: 'Already used' }, 400)
   const viewerPost = (path: string, data = {}) =>
     viewer.request.post(url + '/api/' + path, { headers: { Origin: url }, data })
   assert.equal((await viewerPost('admin')).status(), 403)
@@ -432,7 +488,8 @@ try {
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
   await page.evaluate(() => scrollTo(0, 0))
   await btn('Add new worker').click()
-  await expect(modal.locator('code')).toBeVisible()
+  await expect(btn('Copy token')).toBeVisible()
+  await expect(modal.locator('textarea,code')).toHaveCount(0)
   await expect(scrollbar).toBeHidden()
   assert.equal(await page.locator('.admin-bar').evaluate((el) => el.clientWidth), width)
   await btn('Close').click()

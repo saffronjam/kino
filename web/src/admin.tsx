@@ -7,6 +7,7 @@ import {
   Eraser,
   Info,
   KeyRound,
+  Link2,
   Link2Off,
   Pencil,
   Plus,
@@ -78,7 +79,7 @@ type Data = {
   settings: Settings
   workers: Worker[]
   users: [string, string, boolean, boolean][]
-  tickets: [string, string, number][]
+  tickets: [id: string, kind: 'invite' | 'recover' | 'worker' | 'bootstrap', expiry: number, label: string][]
   review: [string, string, string, boolean][]
   media: string
   integrations: Record<string, { set: boolean; locked: boolean; editable: boolean; error: boolean }>
@@ -257,6 +258,8 @@ const tickets = {
     detail: 'Share this link privately with the account owner. It works once and expires in 30 minutes.',
   },
 }
+const inviteName = { label: 'Invite name (optional)', min: 0, max: 64 }
+const inviteHint = 'Only administrators see this name. The recipient chooses their own username.'
 
 function TicketButton({
   action,
@@ -269,17 +272,16 @@ function TicketButton({
   id?: string
   disabled?: boolean
 }) {
-  const [ticket, show] = useState<{ value?: string; error?: string }>()
-  const { value, error } = ticket ?? {}
+  const [ticket, show] = useState<{ creating?: boolean; value?: string; error?: string }>()
+  const { creating, value, error } = ticket ?? {}
   const { title, icon: Icon, detail } = tickets[action]
-  const worker = action === 'worker'
-  const manual = location.protocol === 'http:' && !value?.startsWith('https://')
-  async function create() {
+  const invite = action === 'invite'
+  async function create(name?: string) {
     // A dismissed request must never populate a later dialog.
-    const pending = {}
+    const pending = { creating: true }
     show(pending)
     try {
-      const { link } = await api<{ link: string }>('admin', { action, id })
+      const { link } = await api<{ link: string }>('admin', { action, id, name })
       show((current) => (current === pending ? { value: link } : current))
       void run('')
     } catch (e) {
@@ -288,26 +290,95 @@ function TicketButton({
   }
   return (
     <>
-      <Btn click={create} disabled={disabled}>
+      <Btn click={() => (invite ? show({}) : create())} disabled={disabled}>
         <Icon size={16} />
         {title}
       </Btn>
       {ticket && (
-        <Dialog title={title} close={() => show(undefined)}>
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : value ? (
+        <Dialog title={invite && value ? 'Invite ready' : title} close={() => show(undefined)}>
+          {value ? (
             <>
               <p>{detail}</p>
-              {manual && <code>{value}</code>}
-              {(navigator.clipboard || !manual) && (
-                <CopyButton label={worker ? 'Copy token' : 'Copy URL'} value={value} />
-              )}
+              <CopyButton label={action === 'worker' ? 'Copy token' : 'Copy URL'} value={value} />
             </>
+          ) : invite ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!creating) void create(String(new FormData(e.currentTarget).get('name')).trim())
+              }}
+            >
+              <label>
+                {inviteName.label}
+                <input name="name" autoComplete="off" maxLength={inviteName.max} placeholder="e.g. Alex" />
+              </label>
+              <small>{inviteHint}</small>
+              {error && <p role="alert">{error}</p>}
+              <button type="submit" className="button primary" disabled={creating} aria-busy={creating}>
+                <BusyIcon icon={Link2} size={18} />
+                Create link
+              </button>
+            </form>
+          ) : error ? (
+            <p role="alert">{error}</p>
           ) : (
             <LoaderCircle aria-label="Creating" className="spin" />
           )}
         </Dialog>
+      )}
+    </>
+  )
+}
+
+function PendingLinks({
+  links,
+  cancel,
+  rename,
+}: {
+  links: Data['tickets']
+  cancel: (id: string) => void
+  rename: (id: string, name: string) => Promise<void>
+}) {
+  const [editing, edit] = useState<{ id: string; name: string }>()
+  const titles = {
+    invite: 'Library invite',
+    worker: 'Worker join token',
+    recover: 'Account recovery',
+    bootstrap: 'Administrator setup',
+  }
+  if (!links.length) return null
+  return (
+    <>
+      <h2>Pending links</h2>
+      <div className="admin-box">
+        {links.map(([id, kind, expiry, label]) => (
+          <Line
+            key={id}
+            title={label || titles[kind]}
+            detail={(label ? 'Invite · ' : '') + 'Expires ' + date(expiry)}
+          >
+            {kind === 'invite' && (
+              <Btn click={() => edit({ id, name: label })}>
+                <Pencil size={16} /> Rename
+              </Btn>
+            )}
+            <Btn click={() => cancel(id)}>
+              <Link2Off size={16} /> Revoke
+            </Btn>
+          </Line>
+        ))}
+      </div>
+      {editing && (
+        <ActionDialog
+          title="Rename invite"
+          action="Save"
+          icon={Save}
+          field={{ ...inviteName, value: editing.name }}
+          close={() => edit(undefined)}
+          submit={(name) => rename(editing.id, name)}
+        >
+          <p>{inviteHint}</p>
+        </ActionDialog>
       )}
     </>
   )
@@ -1052,19 +1123,13 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                       </Line>
                     ))}
                   </div>
-                  {!!data.tickets.length && (
-                    <>
-                      <h2>Pending links</h2>
-                      {data.tickets.map(([id, kind, expiry]) => (
-                        <Line key={id} title={kind} detail={'Expires ' + date(expiry)}>
-                          <Btn click={() => run('cancel', id)}>
-                            <Link2Off size={16} />
-                            Revoke
-                          </Btn>
-                        </Line>
-                      ))}
-                    </>
-                  )}
+                  <PendingLinks
+                    links={data.tickets}
+                    cancel={(id) => run('cancel', id)}
+                    rename={async (id, name) =>
+                      set(await api<Data>('admin', { action: 'rename-invite', id, name }))
+                    }
+                  />
                 </>
               )}
               {page === 'integrations' && (

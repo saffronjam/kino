@@ -199,7 +199,7 @@ async fn main() -> anyhow::Result<()> {
                     .await?,
             ),
         };
-        let token = auth::ticket(&db, kind, &target).await?;
+        let token = auth::ticket(&db, kind, &target, "").await?;
         if kind == "worker" {
             println!("{token}");
         } else {

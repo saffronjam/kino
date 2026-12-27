@@ -22,6 +22,15 @@ pub async fn events(State(a): State<App>, h: HeaderMap) -> Result<Response> {
     };
     Ok(Sse::new(events).into_response())
 }
+fn invite_label(v: &Value) -> Result<&str> {
+    let name = field(v, "name").trim();
+    require(
+        name.chars().count() <= 64 && !name.chars().any(char::is_control),
+        "Use up to 64 characters on one line",
+    )?;
+    Ok(name)
+}
+
 pub async fn action(
     State(a): State<App>,
     h: HeaderMap,
@@ -34,13 +43,31 @@ pub async fn action(
     match op {
         "worker" | "invite" | "recover" => {
             let target = if op == "recover" { key } else { "" };
-            let token = auth::ticket(&a.db, op, target).await?;
+            let label = if op == "invite" {
+                invite_label(&v)?
+            } else {
+                ""
+            };
+            let token = auth::ticket(&a.db, op, target, label).await?;
             let link = if op == "worker" {
                 token
             } else {
                 format!("{}/#{op}/{token}", a.origin)
             };
             return Ok(Json(json!({"link":link})));
+        }
+        "rename-invite" => {
+            let updated = sqlx::query(
+                "UPDATE tickets SET label=? WHERE id=? AND kind='invite' AND expires>unixepoch()",
+            )
+            .bind(invite_label(&v)?)
+            .bind(key)
+            .execute(&a.db)
+            .await?;
+            require(
+                updated.rows_affected() == 1,
+                "This invite is no longer pending",
+            )?;
         }
         "cancel" => {
             sqlx::query("DELETE FROM tickets WHERE id=?")
@@ -177,10 +204,11 @@ pub async fn action(
         sqlx::query_as("SELECT id,name,admin,suspended FROM users ORDER BY name")
             .fetch_all(&a.db)
             .await?;
-    let tickets: Vec<(String, String, i64)> =
-        sqlx::query_as("SELECT id,kind,expires FROM tickets WHERE expires>unixepoch()")
-            .fetch_all(&a.db)
-            .await?;
+    let tickets: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT id,kind,expires,label FROM tickets WHERE expires>unixepoch() ORDER BY rowid DESC",
+    )
+    .fetch_all(&a.db)
+    .await?;
     let review:Vec<(String,String,String,bool)>=sqlx::query_as("SELECT id,path,info,available FROM media WHERE available=0 OR json_extract(info,'$.issue')!=''").fetch_all(&a.db).await?;
     let rows: Vec<(String, String, String, String, i64)> =
         sqlx::query_as("SELECT id,name,inventory,policy,expires FROM workers WHERE revoked=0")

@@ -10,7 +10,9 @@ Use Linux x86-64, a current stable Rust toolchain with rustfmt and Clippy, OpenS
 2. Run `just dev` for the default library at `.kino/media/` or `just dev --media PATH` for an existing library. Use a directory separate from server state.
 3. In a second terminal run `just bootstrap` once. Open the private link on the same origin, choose a username and create a discoverable passkey. Subsequent sign-ins only need the passkey.
 4. Open **Profile → Administration → Workers** and enable each permitted device, including software if wanted. Use **Compatibility** to limit codecs. Direct playback works without a worker.
-5. Invite viewers under **Users**. `just recover USERNAME` issues a one-use link to replace that account's passkeys and close existing sessions. Keep all setup, recovery and enrollment links private.
+5. Invite viewers under **Users → Create invite**. An optional name helps administrators identify the link under **Pending links**. Renaming it preserves the URL and expiry. The viewer chooses their own username.
+
+Copy invites, recovery links and worker tokens before closing the dialog. Kino shows the value for manual copying only if the browser cannot write to the clipboard. Keep these values private. `just recover USERNAME` issues a one-use link to replace that account's passkeys and close existing sessions.
 
 The default dev origin is `http://localhost:3000`. Bun serves the UI and forwards API traffic to the loopback server on port 8080. The worker connects to port 7443. Restart the dev stack after Rust changes. Run `just` to see all commands.
 

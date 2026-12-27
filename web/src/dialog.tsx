@@ -86,7 +86,7 @@ export function ActionDialog({
           <label>
             {field.label}
             <input
-              required
+              required={field.min > 0}
               name="name"
               minLength={field.min}
               maxLength={field.max}
@@ -129,29 +129,41 @@ export function CopyButton({
     const timer = setTimeout(() => set('idle'), 2000)
     return () => clearTimeout(timer)
   }, [status])
+  if (typeof navigator.clipboard?.writeText !== 'function' || status === 'failed') {
+    if (compact) return status === 'failed' ? <small role="alert">Copy the command manually.</small> : null
+    return (
+      <label>
+        {label} manually
+        <textarea
+          autoFocus
+          readOnly
+          rows={3}
+          value={value}
+          onFocus={(e) => e.currentTarget.select()}
+          onClick={(e) => e.currentTarget.select()}
+        />
+      </label>
+    )
+  }
   const text = status === 'copied' ? 'Copied' : label
   return (
-    <>
-      <button
-        type="button"
-        className={compact ? 'icon-btn' : 'button primary'}
-        aria-label={text}
-        aria-live="polite"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value)
-            set('copied')
-          } catch {
-            set('failed')
-          }
-        }}
-      >
-        {status === 'copied' ? <Check size={18} /> : <Copy size={18} />}
-        {!compact && text}
-      </button>
-      {status === 'failed' && (
-        <small role="alert">Couldn’t copy. Allow clipboard access and try again.</small>
-      )}
-    </>
+    <button
+      type="button"
+      autoFocus={!compact}
+      className={compact ? 'icon-btn' : 'button primary'}
+      aria-label={text}
+      aria-live="polite"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value)
+          set('copied')
+        } catch {
+          set('failed')
+        }
+      }}
+    >
+      {status === 'copied' ? <Check size={18} /> : <Copy size={18} />}
+      {!compact && text}
+    </button>
   )
 }

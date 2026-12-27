@@ -67,7 +67,12 @@ pub async fn user(a: &App, h: &HeaderMap) -> Result<User> {
         .ok_or(Error::Login)?;
     sqlx::query_as("SELECT users.id,name,admin,sessions.id session FROM users JOIN sessions ON users.id=sessions.user WHERE sessions.id=? AND expires>unixepoch() AND suspended=0").bind(digest(token)).fetch_optional(&a.db).await?.ok_or(Error::Login)
 }
-pub async fn ticket(db: &SqlitePool, kind: &str, target: &str) -> anyhow::Result<String> {
+pub async fn ticket(
+    db: &SqlitePool,
+    kind: &str,
+    target: &str,
+    label: &str,
+) -> anyhow::Result<String> {
     let token = secret();
     let ttl = match kind {
         "worker" => 600,
@@ -82,11 +87,12 @@ pub async fn ticket(db: &SqlitePool, kind: &str, target: &str) -> anyhow::Result
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("INSERT INTO tickets VALUES(?,?,?,?)")
+    sqlx::query("INSERT INTO tickets (id,kind,target,expires,label) VALUES(?,?,?,?,?)")
         .bind(digest(&token))
         .bind(kind)
         .bind(target)
         .bind(now() + ttl)
+        .bind(label)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

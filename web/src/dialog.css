@@ -87,7 +87,7 @@
 .kino-dialog .danger:hover {
   background: #ff9e99;
 }
-.kino-dialog code,
+.kino-dialog textarea,
 .setup-command {
   background: #0f1012;
   border: 1px solid var(--hair);
@@ -96,6 +96,13 @@
   color: var(--accent);
   font-size: 14px;
   user-select: all;
+}
+.kino-dialog textarea {
+  min-width: 0;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+  user-select: text;
 }
 .kino-dialog .button:only-of-type {
   width: 100%;
