@@ -767,11 +767,14 @@ try {
   await page.mouse.move(30, 30)
   await btn('Exit player').click()
   console.log('Browser player, quality switch, progress and performance charts passed')
-  const pending = await request('play', { ...play, quality: '480p', position: 5 })
-  assert.equal(pending.stream.worker, two.id)
   await page.goto(url + '/#admin/workers')
   await page.locator('.worker').filter({ hasText: two.name }).getByRole('button', { name: 'Revoke' }).click()
-  await modal.getByRole('button', { name: 'Revoke' }).click()
+  // Only active jobs fail over. Let the dialog settle before starting the short clip.
+  const revoke = modal.getByRole('button', { name: 'Revoke' })
+  await revoke.click({ trial: true })
+  const pending = await request('play', { ...play, quality: '480p', position: 5 })
+  assert.equal(pending.stream.worker, two.id)
+  await revoke.click()
   await expect(modal).toHaveCount(0)
   await until(async () => {
     const p = await request('heartbeat', { id: pending.stream.id, position: 5 })
