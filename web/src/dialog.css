@@ -8,23 +8,23 @@
   box-shadow: 0 24px 90px #0008;
   overflow-wrap: anywhere;
 }
-.kino-dialog[open] {
-  animation: open-dialog 210ms cubic-bezier(0.2, 0.8, 0.25, 1);
+dialog[open] {
+  animation: open-dialog var(--motion-panel);
+}
+dialog[open]::backdrop {
+  animation: fade-in var(--motion-fade);
 }
 .kino-dialog::backdrop {
   background: #050507a6;
   backdrop-filter: blur(5px);
-  animation: dim-page 180ms ease-out;
 }
 @keyframes open-dialog {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.97);
+    transform: translateY(-16px);
   }
-}
-@keyframes dim-page {
-  from {
-    opacity: 0;
+  65% {
+    opacity: 1;
   }
 }
 .kino-dialog > div,

@@ -258,12 +258,25 @@
   column-gap: clamp(14px, 2vw, 40px);
   padding: 0 24px;
 }
+.session-row,
+.session-line .method,
+.live-status,
+.status-chip {
+  animation: fade-in var(--motion-fade);
+}
 .session-line {
   width: 100%;
   min-height: 98px;
   text-align: left;
   border-top: 1px solid var(--line);
   padding-block: 16px;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-fade);
+}
+.session-line > svg {
+  transition:
+    transform var(--motion-panel),
+    color var(--motion-fade);
 }
 .session-line:hover,
 .events a:hover {

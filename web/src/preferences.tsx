@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Save, X } from 'lucide-react'
+import { useModalDialog } from './dialog'
 import { Dropdown } from './dropdown'
 import { CaptionPreview } from './captions'
 import { defaultPreferences, qualities, type Preferences } from './settings'
@@ -14,11 +15,8 @@ export function PreferenceDialog({
   save: (v: Preferences) => void
   close: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModalDialog()
   const [draft, set] = useState(value)
-  useEffect(() => {
-    dialog.current?.showModal()
-  }, [])
   function pick(key: keyof Preferences, label: string, options: string[]) {
     return (
       <div className="pref-field">

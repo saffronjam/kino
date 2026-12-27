@@ -420,6 +420,14 @@ function DeviceName({ device }: { device: Device }) {
   )
 }
 
+function WorkerStatus({ online }: { online?: boolean }) {
+  const label = online === undefined ? 'Connecting' : online ? 'Online' : 'Offline'
+  return (
+    <span key={label} className={'status-chip' + (online ? ' positive' : '')}>
+      {label}
+    </span>
+  )
+}
 function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Run; compat: boolean }) {
   const [revoking, revoke] = useState<Worker>()
   return (
@@ -456,9 +464,7 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
           <section className="worker" key={w.id}>
             <h2>
               {w.name}
-              <span className={'status-chip' + (liveWorker ? ' positive' : '')}>
-                {liveWorker ? 'Online' : 'Offline'}
-              </span>
+              <WorkerStatus online={live && !!liveWorker} />
             </h2>
             {!compat && (
               <div className="admin-box">
@@ -1013,7 +1019,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             <ChevronRight size={14} />
             {heading}
           </div>
-          <span className={'live-status ' + (online ? 'positive' : 'dim')}>
+          <span key={String(online)} className={'live-status ' + (online ? 'positive' : 'dim')}>
             <i />
             {online ? 'Live' : 'Connecting'}
           </span>
@@ -1048,7 +1054,15 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                   <h2>Workers</h2>
                   <div className="admin-box">
                     {data.workers.map((w) => (
-                      <Line key={w.id} title={w.name} detail={live?.workers[w.id] ? 'Online' : 'Offline'}>
+                      <Line
+                        key={w.id}
+                        title={
+                          <span className="worker-name">
+                            {w.name}
+                            <WorkerStatus online={live && !!live.workers[w.id]} />
+                          </span>
+                        }
+                      >
                         {live?.sessions.filter((s) => s.worker === w.id && working(s)).length} /{' '}
                         {w.policy.limit} jobs
                       </Line>

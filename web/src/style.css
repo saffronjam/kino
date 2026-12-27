@@ -16,6 +16,8 @@
   --mint: #78dbb0;
   --hair: #ffffff19;
   --control-radius: 999px;
+  --motion-panel: 240ms cubic-bezier(0.22, 0.8, 0.25, 1);
+  --motion-fade: 160ms ease-out;
   --gutter: clamp(24px, 4.65vw, 115px);
   --top: clamp(72px,6.1vw,100px);
   background: var(--bg);
@@ -354,6 +356,30 @@ nav .nav-link svg {
   height: 100%;
   background: var(--accent);
   border-radius: inherit;
+  transition: width 320ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.disclosure {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--motion-panel),
+    opacity var(--motion-fade),
+    visibility var(--motion-panel);
+}
+.disclosure[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+}
+.disclosure > div {
+  min-height: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 850px) {

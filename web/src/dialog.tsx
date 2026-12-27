@@ -5,6 +5,16 @@ import { message } from './api'
 import { BusyIcon } from './busy-icon'
 import './dialog.css'
 
+export function useModalDialog() {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return ref
+}
+
 export function Dialog({
   title,
   close,
@@ -14,14 +24,11 @@ export function Dialog({
   close: () => void
   children: ReactNode
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useModalDialog()
   const heading = useId()
   useLayoutEffect(() => {
-    const el = ref.current!
-    el.showModal()
-    el.querySelector<HTMLInputElement>('input[name="name"]')?.select()
-    return () => el.close()
-  }, [])
+    ref.current?.querySelector<HTMLInputElement>('input[name="name"]')?.select()
+  }, [ref])
   return createPortal(
     <dialog
       ref={ref}

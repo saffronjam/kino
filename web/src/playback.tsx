@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { Stream } from './api'
 import { codecLabel, containerLabel } from './media-labels'
@@ -50,16 +50,23 @@ export function SessionRow({
   previous?: { time: number; sessions: Stream[] }
 }) {
   const [opened, expand] = useState(false)
+  const details = useId()
   const p = s.pipeline
   const sample = previous?.sessions.find((other) => other.id === s.id)
   const throughput = previous && sample ? rate(s.bytes - sample.bytes, now - previous.time) : '—'
-  const label = s.state === 'done' ? 'Ready' : s.state === 'running' ? 'Streaming' : s.state
+  const label =
+    s.state === 'done'
+      ? 'Ready'
+      : s.state === 'running'
+        ? 'Streaming'
+        : s.state.charAt(0).toUpperCase() + s.state.slice(1)
   return (
     <div className="session-row">
       <button
         className="session-cols session-line"
         onClick={() => expand(!opened)}
         aria-expanded={opened}
+        aria-controls={details}
         aria-label={'Inspect ' + s.title}
       >
         <span className="session-media">
@@ -79,7 +86,7 @@ export function SessionRow({
             <small>{p.encoder || (s.worker ? 'HLS' : 'Original file')}</small>
           </span>
         </span>
-        <span className="method">
+        <span key={s.mode + s.state} className="method">
           <span className={s.worker ? 'warning' : 'positive'}>
             <i />
             {s.mode}
@@ -100,31 +107,33 @@ export function SessionRow({
         </span>
         <ChevronDown size={17} />
       </button>
-      {opened && (
-        <div className="session-expanded">
-          <div>
-            <strong>{s.mode}</strong>
-            <p>{p.decision}</p>
-            {s.worker && <p>{s.reason}</p>}
-            {s.error && <p role="alert">{s.error}</p>}
-            <a className="text-link" href={'#title/' + s.media}>
-              View title <ChevronRight size={15} />
-            </a>
+      <div id={details} className="disclosure" inert={!opened}>
+        <div>
+          <div className="session-expanded">
+            <div>
+              <strong>{s.mode}</strong>
+              <p>{p.decision}</p>
+              {s.worker && <p>{s.reason}</p>}
+              {s.error && <p role="alert">{s.error}</p>}
+              <a className="text-link" href={'#title/' + s.media}>
+                View title <ChevronRight size={15} />
+              </a>
+            </div>
+            <Facts rows={formats(s)} />
+            <Facts
+              rows={{
+                'Average to viewer': average(s, now),
+                'Sent to viewer': mb(s.bytes),
+                'Worker input': s.worker ? (p.shared ? 'Shared storage' : 'Server ranges') : '',
+                'Sent to worker': s.worker ? mb(s.source_bytes) : '',
+                'From worker': s.worker ? mb(s.upload_bytes) : '',
+                'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
+                'Processing speed': working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
+              }}
+            />
           </div>
-          <Facts rows={formats(s)} />
-          <Facts
-            rows={{
-              'Average to viewer': average(s, now),
-              'Sent to viewer': mb(s.bytes),
-              'Worker input': s.worker ? (p.shared ? 'Shared storage' : 'Server ranges') : '',
-              'Sent to worker': s.worker ? mb(s.source_bytes) : '',
-              'From worker': s.worker ? mb(s.upload_bytes) : '',
-              'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
-              'Processing speed': working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
-            }}
-          />
         </div>
-      )}
+      </div>
     </div>
   )
 }
