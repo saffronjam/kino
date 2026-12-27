@@ -325,3 +325,12 @@
     flex-shrink: 0;
   }
 }
+.latest-point {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  translate: -50% -50%;
+}
+.plot[tabindex='-1'] {
+  cursor: default;
+}

@@ -12,18 +12,15 @@ import {
   Settings2,
   ZoomOut,
 } from 'lucide-react'
-export type Metrics = Record<
-  'out' | 'incoming' | 'cpu' | 'encode' | 'decode' | 'memory' | 'read' | 'speed' | 'buffer',
-  number
->
-type Machine = { name: string; gpu: string; memory: number; hasGpu: boolean }
-const displayTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour12: false })
+import { sampleWindow, seriesPaths, type Metrics, type Sample, type Window } from './metrics'
+import { Skeleton } from './skeleton'
 import { Dropdown } from './dropdown'
 import { Dialog } from './dialog'
 import { move, useSetting } from './settings'
 import { Toggle } from './toggle'
 import './performance.css'
 
+const displayTime = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString([], { hour12: false })
 type Key = keyof Metrics
 type Series = { key: Key; name: string; color: string; unit: string }
 const accent = 'var(--accent)',
@@ -75,8 +72,11 @@ const defaults = {
   muted: [] as Key[],
 }
 type Layout = typeof defaults
-type Window = { first: number; last: number }
-type Props = { machine: Machine; tick: number; start: number; loads: Metrics[] }
+type Props = {
+  machine: { id: string; name: string; memory?: number; hasGpu: boolean }
+  samples: Sample[]
+  disconnected: boolean
+}
 function flip<T>(items: T[], value: T) {
   return items.includes(value) ? items.filter((v) => v !== value) : [...items, value]
 }
@@ -87,42 +87,34 @@ function localDate(ms: number) {
   return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19)
 }
 
-function sampleWindow({ first, last }: Window, loads: Props['loads']) {
-  const stats = {} as Record<Key, { sum: number; peak: number; current: number }>
-  const steps = Math.max(1, Math.min(300, last - first))
-  const points: Metrics[] = []
-
-  for (let i = first; i <= last; i++) {
-    const data = loads[i] ?? loads[loads.length - 1]
-    for (const key of Object.keys(data) as Key[]) {
-      const row = (stats[key] ??= { sum: 0, peak: 0, current: 0 })
-      row.sum += data[key]
-      row.peak = Math.max(row.peak, data[key])
-      row.current = data[key]
-    }
-    if (i === first + Math.round((points.length * (last - first)) / steps)) points.push(data)
-  }
-  return { points, stats, count: last - first + 1 }
+function Reading({ value, suffix }: { value?: number | null; suffix: string }) {
+  if (value === undefined)
+    return (
+      <span aria-busy="true">
+        <Skeleton width="3.2em" />
+      </span>
+    )
+  return <span className="reveal">{value === null ? '—' : fixed(value) + suffix}</span>
 }
 
 function DateRange({
-  start,
+  earliest,
   window,
   now,
   apply,
   close,
 }: {
-  start: number
+  earliest: number
   window: Window
   now: number
   apply: (v: Window) => void
   close: () => void
 }) {
-  const [from, setFrom] = useState(localDate(start + window.first * 2000))
-  const [to, setTo] = useState(localDate(start + window.last * 2000))
-  const first = Math.round((Date.parse(from) - start) / 2000)
-  const last = Math.round((Date.parse(to) - start) / 2000)
-  const valid = first >= 0 && last <= now && last - first >= 2
+  const [from, setFrom] = useState(localDate(Math.max(earliest, window.first) * 1000))
+  const [to, setTo] = useState(localDate(window.last * 1000))
+  const first = Date.parse(from) / 1000
+  const last = Date.parse(to) / 1000
+  const valid = first >= earliest && last <= now && last - first >= 4
   return (
     <Dialog title="Custom time range" close={close}>
       <label>
@@ -149,7 +141,9 @@ function DateRange({
   )
 }
 
-export function Performance({ machine, tick, start, loads }: Props) {
+export function Performance({ machine, samples, disconnected }: Props) {
+  const [opened] = useState(() => Math.floor(Date.now() / 1000))
+  const tick = samples.at(-1)?.time ?? opened
   const [layout, save] = useSetting('charts.' + machine.name, defaults)
   const [range, setRange] = useSetting('chartRange', '5 min')
   const [refresh, rate] = useState(refreshes[0])
@@ -159,6 +153,8 @@ export function Performance({ machine, tick, start, loads }: Props) {
   const [custom, zoom] = useState<Window>()
   const [cursor, inspect] = useState<number>()
   const [anchor, drag] = useState<number>()
+  const [extent, dragEnd] = useState(0)
+  const [held, hold] = useState<number>()
   const [snapshot, sample] = useState(tick)
   const latest = useRef(tick)
   latest.current = tick
@@ -168,31 +164,31 @@ export function Performance({ machine, tick, start, loads }: Props) {
     return () => clearInterval(id)
   }, [refresh, custom])
   useEffect(() => {
-    if (refresh === '2s' && !custom) sample(tick)
-  }, [tick, refresh, custom])
-  useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         expand(undefined)
         customize(false)
         drag(undefined)
+        inspect(undefined)
+        hold(undefined)
       }
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [])
-  const [held, hold] = useState<number>()
-  const last = held ?? snapshot
-  const view = useMemo(
-    () => custom ?? { first: Math.max(0, last - ranges[range] / 2), last },
-    [custom, range, last],
+  const last = held ?? (refresh === '2s' ? tick : snapshot)
+  const view = useMemo(() => custom ?? { first: last - ranges[range], last }, [custom, range, last])
+  const { points, stats, current } = useMemo(
+    () => sampleWindow(view, samples, machine.id),
+    [view, samples, machine.id],
   )
-  const { points, stats, count } = useMemo(() => sampleWindow(view, loads), [view, loads])
-  const steps = Math.max(1, points.length - 1)
   const visible = layout.order.filter((i) => !layout.hidden.includes(i) && (i !== 2 || machine.hasGpu))
-  const timeAt = (x: number) => start + 2000 * (view.first + x * (view.last - view.first))
-  const timestamp = (x: number) => displayTime(timeAt(x))
-  const index = cursor === undefined ? undefined : Math.round(cursor * steps)
+  const span = view.last - view.first
+  const x = (time: number) => (time - view.first) / span
+  const timeAt = (fraction: number) => Math.round(view.first + fraction * span)
+  const timestamp = (fraction: number) => displayTime(timeAt(fraction))
+  const hovered = cursor === undefined ? undefined : points[cursor]
+  const waiting = !disconnected && !custom && refresh !== 'Paused'
   function leave() {
     inspect(undefined)
     drag(undefined)
@@ -211,6 +207,19 @@ export function Performance({ machine, tick, start, loads }: Props) {
   function update(patch: Partial<Layout>) {
     save({ ...layout, ...patch })
   }
+  function inspectAt(fraction: number) {
+    if (!points.length || fraction < x(points[0].time) - 0.02) {
+      inspect(undefined)
+      return
+    }
+    const time = timeAt(fraction)
+    inspect(
+      points.reduce(
+        (best, point, n) => (Math.abs(point.time - time) < Math.abs(points[best].time - time) ? n : best),
+        0,
+      ),
+    )
+  }
   function chart(i: number) {
     const { name, lines } = panels[i]
     const enabled = lines.filter((line) => !layout.muted.includes(line.key))
@@ -218,12 +227,17 @@ export function Performance({ machine, tick, start, loads }: Props) {
     const max = (unit: string) => {
       if (unit === '%') return 100
       if (unit === 'GB') return machine.memory
-      const peak = Math.max(...enabled.filter((l) => l.unit === unit).map((l) => stats[l.key].peak))
+      const peaks = enabled
+        .filter((l) => l.unit === unit)
+        .map((l) => stats[l.key]?.peak)
+        .filter((v) => v !== undefined)
+      if (!peaks.length) return undefined
+      const peak = Math.max(...peaks)
       const step = unit === '×' ? 2 : peak > 50 ? 20 : peak > 10 ? 8 : 4
       return Math.max(1, Math.ceil((peak * 1.04) / step)) * step
     }
     const scales = units.map(max)
-    const y = (line: Series, v: number) => 100 - (100 * v) / scales[units.indexOf(line.unit)]
+    const y = (line: Series, v: number) => 100 - (100 * v) / (scales[units.indexOf(line.unit)] || 1)
     const wide = layout.wide.includes(i)
     const large = full === i
     return (
@@ -235,7 +249,11 @@ export function Performance({ machine, tick, start, loads }: Props) {
         <div className="chart-head">
           <h3>{name}</h3>
           <span>
-            {i === 3 ? machine.memory + ' GB total' : i === 5 ? 'Active streams' : units.join(' / ')}
+            {i === 3 && machine.memory
+              ? machine.memory + ' GB total'
+              : i === 5
+                ? 'Active streams'
+                : units.join(' / ')}
           </span>
           <button
             aria-label={(large ? 'Collapse ' : 'Expand ') + name}
@@ -252,28 +270,30 @@ export function Performance({ machine, tick, start, loads }: Props) {
           className={'plot' + (units.length === 2 ? ' dual' : '')}
           role="group"
           aria-label={'Inspect ' + name}
-          tabIndex={0}
+          tabIndex={points.length ? 0 : -1}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+              if (!points.length) return
               e.preventDefault()
               hold(last)
-              inspect(
-                Math.max(0, Math.min(steps, (index ?? steps) + (e.key === 'ArrowLeft' ? -1 : 1))) / steps,
-              )
+              const next = (cursor ?? points.length) + (e.key === 'ArrowLeft' ? -1 : 1)
+              inspect(Math.max(0, Math.min(points.length - 1, next)))
             }
             if (e.key === 'Escape') leave()
           }}
           onBlur={leave}
           onPointerDown={(e) => {
-            if (e.button !== 0) return
+            if (e.button !== 0 || !points.length) return
             e.currentTarget.setPointerCapture(e.pointerId)
             hold(last)
             drag(position(e))
-            inspect(position(e))
+            dragEnd(position(e))
+            inspectAt(position(e))
           }}
           onPointerMove={(e) => {
-            hold(last)
-            inspect(position(e))
+            const fraction = position(e)
+            if (anchor !== undefined) dragEnd(fraction)
+            inspectAt(fraction)
           }}
           onPointerLeave={(e) => {
             if (!e.currentTarget.hasPointerCapture(e.pointerId)) leave()
@@ -281,38 +301,29 @@ export function Performance({ machine, tick, start, loads }: Props) {
           onPointerCancel={leave}
           onPointerUp={(e) => {
             const end = position(e)
-            if (anchor !== undefined && Math.abs(end - anchor) > 0.025) {
-              const first = Math.round(view.first + Math.min(anchor, end) * (count - 1))
-              const last = Math.round(view.first + Math.max(anchor, end) * (count - 1))
-              if (last - first >= 2) show({ first, last })
+            if (anchor !== undefined && points.length && Math.abs(end - anchor) > 0.025) {
+              const first = Math.max(points[0].time, timeAt(Math.min(anchor, end)))
+              const last = timeAt(Math.max(anchor, end))
+              if (last - first >= 4) show({ first, last })
             }
-            drag(undefined)
+            leave()
           }}
         >
           {[0, 1, 2, 3, 4].map((v) => (
             <div key={v} className="gridline" style={{ bottom: v * 25 + '%' }}>
               {scales.map((s, k) => (
                 <span key={k} style={{ color: units.length > 1 ? enabled[k].color : undefined }}>
-                  {+((v * s) / 4).toFixed(1)}
+                  {s === undefined ? (v === 0 ? 0 : '') : +((v * s) / 4).toFixed(1)}
                 </span>
               ))}
             </div>
           ))}
           <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-            {enabled.map((line) => {
-              const path = points
-                .map(
-                  (point, j) =>
-                    (j ? 'L' : 'M') +
-                    ((j * 1000) / steps).toFixed(2) +
-                    ' ' +
-                    y(line, point[line.key]).toFixed(2),
-                )
-                .join('')
-              return (
-                <g key={line.key}>
+            {enabled.map((line) =>
+              seriesPaths(points, line.key, x, (value) => y(line, value)).map(({ left, right, path }) => (
+                <g key={line.key + left}>
                   <path
-                    d={path + 'L1000 100H0Z'}
+                    d={path + 'L' + right + ' 100H' + left + 'Z'}
                     fill={line.color}
                     opacity={enabled.length === 1 ? 0.1 : 0.045}
                   />
@@ -325,39 +336,61 @@ export function Performance({ machine, tick, start, loads }: Props) {
                     strokeLinejoin="round"
                   />
                 </g>
-              )
-            })}
+              )),
+            )}
           </svg>
+          {enabled.map((line) => {
+            const value = current?.[line.key]
+            if (value == null) return null
+            return (
+              <i
+                key={line.key}
+                className="latest-point reveal"
+                style={{
+                  background: line.color,
+                  left: x(points.at(-1)!.time) * 100 + '%',
+                  top: y(line, value) + '%',
+                }}
+              />
+            )
+          })}
           <div className="ticks">
-            {[0, 0.25, 0.5, 0.75, 1].map((x) => (
-              <span key={x}>{count > 1800 ? timestamp(x).slice(0, 5) : timestamp(x)}</span>
+            {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
+              <span key={fraction}>
+                {span >= 3600 ? timestamp(fraction).slice(0, 5) : timestamp(fraction)}
+              </span>
             ))}
           </div>
-          {anchor !== undefined && cursor !== undefined && (
+          {anchor !== undefined && (
             <div
               className="brush"
               style={{
-                left: Math.min(anchor, cursor) * 100 + '%',
-                width: Math.abs(cursor - anchor) * 100 + '%',
+                left: Math.min(anchor, extent) * 100 + '%',
+                width: Math.abs(extent - anchor) * 100 + '%',
               }}
             />
           )}
-          {index !== undefined && (
-            <div className="crosshair" style={{ left: (index / steps) * 100 + '%' }}>
-              {enabled.map((line) => (
-                <i
-                  key={line.key}
-                  style={{ background: line.color, top: y(line, points[index][line.key]) + '%' }}
-                />
-              ))}
-              <div className={index > steps / 2 ? 'flip' : ''}>
-                <time>{timestamp(index / steps)}</time>
-                {enabled.map((line) => (
-                  <div key={line.key}>
-                    <span style={{ color: line.color }}>{line.name}</span> {fixed(points[index][line.key])}{' '}
-                    {line.unit}
-                  </div>
-                ))}
+          {hovered && (
+            <div className="crosshair" style={{ left: x(hovered.time) * 100 + '%' }}>
+              {enabled.map((line) => {
+                const value = hovered.values[line.key]
+                return (
+                  value != null && (
+                    <i key={line.key} style={{ background: line.color, top: y(line, value) + '%' }} />
+                  )
+                )
+              })}
+              <div className={x(hovered.time) > 0.5 ? 'flip' : ''}>
+                <time>{displayTime(hovered.time)}</time>
+                {enabled.map((line) => {
+                  const value = hovered.values[line.key]
+                  return (
+                    <div key={line.key}>
+                      <span style={{ color: line.color }}>{line.name}</span>{' '}
+                      {value == null ? '—' : fixed(value) + ' ' + line.unit}
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -371,6 +404,8 @@ export function Performance({ machine, tick, start, loads }: Props) {
           </div>
           {lines.map((line) => {
             const s = stats[line.key]
+            const value = current?.[line.key]
+            const missing = waiting && value !== null ? undefined : null
             const active = enabled.includes(line)
             const suffix = lines.length === 2 && lines[0].unit !== lines[1].unit ? line.unit : ''
             return (
@@ -383,18 +418,9 @@ export function Performance({ machine, tick, start, loads }: Props) {
                   <i style={{ background: line.color }} />
                   {line.name}
                 </button>
-                <span>
-                  {fixed(s.current)}
-                  {suffix}
-                </span>
-                <span>
-                  {fixed(s.sum / count)}
-                  {suffix}
-                </span>
-                <span>
-                  {fixed(s.peak)}
-                  {suffix}
-                </span>
+                <Reading value={value ?? missing} suffix={suffix} />
+                <Reading value={s ? s.sum / s.count : missing} suffix={suffix} />
+                <Reading value={s?.peak ?? missing} suffix={suffix} />
               </div>
             )
           })}
@@ -406,7 +432,7 @@ export function Performance({ machine, tick, start, loads }: Props) {
     <>
       <div className="chart-tools">
         <div className="chart-host">
-          <span>{machine.name}</span> · {machine.gpu}
+          <span>{machine.name}</span> · {machine.id ? 'Worker' : 'Host'}
         </div>
         {custom && (
           <button className="admin-button" onClick={() => show()}>
@@ -452,7 +478,13 @@ export function Performance({ machine, tick, start, loads }: Props) {
         </button>
       </div>
       {date !== undefined && (
-        <DateRange start={start} window={view} now={date} apply={show} close={() => dates(undefined)} />
+        <DateRange
+          earliest={samples[0]?.time ?? opened}
+          window={view}
+          now={date}
+          apply={show}
+          close={() => dates(undefined)}
+        />
       )}
       {edit && (
         <div className="layout-editor admin-box">

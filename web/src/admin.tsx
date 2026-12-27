@@ -43,7 +43,9 @@ import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
 import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
-import { Performance, type Metrics } from './performance'
+import { Performance } from './performance'
+import { measurements, type Usage, type Sample } from './metrics'
+import { Skeleton } from './skeleton'
 import { SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
 import { move } from './settings'
@@ -84,15 +86,6 @@ type Data = {
   review: [string, string, string, boolean][]
   media: string
   integrations: Record<string, { set: boolean; locked: boolean; editable: boolean; error: boolean }>
-}
-type Usage = {
-  cpu: number
-  memory: number
-  total: number
-  read: number
-  received: number
-  sent: number
-  gpu: { id: string; encode: number | null; decode: number | null }[]
 }
 type LibraryAction = 'scan' | 'refresh'
 type Live = {
@@ -420,15 +413,88 @@ function DeviceName({ device }: { device: Device }) {
   )
 }
 
-function WorkerStatus({ online }: { online?: boolean }) {
-  const label = online === undefined ? 'Connecting' : online ? 'Online' : 'Offline'
+function WorkerStatus({ online, disconnected }: { online?: boolean; disconnected: boolean }) {
+  if (online === undefined && !disconnected) return <Skeleton width="4em" />
+  const label = disconnected ? 'Unknown' : online ? 'Online' : 'Offline'
   return (
-    <span key={label} className={'status-chip' + (online ? ' positive' : '')}>
+    <span key={label} className={'status-chip' + (label === 'Online' ? ' positive' : '')}>
       {label}
     </span>
   )
 }
-function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Run; compat: boolean }) {
+
+const codecs = ['h264', 'hevc', 'hevc10', 'vp9', 'av1', 'mpeg2video']
+function CodecHeader() {
+  return (
+    <div className="codec-row">
+      <small>Codec</small>
+      <small>Decode</small>
+      <small>Encode</small>
+      <small>Allow</small>
+    </div>
+  )
+}
+
+function PendingLine() {
+  return (
+    <Line title={<Skeleton width="9em" />} detail={<Skeleton width="13em" />}>
+      <Skeleton width="5em" />
+    </Line>
+  )
+}
+
+function LoadingWorker({ compat }: { compat: boolean }) {
+  return (
+    <section className="worker" aria-busy="true" aria-label="Loading worker">
+      <h2>
+        <Skeleton width="6em" />
+      </h2>
+      {compat ? (
+        <small>
+          <Skeleton width="24em" />
+        </small>
+      ) : (
+        <div className="admin-box">
+          {['Accept new jobs', 'Priority', 'Concurrent jobs', 'FFmpeg'].map((name) => (
+            <Line key={name} title={name} detail={name !== 'Concurrent jobs' && <Skeleton width="19em" />}>
+              <Skeleton width="5em" />
+            </Line>
+          ))}
+        </div>
+      )}
+      <div className="admin-box device">
+        <PendingLine />
+        {compat && (
+          <>
+            <CodecHeader />
+            {codecs.map((codec) => (
+              <div className="codec-row" key={codec}>
+                <strong>{codecLabel(codec)}</strong>
+                <Skeleton width="3em" />
+                <Skeleton width="3em" />
+                <Skeleton width="2.5em" />
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Workers({
+  data,
+  live,
+  run,
+  compat,
+  disconnected,
+}: {
+  data?: Data
+  live?: Live
+  run: Run
+  compat: boolean
+  disconnected: boolean
+}) {
   const [revoking, revoke] = useState<Worker>()
   return (
     <>
@@ -451,20 +517,21 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
       )}
       {!compat && (
         <Line title="Worker enrollment" detail="A join token can be used once within 10 minutes.">
-          <TicketButton action="worker" run={run} />
+          {data ? <TicketButton action="worker" run={run} /> : <Skeleton width="9em" />}
         </Line>
       )}
-      {!data.workers.length && <p>No workers enrolled.</p>}
-      {data.workers.map((w) => {
+      {!data && <LoadingWorker compat={compat} />}
+      {data && !data.workers.length && <p>No workers enrolled.</p>}
+      {data?.workers.map((w) => {
         const liveWorker = live?.workers[w.id],
           inv = liveWorker?.inventory ?? w.inventory,
           p = w.policy
         const set = (patch: Partial<Worker['policy']>) => run('policy', w.id, { ...p, ...patch })
         return (
-          <section className="worker" key={w.id}>
+          <section className="worker reveal" key={w.id}>
             <h2>
               {w.name}
-              <WorkerStatus online={live && !!liveWorker} />
+              <WorkerStatus online={live && !!liveWorker} disconnected={disconnected} />
             </h2>
             {!compat && (
               <div className="admin-box">
@@ -488,7 +555,7 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                   <NumberField label="Worker capacity" value={p.limit} save={(limit) => set({ limit })} />
                 </Line>
                 <Line title="FFmpeg" detail={inv.ffmpeg || 'Awaiting first connection'}>
-                  <ProbeButton worker={liveWorker} id={w.id} run={run} />
+                  <ProbeButton worker={disconnected ? undefined : liveWorker} id={w.id} run={run} />
                   <Btn click={() => revoke(w)}>
                     <Ban size={16} />
                     Revoke
@@ -541,13 +608,8 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                   </Line>
                   {compat && (
                     <>
-                      <div className="codec-row">
-                        <small>Codec</small>
-                        <small>Decode</small>
-                        <small>Encode</small>
-                        <small>Allow</small>
-                      </div>
-                      {['h264', 'hevc', 'hevc10', 'vp9', 'av1', 'mpeg2video'].map((codec) => (
+                      <CodecHeader />
+                      {codecs.map((codec) => (
                         <div className="codec-row" key={codec}>
                           <strong>{codecLabel(codec)}</strong>
                           {[d.decode, d.encode].map((list, i) => (
@@ -842,61 +904,161 @@ function Integration({
     </IntegrationCard>
   )
 }
-type Sample = Record<string, Metrics>
 type History = { live?: Live; previous?: Live; samples: Sample[] }
 
-// Keep two full snapshots for the activity table. Only chart values need a day of history.
-function measure(a: Live, b: Live): Sample {
-  const result: Sample = {}
-  for (const key of ['', ...Object.keys(b.workers)]) {
-    const prev = key ? a.workers[key]?.usage : a.server
-    const curr = key ? b.workers[key]?.usage : b.server
-    if (!curr || !prev) continue
-    const seconds = Math.max(1, b.time - a.time),
-      delta = (k: 'sent' | 'received' | 'read') => Math.max(0, curr[k] - prev[k]) / seconds / 1e6
-    const work = b.sessions.filter((s) => working(s) && (!key || s.worker === key))
-    result[key] = {
-      out: delta('sent') * 8,
-      incoming: delta('received') * 8,
-      cpu: curr.cpu,
-      memory: curr.memory / 1e9,
-      read: delta('read'),
-      encode: Math.max(0, ...curr.gpu.map((g) => g.encode ?? 0)),
-      decode: Math.max(0, ...curr.gpu.map((g) => g.decode ?? 0)),
-      speed: work.reduce((n, s) => n + s.speed, 0),
-      buffer: Math.max(0, ...work.map((s) => s.buffer)),
-    }
+// Keep the first gauges immediately. Only rates need a previous counter.
+function measure(live: Live, previous?: Live): Sample {
+  const nodes: Sample['nodes'] = {}
+  for (const id of ['', ...Object.keys(live.workers)]) {
+    const current = id ? live.workers[id].usage : live.server
+    if (!current?.total) continue
+    const prev = id ? previous?.workers[id]?.usage : previous?.server
+    const work = live.sessions.filter((s) => working(s) && (!id || s.worker === id))
+    nodes[id] = measurements(current, prev, live.time - (previous?.time ?? live.time), work)
   }
-  return result
+  return { time: live.time, nodes }
 }
-function Resources({ history, workers }: { history: History; workers: Worker[] }) {
-  const [id, select] = useState('Server')
+
+function ActivityView({
+  history,
+  workers,
+  disconnected,
+}: {
+  history: History
+  workers?: Worker[]
+  disconnected: boolean
+}) {
+  const { live } = history
+  const sessions = live?.sessions
+  return (
+    <>
+      <h2>
+        Playback sessions{' '}
+        <span className="count">{sessions?.length ?? (disconnected ? '—' : <Skeleton width="1em" />)}</span>
+      </h2>
+      <div className="admin-box" aria-busy={!live && !disconnected}>
+        {!live && disconnected ? (
+          <Line title="Live updates unavailable" />
+        ) : sessions?.length === 0 ? (
+          <Line title="Nothing playing" detail="Active streams and transcodes appear here." />
+        ) : (
+          <>
+            <div className="session-cols column-headings">
+              <span>Title / viewer</span>
+              <span>Processing</span>
+              <span>Playback</span>
+              <span>Position</span>
+              <span className="rate">To viewer</span>
+            </div>
+            {!live && (
+              <div className="session-row" aria-hidden="true">
+                <div className="session-cols session-line">
+                  <span className="session-media">
+                    <Skeleton width="75%" />
+                  </span>
+                  <span className="client">
+                    <Skeleton width="60%" />
+                  </span>
+                  <span className="method">
+                    <Skeleton width="70%" />
+                  </span>
+                  <span className="position">
+                    <Skeleton width="80%" />
+                  </span>
+                  <span className="rate">
+                    <Skeleton width="70%" />
+                  </span>
+                </div>
+              </div>
+            )}
+            {live?.sessions.map((s) => (
+              <SessionRow key={s.id} s={s} now={live.time} previous={history.previous} />
+            ))}
+          </>
+        )}
+      </div>
+      <h2>Workers</h2>
+      <div className="admin-box" aria-busy={!workers}>
+        {!workers && <PendingLine />}
+        {workers?.length === 0 && <Line title="No workers enrolled" />}
+        {workers?.map((w) => (
+          <Line
+            key={w.id}
+            title={
+              <span className="worker-name">
+                {w.name}
+                <WorkerStatus online={live && !!live.workers[w.id]} disconnected={disconnected} />
+              </span>
+            }
+          >
+            {sessions ? (
+              <span className="reveal">
+                {sessions.filter((s) => s.worker === w.id && working(s)).length} / {w.policy.limit} jobs
+              </span>
+            ) : disconnected ? (
+              '—'
+            ) : (
+              <Skeleton width="5em" />
+            )}
+          </Line>
+        ))}
+        <a className="line" href="#admin/workers">
+          Manage workers <ChevronRight size={16} />
+        </a>
+      </div>
+    </>
+  )
+}
+
+function Resources({
+  history,
+  workers,
+  disconnected,
+}: {
+  history: History
+  workers: Worker[]
+  disconnected: boolean
+}) {
+  const [id, select] = useState('')
   const names = ['Server', ...workers.map((w) => w.name + ' · ' + w.id.slice(0, 6))]
-  const key = workers[names.indexOf(id) - 1]?.id ?? ''
-  const { live: last, samples } = history
-  const node = key ? last?.workers[key]?.usage : last?.server
-  const data = samples.map((sample) => sample[key]).filter(Boolean)
+  const index = workers.findIndex((w) => w.id === id)
+  const worker = workers[index]
+  const { live, samples } = history
+  const key = worker?.id ?? ''
+  const node = key ? live?.workers[key]?.usage : live?.server
+  const offline = key && live && !live.workers[key]
   return (
     <>
       <div className="admin-section-heading">
         <small>History collected while Administration is open</small>
-        <Dropdown label="Metrics source" options={names} value={id} onChange={select} />
-      </div>
-      {node && data.length >= 2 ? (
-        <Performance
-          key={id}
-          machine={{
-            name: id,
-            memory: Math.ceil(node.total / 1e9),
-            gpu: key ? 'Worker' : 'Host',
-            hasGpu: node.gpu.some((g) => g.encode !== null),
-          }}
-          tick={data.length - 1}
-          start={last!.time * 1000 - (data.length - 1) * 2000}
-          loads={data}
+        <Dropdown
+          label="Metrics source"
+          options={names}
+          value={names[index + 1]}
+          onChange={(name) => select(workers[names.indexOf(name) - 1]?.id ?? '')}
         />
+      </div>
+      {offline ? (
+        <div className="admin-box">
+          <Line
+            title={worker.name + ' is offline'}
+            detail="Measurements resume when this worker reconnects."
+          />
+        </div>
       ) : (
-        <p>{node ? 'Collecting measurements…' : 'No measurements available'}</p>
+        <Performance
+          key={key}
+          machine={{
+            id: key,
+            name: names[index + 1],
+            memory: node?.total ? Math.ceil(node.total / 1e9) : undefined,
+            hasGpu: node?.total
+              ? node.gpu.some((g) => g.encode !== null || g.decode !== null)
+              : !!worker?.inventory.devices?.some((d) => d.kind !== 'CPU'),
+          }}
+          samples={samples}
+          disconnected={disconnected}
+        />
       )}
     </>
   )
@@ -940,7 +1102,8 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     [history, append] = useState<History>({ samples: [] }),
     [error, fail] = useState(''),
     [drawer, toggle] = useState(false),
-    [online, connect] = useState(false)
+    [connection, connect] = useState<'Connecting' | 'Live' | 'Reconnecting' | 'Disconnected'>('Connecting')
+  const disconnected = connection === 'Disconnected' || connection === 'Reconnecting'
   const run: Run = async (action, id, value) => {
     try {
       fail('')
@@ -961,14 +1124,14 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     const source = new EventSource('/api/events')
     source.onmessage = (e) => {
       const sample: Live = JSON.parse(e.data)
-      connect(true)
+      connect('Live')
       append(({ live, samples }) => ({
         previous: live,
         live: sample,
-        samples: live ? [...samples.slice(-43199), measure(live, sample)] : [],
+        samples: [...samples.slice(-43199), measure(sample, live)],
       }))
     }
-    source.onerror = () => connect(false)
+    source.onerror = () => connect(source.readyState === EventSource.CLOSED ? 'Disconnected' : 'Reconnecting')
     return () => source.close()
   }, [])
   useEffect(() => {
@@ -1019,64 +1182,47 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             <ChevronRight size={14} />
             {heading}
           </div>
-          <span key={String(online)} className={'live-status ' + (online ? 'positive' : 'dim')}>
+          <span
+            key={connection}
+            className={
+              'live-status ' + (connection === 'Live' ? 'positive' : disconnected ? 'warning' : 'dim')
+            }
+          >
             <i />
-            {online ? 'Live' : 'Connecting'}
+            {connection}
           </span>
         </div>
         <main className="admin-main">
           <h1>{heading}</h1>
           {error && <p role="alert">{error}</p>}
+          {page === 'performance' && (
+            <Resources history={history} workers={data?.workers ?? []} disconnected={disconnected} />
+          )}
+          {!data && error ? (
+            <Btn click={() => run('')}>
+              <RefreshCw size={16} /> Try again
+            </Btn>
+          ) : page === 'activity' ? (
+            <ActivityView history={history} workers={data?.workers} disconnected={disconnected} />
+          ) : page === 'workers' || page === 'compatibility' ? (
+            <Workers
+              data={data}
+              live={live}
+              run={run}
+              compat={page === 'compatibility'}
+              disconnected={disconnected}
+            />
+          ) : (
+            !data &&
+            page !== 'performance' && (
+              <div className="admin-box" aria-busy="true">
+                <PendingLine />
+                <PendingLine />
+              </div>
+            )
+          )}
           {data && (
             <>
-              {page === 'activity' && (
-                <>
-                  <h2>
-                    Playback sessions <span className="count">{live?.sessions.length}</span>
-                  </h2>
-                  <div className="admin-box">
-                    {!live?.sessions.length && (
-                      <Line title="Nothing playing" detail="Active streams and transcodes appear here." />
-                    )}
-                    {!!live?.sessions.length && (
-                      <div className="session-cols column-headings">
-                        <span>Title / viewer</span>
-                        <span>Processing</span>
-                        <span>Playback</span>
-                        <span>Position</span>
-                        <span className="rate">To viewer</span>
-                      </div>
-                    )}
-                    {live?.sessions.map((s) => (
-                      <SessionRow key={s.id} s={s} now={live.time} previous={history.previous} />
-                    ))}
-                  </div>
-                  <h2>Workers</h2>
-                  <div className="admin-box">
-                    {data.workers.map((w) => (
-                      <Line
-                        key={w.id}
-                        title={
-                          <span className="worker-name">
-                            {w.name}
-                            <WorkerStatus online={live && !!live.workers[w.id]} />
-                          </span>
-                        }
-                      >
-                        {live?.sessions.filter((s) => s.worker === w.id && working(s)).length} /{' '}
-                        {w.policy.limit} jobs
-                      </Line>
-                    ))}
-                    <a className="line" href="#admin/workers">
-                      Manage workers <ChevronRight size={16} />
-                    </a>
-                  </div>
-                </>
-              )}
-              {page === 'performance' && <Resources history={history} workers={data.workers} />}
-              {(page === 'workers' || page === 'compatibility') && (
-                <Workers data={data} live={live} run={run} compat={page === 'compatibility'} />
-              )}
               {page === 'settings' && <Config data={data.settings} run={run} />}
               {page === 'jobs' && (
                 <>

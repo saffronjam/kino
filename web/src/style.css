@@ -669,3 +669,37 @@ nav .nav-link svg {
     background-color: #ffffff95;
   }
 }
+
+.skeleton {
+  display: inline-block;
+  max-width: 100%;
+  height: 0.75em;
+  vertical-align: middle;
+  background-color: #ffffff10;
+  border-radius: 0.4em;
+  animation: skeleton-pulse 1.6s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes skeleton-pulse {
+  to {
+    background-color: #ffffff1f;
+  }
+}
+.reveal {
+  animation: fade-in var(--motion-fade);
+}
+.mosaic-photo.skeleton,
+.backdrop.skeleton {
+  height: auto;
+  border-radius: clamp(12px, 1.3vw, 26px);
+}
+.backdrop.skeleton {
+  left: 23%;
+  border-radius: 0;
+  mask-image: linear-gradient(to right, transparent, black);
+}
+.actions .button.skeleton {
+  width: 10em;
+  height: clamp(46px, 3.55vw, 66px);
+  border-radius: var(--control-radius);
+}

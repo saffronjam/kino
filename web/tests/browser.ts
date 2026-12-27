@@ -1,3 +1,4 @@
+import { checkLoading } from './loading'
 import { chromium, expect, type Page } from '@playwright/test'
 import { readFileSync, unlinkSync } from 'node:fs'
 import type { Media } from '../src/api'
@@ -326,6 +327,7 @@ try {
   await btn('Save').click()
   await expect(page.getByText('Test passkey')).toBeVisible()
   await privateLinks()
+  await checkLoading(browser, url)
   await checkIntegrations()
   await page.goto(url + '/#admin/jobs')
   const scan = btn('Scan library')

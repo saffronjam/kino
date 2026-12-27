@@ -13,6 +13,7 @@ import {
   LogOut,
   Pencil,
   Play,
+  RefreshCw,
   RotateCcw,
   Search,
   Save,
@@ -31,6 +32,7 @@ import { BusyIcon } from './busy-icon'
 import { ActionDialog } from './dialog'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
+import { Skeleton } from './skeleton'
 import { PageScrollbar } from './scrollbar'
 import { episodesFor, titles } from './catalog'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
@@ -250,7 +252,7 @@ function Mosaic({
       <div className="mosaic-grid">
         {items.map((m) => (
           <article key={m.id}>
-            <a className="mosaic-photo" href={'#title/' + m.id}>
+            <a className="mosaic-photo reveal" href={'#title/' + m.id}>
               {m.art && (
                 <img alt="" loading="lazy" src={art(m)} onError={(e) => (e.currentTarget.hidden = true)} />
               )}
@@ -280,6 +282,73 @@ function Mosaic({
     </section>
   )
 }
+function LoadingMosaic({ home }: { home: boolean }) {
+  return (
+    <section aria-busy="true" aria-label="Loading titles">
+      {home && (
+        <h2>
+          <Skeleton width="8em" />
+        </h2>
+      )}
+      <div className="mosaic-grid">
+        {Array.from({ length: 6 }, (_, index) => (
+          <article key={index} aria-hidden="true">
+            <div className="mosaic-photo skeleton" />
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+function MovieData({ m }: { m?: Media }) {
+  const values = m && {
+    Video: m.width + ' × ' + m.height + ' · ' + codecLabel(m.video) + ' · ' + containerLabel(m.container),
+    Bitrate: (m.bitrate / 1e6).toFixed(1) + ' Mbps',
+    Audio: m.audio.map(audioLabel).join(', ') || 'None',
+    Subtitles: m.subtitles.map(subtitleLabel).join(', ') || 'None',
+  }
+  const columns = [
+    ['Video', 'Bitrate'],
+    ['Audio', 'Subtitles'],
+  ] as const
+  return (
+    <div className="movie-data">
+      {columns.map((fields) => (
+        <dl key={fields[0]}>
+          {fields.map((field) => (
+            <div key={field}>
+              <dt>{field}</dt>
+              <dd>{values ? values[field] : <Skeleton width="9em" />}</dd>
+            </div>
+          ))}
+        </dl>
+      ))}
+    </div>
+  )
+}
+function LoadingDetails() {
+  return (
+    <main className="movie-view" aria-busy="true" aria-label="Loading title">
+      <section className="hero">
+        <div className="backdrop skeleton" />
+        <div className="feature">
+          <h1>
+            <Skeleton width="74%" />
+          </h1>
+          <div className="meta">
+            <Skeleton width="9em" />
+          </div>
+          <div className="actions">
+            <span className="button skeleton" />
+          </div>
+        </div>
+      </section>
+      <div className="details-body">
+        <MovieData />
+      </div>
+    </main>
+  )
+}
 function Browse({
   page,
   items,
@@ -297,6 +366,7 @@ function Browse({
     home = page === 'home'
   const active = items.filter((m) => m.position > 0).sort((a, b) => b.updated - a.updated)
   const all = titles(items.filter((m) => home || series === (m.episode !== null)))
+  const loading = busy && !items.length
   const genres = Array.from(new Set(all.flatMap((m) => m.genres))).sort()
   const sorted = all
     .filter((m) => genre === 'All genres' || m.genres.includes(genre))
@@ -331,11 +401,15 @@ function Browse({
           </div>
         </div>
       )}
-      <Mosaic items={home ? all.slice(0, 12) : sorted} heading={home ? 'Recently added' : undefined} />
-      {!sorted.length && (
+      {loading ? (
+        <LoadingMosaic home={home} />
+      ) : (
+        <Mosaic items={home ? all.slice(0, 12) : sorted} heading={home ? 'Recently added' : undefined} />
+      )}
+      {!loading && !sorted.length && (
         <div className="empty">
           <Clapperboard />
-          <h2>{busy ? 'Scanning library…' : home ? 'Your library is empty' : 'No titles found'}</h2>
+          <h2>{home ? 'Your library is empty' : 'No titles found'}</h2>
           {admin && <a href="#admin/jobs">View library jobs</a>}
         </div>
       )}
@@ -378,30 +452,7 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
         </div>
       </section>
       <div className="details-body">
-        <div className="movie-data">
-          <dl>
-            <div>
-              <dt>Video</dt>
-              <dd>
-                {m.width} × {m.height} · {codecLabel(m.video)} · {containerLabel(m.container)}
-              </dd>
-            </div>
-            <div>
-              <dt>Bitrate</dt>
-              <dd>{(m.bitrate / 1e6).toFixed(1)} Mbps</dd>
-            </div>
-          </dl>
-          <dl>
-            <div>
-              <dt>Audio</dt>
-              <dd>{m.audio.map(audioLabel).join(', ') || 'None'}</dd>
-            </div>
-            <div>
-              <dt>Subtitles</dt>
-              <dd>{m.subtitles.map(subtitleLabel).join(', ') || 'None'}</dd>
-            </div>
-          </dl>
-        </div>
+        <MovieData m={m} />
         {episodes.length > 0 && <Mosaic heading="Episodes" items={episodes} />}
       </div>
     </main>
@@ -423,14 +474,17 @@ function App() {
   const [acc, account] = useState<Account | null>(),
     [needsBootstrap, setup] = useState(false),
     [route, navigate] = useState(location.hash.slice(1) || 'home'),
-    [items, library] = useState<Media[]>([]),
-    [busy, scanning] = useState(true),
+    [catalog, library] = useState<{ items: Media[]; busy: boolean }>(),
+    [libraryError, libraryFailed] = useState(''),
+    [attempt, retry] = useState(0),
     [error, fail] = useState('')
   const [prefs, preferences] = useState(false),
     [menu, open] = useState(false),
     [searchOpen, showSearch] = useState(false)
   const profile = useRef<HTMLDivElement>(null)
   const [page, id, start] = route.split('/')
+  const items = catalog?.items ?? []
+  const busy = catalog?.busy ?? true
   const refresh = useCallback(() => {
     api<{ account: Account | null; bootstrapRequired: boolean }>('session')
       .then(({ account: d, bootstrapRequired }) => {
@@ -451,7 +505,8 @@ function App() {
     }
     const exit = () => {
       account(null)
-      library([])
+      library(undefined)
+      libraryFailed('')
     }
     const pointerDown = (e: PointerEvent) => {
       document.documentElement.dataset.pointerFocus = ''
@@ -478,22 +533,26 @@ function App() {
   useEffect(() => {
     if (!acc) return
     let valid = true
-    const load = () =>
-      api<{ items: Media[]; busy: boolean }>('library')
-        .then((r) => {
-          if (valid) {
-            library(r.items)
-            scanning(r.busy)
-          }
-        })
-        .catch((e) => fail(message(e)))
+    let timer: number
+    async function load() {
+      try {
+        const result = await api<{ items: Media[]; busy: boolean }>('library')
+        if (!valid) return
+        library(result)
+        libraryFailed('')
+        timer = window.setTimeout(load, result.busy ? 3000 : 30000)
+      } catch (e) {
+        if (!valid) return
+        libraryFailed(message(e))
+        timer = window.setTimeout(load, 3000)
+      }
+    }
     load()
-    const timer = setInterval(load, busy ? 3000 : 30000)
     return () => {
       valid = false
-      clearInterval(timer)
+      clearTimeout(timer)
     }
-  }, [acc, route, busy])
+  }, [acc, route, attempt])
   const title = items.find((m) => m.id === id)
   if (acc === undefined) return <LoadingScreen />
   if (needsBootstrap && !(page === 'bootstrap' && id)) return <Setup refresh={refresh} />
@@ -570,7 +629,8 @@ function App() {
                     await api('account', { action: 'logout' })
                     location.hash = 'home'
                     account(null)
-                    library([])
+                    library(undefined)
+                    libraryFailed('')
                   }}
                 >
                   <LogOut size={18} />
@@ -586,8 +646,32 @@ function App() {
           {error}
         </button>
       )}
+      {libraryError && items.length > 0 && (
+        <p className="toast" role="alert">
+          {libraryError}
+        </p>
+      )}
       {page === 'account' ? (
         <AccountView data={acc} refresh={refresh} />
+      ) : libraryError && !items.length ? (
+        <main className="view-body">
+          <div className="empty">
+            <CircleAlert />
+            <h2>Couldn’t load the library</h2>
+            <p role="alert">{libraryError}</p>
+            <button
+              className="small-btn"
+              onClick={() => {
+                libraryFailed('')
+                retry(attempt + 1)
+              }}
+            >
+              <RefreshCw size={16} /> Try again
+            </button>
+          </div>
+        </main>
+      ) : (page === 'title' || page === 'play') && !title && busy ? (
+        <LoadingDetails />
       ) : page === 'title' && title ? (
         <Details m={title} items={items} />
       ) : (
