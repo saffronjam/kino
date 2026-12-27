@@ -16,6 +16,7 @@ hyper-util.workspace = true
 kino-core.workspace = true
 kino-media.workspace = true
 kino-protocol.workspace = true
+libc.workspace = true
 mime_guess.workspace = true
 notify.workspace = true
 openssl.workspace = true

@@ -101,6 +101,7 @@ type Live = {
     done: number
     total: number
     error: string
+    pause_requested: boolean
     paused: boolean
     running: boolean
   }
@@ -156,22 +157,38 @@ function useJobFeedback<T extends string>(sample: object | undefined) {
   return [starting ?? queued, begin] as const
 }
 
+function JobPause({ job, run }: { job: Live['job']; run: Run }) {
+  const [target, setTarget] = useState<boolean>()
+  const requested = job.pause_requested ?? job.paused
+  useEffect(() => {
+    if (requested === target) setTarget(undefined)
+  }, [requested, target])
+  const next = target ?? requested
+  const changing = next !== job.paused
+  async function change() {
+    setTarget(!job.paused)
+    if (!(await run('pause', undefined, !job.paused))) setTarget(undefined)
+  }
+  return (
+    <Btn click={change} busy={changing}>
+      <BusyIcon icon={job.paused ? CirclePlay : CirclePause} size={16} />
+      {changing ? (next ? 'Pausing…' : 'Resuming…') : job.paused ? 'Resume' : 'Pause'}
+    </Btn>
+  )
+}
+
 function LibraryActions({ job, run }: { job?: Live['job']; run: Run }) {
   const [pending, begin] = useJobFeedback<LibraryAction>(job)
   const active = pending ?? (job?.running ? job.action : job?.queued)
+  const busy = job?.paused ? undefined : active
   return (
     <>
-      {job?.running && (
-        <Btn click={() => run('pause')}>
-          {job.paused ? <CirclePlay size={16} /> : <CirclePause size={16} />}
-          {job.paused ? 'Resume' : 'Pause'}
-        </Btn>
-      )}
-      <Btn busy={active === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
+      {job?.running && <JobPause job={job} run={run} />}
+      <Btn busy={busy === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
         <BusyIcon icon={ScanSearch} size={16} />
         Scan library
       </Btn>
-      <Btn busy={active === 'refresh'} disabled={!!active} click={() => begin('refresh', run('refresh'))}>
+      <Btn busy={busy === 'refresh'} disabled={!!active} click={() => begin('refresh', run('refresh'))}>
         <RefreshCw className="spin-when-busy" size={16} />
         Refresh metadata and previews
       </Btn>
@@ -1228,7 +1245,16 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                 <>
                   <div className="admin-box">
                     <Line
-                      title={job?.queued && !job.running ? 'Queued' : job?.stage || 'Library'}
+                      title={
+                        <span className="job-stage">
+                          {job?.queued && !job.running ? 'Queued' : job?.stage || 'Library'}
+                          {job?.running && job.paused && (
+                            <span className="status-chip" role="status">
+                              Paused
+                            </span>
+                          )}
+                        </span>
+                      }
                       detail={job?.current || data.media}
                     >
                       <LibraryActions job={job} run={run} />

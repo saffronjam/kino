@@ -261,6 +261,7 @@ button[aria-busy='true'] .busy-icon .spin {
 }
 .worker h2,
 .worker-name,
+.job-stage,
 .device-name {
   display: flex;
   align-items: center;

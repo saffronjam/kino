@@ -1,5 +1,6 @@
 use super::*;
-use kino_media::{Media, ffmpeg, input, inspect, naming, run};
+mod control;
+use kino_media::{Media, ffmpeg, input, inspect, naming};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -23,6 +24,7 @@ pub struct Jobs {
     pub queued: Option<ScanAction>,
     pub action: ScanAction,
     pub running: bool,
+    pub pause_requested: bool,
     pub paused: bool,
     pub stage: String,
     pub done: usize,
@@ -34,6 +36,7 @@ pub struct Jobs {
 pub struct Library {
     pub jobs: Mutex<Jobs>,
     pub scan: Notify,
+    control: Notify,
 }
 pub async fn watch(a: App) {
     let trigger = a.clone();
@@ -65,6 +68,8 @@ pub async fn watch(a: App) {
         {
             let mut job = a.library.jobs.lock().await;
             job.running = false;
+            job.pause_requested = false;
+            job.paused = false;
             job.current.clear();
             job.stage = "Idle".into();
             if let Err(e) = result {
@@ -77,17 +82,13 @@ pub async fn watch(a: App) {
     }
 }
 async fn stage(a: &App, label: &str, i: usize, path: &str) {
-    loop {
+    {
         let mut job = a.library.jobs.lock().await;
         job.stage = label.into();
         job.done = i;
         job.current = path.into();
-        if !job.paused {
-            return;
-        }
-        drop(job);
-        time::sleep(Duration::from_millis(300)).await;
     }
+    a.library.checkpoint().await;
 }
 fn stamp(path: &Path) -> String {
     let Ok(m) = path.metadata() else {
@@ -248,7 +249,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                 .unwrap_or_default()
                 .trim_matches('.');
             let lang = if lang.is_empty() { "Default" } else { lang };
-            convert(&sub, &dir, &mut m, lang).await;
+            convert(a, &sub, &dir, &mut m, lang).await;
         }
         // Publish playable files early. Only a completed metadata/subtitle pass earns the stamp.
         let stamp = if m.duration > 0. { "" } else { &version };
@@ -292,7 +293,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                 "1",
             ])
             .arg(dir.join("cover.jpg"));
-            m.art = run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists();
+            m.art = a.library.run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists();
         }
         update(a, &uid, &m).await?;
         if !m.embedded.is_empty() {
@@ -303,7 +304,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                 c.args(["-map", &format!("0:{}", t.index), "-c:s", "webvtt"])
                     .arg(dir.join(format!("sub{}.vtt", m.subtitles.len() + index)));
             }
-            if run(&mut c, 900).await.is_ok() {
+            if a.library.run(&mut c, 900).await.is_ok() {
                 for t in &m.embedded {
                     let lang = match t.language.as_str() {
                         "eng" => "en",
@@ -325,7 +326,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                     .await
                     .unwrap_or_default()
             {
-                convert(&remote, &dir, &mut m, &cfg.language).await;
+                convert(a, &remote, &dir, &mut m, &cfg.language).await;
             } else if m.issue.is_empty() {
                 m.issue = format!("No {} subtitles found", cfg.language);
             }
@@ -353,7 +354,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
         let mut c = ffmpeg();
         input(&mut c, &path);
         c.args(["-map",&format!("0:{}",m.video_index),"-vf","fps=1/10:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x10","-q:v","4"]).arg(pending.join("sheet%d.jpg"));
-        if run(&mut c, 7200).await.is_ok() {
+        if a.library.run(&mut c, 7200).await.is_ok() {
             loop {
                 let name = format!("sheet{}.jpg", m.sheets + 1);
                 if !fs::try_exists(pending.join(&name)).await? {
@@ -376,7 +377,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     job.done = total;
     Ok(())
 }
-async fn convert(path: &Path, dir: &Path, m: &mut Media, label: &str) {
+async fn convert(a: &App, path: &Path, dir: &Path, m: &mut Media, label: &str) {
     let mut c = ffmpeg();
     c.args([
         "-protocol_whitelist",
@@ -387,7 +388,7 @@ async fn convert(path: &Path, dir: &Path, m: &mut Media, label: &str) {
     ])
     .arg(path)
     .arg(dir.join(format!("sub{}.vtt", m.subtitles.len())));
-    if run(&mut c, 12).await.is_ok() {
+    if a.library.run(&mut c, 12).await.is_ok() {
         m.subtitles.push(label.into());
     }
 }

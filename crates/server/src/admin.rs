@@ -171,8 +171,10 @@ pub async fn action(
             a.library.scan.notify_one();
         }
         "pause" => {
-            let mut job = a.library.jobs.lock().await;
-            job.paused = !job.paused;
+            let paused = v["value"]
+                .as_bool()
+                .ok_or(Error::Bad("Expected pause state"))?;
+            a.library.set_paused(paused).await?;
         }
         "resolve" => {
             let info: String = sqlx::query_scalar("SELECT info FROM media WHERE id=?")

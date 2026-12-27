@@ -7,6 +7,8 @@ export async function checkLoading(browser: Browser, url: string) {
   page.on('pageerror', (e) => errors.push(e.message))
   const config = Promise.withResolvers<void>()
   const library = Promise.withResolvers<void>()
+  const pause = Promise.withResolvers<void>()
+  const requests: boolean[] = []
   let failure = true
   const worker = { id: 'one', name: 'studio', inventory: { devices: [] }, policy: { limit: 2 } }
   await page.route('**/api/**', async (route) => {
@@ -15,6 +17,12 @@ export async function checkLoading(browser: Browser, url: string) {
       return route.fulfill({ json: { account: { user: { name: 'Tester', admin: true }, prefs: {} } } })
     if (path === '/api/admin') {
       await config.promise
+      const { action, value } = route.request().postDataJSON()
+      if (action === 'pause') {
+        requests.push(value)
+        await pause.promise
+        if (requests.length > 2) return route.fulfill({ status: 409, json: { error: 'Job finished' } })
+      }
       return route.fulfill({ json: { workers: [worker], review: [] } })
     }
     if (path === '/api/library') {
@@ -45,12 +53,12 @@ export async function checkLoading(browser: Browser, url: string) {
     Object.defineProperty(window, 'EventSource', { value: Events })
   })
   const usage = { total: 16e9, memory: 4e9, sent: 0, received: 0, read: 0, cpu: 8, gpu: [] }
-  const sample = (time: number, workers = {}, server = usage) =>
+  const sample = (time: number, workers = {}, server = usage, job?: object) =>
     page.evaluate(
       (data) => {
         window.dispatchEvent(new CustomEvent('snapshot', { detail: data }))
       },
-      JSON.stringify({ time, server, workers, sessions: [] }),
+      JSON.stringify({ time, server, workers, sessions: [], job }),
     )
   try {
     await page.goto(url + '/#admin/performance')
@@ -95,6 +103,39 @@ export async function checkLoading(browser: Browser, url: string) {
     await expect(gpu.locator('.legend')).toContainText('0.0')
     await expect(gpu.locator('.legend')).toContainText('—')
     await expect(network.locator('.legend .skeleton')).toHaveCount(6)
+    await page.goto(url + '/#admin/jobs')
+    const snapshot = (time: number, paused: boolean, pause_requested = paused) =>
+      sample(time, {}, usage, {
+        action: 'refresh',
+        stage: 'Generate seek previews',
+        running: true,
+        paused,
+        pause_requested,
+        total: 1,
+        done: 0,
+      })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const refresh = button('Refresh metadata and previews')
+    await snapshot(110, false)
+    await button('Pause').click()
+    await expect(button('Pausing…')).toBeDisabled({ timeout: 500 })
+    await snapshot(112, false)
+    await expect(button('Pausing…')).toBeDisabled()
+    pause.resolve()
+    await snapshot(114, false, true)
+    await expect(button('Pausing…')).toBeDisabled()
+    await snapshot(116, true)
+    await expect(page.getByText('Paused', { exact: true })).toBeVisible()
+    await expect(refresh).toBeDisabled()
+    await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none')
+    await button('Resume').click()
+    await expect(button('Resuming…')).toBeDisabled({ timeout: 500 })
+    await snapshot(118, false)
+    await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'spin')
+    await button('Pause').click()
+    await expect(page.getByRole('alert')).toHaveText('Job finished')
+    await expect(button('Pause')).toBeEnabled()
+    expect(requests).toEqual([true, false, true])
     await page.evaluate(() => {
       window.dispatchEvent(new CustomEvent('snapshot'))
     })
@@ -114,6 +155,7 @@ export async function checkLoading(browser: Browser, url: string) {
     expect(errors).toEqual([])
     console.log('Progressive measurements, loading states, disconnect and library retry passed')
   } finally {
+    pause.resolve()
     config.resolve()
     library.resolve()
     await page.close()
