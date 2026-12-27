@@ -1,0 +1,106 @@
+.kino-dialog {
+  color: var(--ink);
+  background: var(--panel);
+  border-radius: 20px;
+  border: 1px solid #ffffff20;
+  padding: 0;
+  width: min(440px, 92vw);
+  box-shadow: 0 24px 90px #0008;
+  overflow-wrap: anywhere;
+}
+.kino-dialog[open] {
+  animation: open-dialog 210ms cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+.kino-dialog::backdrop {
+  background: #050507a6;
+  backdrop-filter: blur(5px);
+  animation: dim-page 180ms ease-out;
+}
+@keyframes open-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes dim-page {
+  from {
+    opacity: 0;
+  }
+}
+.kino-dialog > div,
+.kino-dialog form,
+.kino-dialog label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.kino-dialog > div {
+  padding: clamp(20px, 4vw, 28px);
+}
+.kino-dialog .dialog-heading,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dialog-heading {
+  justify-content: space-between;
+}
+.kino-dialog .dialog-heading h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.dialog-heading .icon-btn {
+  margin: -6px -9px -6px 0;
+  color: var(--muted);
+}
+.kino-dialog p:not([role='alert']),
+.kino-dialog label {
+  color: #c5c6cc;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.kino-dialog label {
+  gap: 8px;
+}
+.kino-dialog label input {
+  color: var(--ink);
+  font-size: 16px;
+}
+.dialog-actions {
+  justify-content: flex-end;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.kino-dialog .button {
+  height: 44px;
+  font-size: 15px;
+  padding: 0 19px;
+  gap: 8px;
+}
+.kino-dialog .danger {
+  background: #ff8984;
+  color: #220908;
+}
+.kino-dialog .danger:hover {
+  background: #ff9e99;
+}
+.kino-dialog code,
+.setup-command {
+  background: #0f1012;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  padding: 14px;
+  color: var(--accent);
+  font-size: 14px;
+  user-select: all;
+}
+.kino-dialog .button:only-of-type {
+  width: 100%;
+  margin-top: 5px;
+}
+.kino-dialog small[role='alert'] {
+  color: #ffac98;
+}

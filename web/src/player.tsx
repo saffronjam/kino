@@ -461,7 +461,7 @@ export default function Player({
         <div className="player-error" role="alert">
           {error}
           <button className="small-btn" onClick={() => start('Auto')}>
-            Retry with Auto
+            <RotateCw size={16} /> Retry with Auto
           </button>
         </div>
       ) : loading ? (

@@ -104,6 +104,22 @@ fn validate(name: &str) -> Result<()> {
 fn invalid<T>(_: T) -> Error {
     Error::Bad("Passkey verification failed. Try again.")
 }
+async fn initialized(a: &App) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(&a.db)
+        .await?)
+}
+pub async fn session(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
+    match user(&a, &h).await {
+        Ok(u) => Ok(Json(
+            json!({"account": account_info(&a,&u).await?, "bootstrapRequired":false}),
+        )),
+        Err(Error::Login) => Ok(Json(
+            json!({"account":null, "bootstrapRequired":!initialized(&a).await?}),
+        )),
+        Err(e) => Err(e),
+    }
+}
 pub async fn start(
     State(a): State<App>,
     h: HeaderMap,
@@ -111,6 +127,7 @@ pub async fn start(
 ) -> Result<Json<Value>> {
     let web = &a.auth.web;
     let (mut opts, state) = if v["login"] == true {
+        require(initialized(&a).await?, "Run just bootstrap first")?;
         let (opts, state) = web.start_discoverable_authentication().map_err(invalid)?;
         (json!(opts), Challenge::Login(state))
     } else {
@@ -206,7 +223,7 @@ pub async fn finish(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) ->
                     .bind(&cid)
                     .fetch_optional(&mut *tx)
                     .await?
-                    .ok_or(Error::Login)?;
+                    .ok_or(Error::UnknownPasskey)?;
             let mut passkey: Passkey = serde_json::from_str(&record)?;
             let result = web
                 .finish_discoverable_authentication_v2(&response, state, &passkey)
@@ -362,6 +379,9 @@ pub async fn account(
         }
         _ => {}
     }
+    Ok(Json(account_info(&a, &u).await?))
+}
+async fn account_info(a: &App, u: &User) -> Result<Value> {
     let keys: Vec<(String, String, i64)> =
         sqlx::query_as("SELECT id,label,created FROM credentials WHERE user=?")
             .bind(&u.id)
@@ -377,7 +397,7 @@ pub async fn account(
         .bind(&u.id)
         .fetch_one(&a.db)
         .await?;
-    Ok(Json(
+    Ok(
         json!({"user":u,"keys":keys,"sessions":sessions,"current":u.session,"prefs":serde_json::from_str::<Value>(&prefs)?}),
-    ))
+    )
 }

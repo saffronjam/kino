@@ -14,6 +14,19 @@ Use Linux x86-64, a current stable Rust toolchain with rustfmt and Clippy, OpenS
 
 The default dev origin is `http://localhost:3000`. Bun serves the UI and forwards API traffic to the loopback server on port 8080. The worker connects to port 7443. Restart the dev stack after Rust changes. Run `just` to see all commands.
 
+## Container setup
+
+Run one server with persistent writable storage at `/state` for UID 10001 and a read-only library at `/media`. Set `KINO_ORIGIN` to the browser’s HTTPS origin. Configure the worker endpoint and signing provider before first start as described under **Separate hosts and secrets**.
+
+An empty server shows **Bootstrap required**. Run one of these commands inside the running server container, adjusting the container name or the namespace and deployment name as needed.
+
+- Docker — `docker exec kino-server kino-server bootstrap`
+- Kubernetes — `kubectl -n kino exec deploy/kino-server -- kino-server bootstrap`
+
+Open the private link printed in your terminal and register the first administrator passkey. The single-use link expires after 24 hours. Issuing another invalidates the previous one. Keep bootstrap out of startup scripts and deployment logs. A restart with the same state keeps the administrator.
+
+Under **Administration → Workers → Add new worker**, copy a fresh token for each worker. Configure separate persistent storage at `/state` per worker container. Once the worker connects, enable the devices it may use.
+
 ## Media and playback
 
 Use the title and year in movie filenames and the series title, first release year, season and episode in episode filenames. For example, with the default media root use
@@ -49,6 +62,8 @@ The browser reports its capabilities. Auto selects an available format at playba
 Generated files live under `target/` for Rust, `web/node_modules/` for Bun dependencies and `web/dist/` for browser output. The prototype has separate `mock/node_modules/` and `mock/dist/` directories. Treat `.kino/` as private, persistent data.
 
 ## Checks and packaging
+
+Use Kino-styled dialogs for confirmations and text prompts. Keep the keyboard focus inside each dialog and return it to the opener on dismissal. Use an icon followed by text for action buttons.
 
 Keep recipe descriptions above the commands in `justfile`. Use flags for optional behavior. Update `Cargo.lock` and `web/bun.lock` alongside changes to their respective dependencies. The scripts under `scripts/` handle multi-process setup and cleanup for the recipes.
 

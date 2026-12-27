@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Save, X } from 'lucide-react'
 import { Dropdown } from './dropdown'
 import { CaptionPreview } from './captions'
 import { defaultPreferences, qualities, type Preferences } from './settings'
@@ -116,7 +116,7 @@ export function PreferenceDialog({
               close()
             }}
           >
-            Save preferences
+            <Save size={16} /> Save preferences
           </button>
         </div>
       </div>

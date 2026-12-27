@@ -41,16 +41,6 @@
   color: var(--muted);
   margin-right: auto;
 }
-.admin .save-action {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #151411;
-  font-weight: 650;
-}
-.admin .save-action:enabled:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-}
 @media (max-width: 600px) {
   .server-settings .setting {
     padding: 16px 14px;

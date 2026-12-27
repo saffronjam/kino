@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef, lazy, Suspense } from 'react'
+import { useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
   ChevronDown,
+  CircleAlert,
   Clapperboard,
   Film,
   Fingerprint,
@@ -10,12 +11,15 @@ import {
   KeyRound,
   LoaderCircle,
   LogOut,
+  Pencil,
   Play,
   RotateCcw,
   Search,
+  Save,
   Server,
   SlidersHorizontal,
   Tv,
+  Trash2,
   UserRound,
   X,
 } from 'lucide-react'
@@ -24,32 +28,54 @@ import './style.css'
 import './app.css'
 import { type Account, type Media, api, art, duration, episode, passkey, message, date } from './api'
 import { Brand } from './brand'
+import { ActionDialog } from './dialog'
+import { Setup } from './setup'
+import { PageScrollbar } from './scrollbar'
 import { episodesFor, titles } from './catalog'
 import { Dropdown } from './dropdown'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
 const Player = lazy(() => import('./player'))
 const Admin = lazy(() => import('./admin'))
+function signInMessage(e: unknown) {
+  if (e instanceof Error) {
+    if (e.name === 'NotAllowedError' || e.name === 'AbortError') return 'Sign-in cancelled or timed out'
+    if (e.name === 'SecurityError') return 'Check the Kino address'
+    if (e.name === 'NotSupportedError') return 'Passkeys unavailable'
+    if (e instanceof TypeError && e.message === 'Failed to fetch') return 'Cannot reach Kino'
+  }
+  const text = message(e)
+  return text && text.length <= 42 ? text : 'Could not sign in. Try again.'
+}
 function SignIn({ route, done }: { route: string; done: () => void }) {
   const [action, token] = route.split('/')
   const join = Boolean(token && ['invite', 'bootstrap', 'recover'].includes(action))
   const [name, set] = useState(''),
     [busy, wait] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useState({ text: '', active: false })
   const recover = action === 'recover'
+  const feedback = !join && error.active
+  const label = join ? 'Create passkey' : 'Sign in with passkey'
+  useEffect(() => {
+    if (!feedback) return
+    // Keep the text mounted for the fade back to the normal label.
+    const timer = window.setTimeout(() => fail((previous) => ({ ...previous, active: false })), 2000)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
   return (
     <main className="signin">
       <form
         onSubmit={async (e) => {
           e.preventDefault()
+          if (busy || feedback) return
           wait(true)
-          fail('')
+          fail({ text: '', active: false })
           try {
             await passkey(join ? { name, token } : { login: true })
             history.replaceState(null, '', '#home')
             done()
           } catch (e) {
-            fail(message(e))
+            fail({ text: join ? message(e) : signInMessage(e), active: true })
           } finally {
             wait(false)
           }
@@ -67,7 +93,7 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
         )}
         {join && !recover && (
           <label>
-            Username
+            <span>Username</span>
             <input
               autoFocus
               autoComplete="username"
@@ -82,22 +108,44 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
         {join && recover && (
           <small>Creating your new passkey will remove the old ones and sign out other devices.</small>
         )}
-        <button type="submit" className="button primary" disabled={busy}>
-          {busy ? <LoaderCircle className="spin" /> : <Fingerprint />}
-          {join ? 'Create passkey' : 'Sign in with passkey'}
+        <button
+          type="submit"
+          className="button primary"
+          data-error={feedback}
+          aria-label={feedback ? error.text : label}
+          aria-disabled={busy || feedback}
+          aria-busy={busy}
+        >
+          <span className="signin-label" aria-hidden>
+            {busy ? <LoaderCircle className="spin" /> : <Fingerprint />}
+            {label}
+          </span>
+          {!join && (
+            <span className="signin-failure" aria-hidden>
+              <CircleAlert size={21} />
+              <span>{error.text}</span>
+            </span>
+          )}
         </button>
-        {error && <small role="alert">{error}</small>}
+        {join ? (
+          error.active && <small role="alert">{error.text}</small>
+        ) : (
+          <span className="signin-announcement" role="alert">
+            {feedback ? error.text : ''}
+          </span>
+        )}
       </form>
     </main>
   )
 }
 function AccountView({ data, refresh }: { data: Account; refresh: () => void }) {
   const [err, fail] = useState('')
-  async function change(action: string, id?: string, name?: string | null) {
-    if (name === null) return
+  const [edit, show] = useState<{ action: 'rename' | 'label' | 'remove'; id: string; value: string }>()
+  async function change(action: string, id?: string) {
+    fail('')
     try {
       if (action === 'add') await passkey({ add: true })
-      else await api('account', { action, id, name })
+      else await api('account', { action, id })
       refresh()
     } catch (e) {
       fail(message(e))
@@ -109,14 +157,41 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
         <ArrowLeft size={17} /> Library
       </a>
       <h2>Account</h2>
+      {edit && (
+        <ActionDialog
+          title={
+            edit.action === 'rename'
+              ? 'Rename account'
+              : edit.action === 'label'
+                ? 'Rename passkey'
+                : 'Remove passkey?'
+          }
+          action={edit.action === 'remove' ? 'Remove' : 'Save'}
+          icon={edit.action === 'remove' ? Trash2 : Save}
+          field={
+            edit.action === 'remove'
+              ? undefined
+              : edit.action === 'rename'
+                ? { label: 'Username', value: edit.value, min: 2, max: 40 }
+                : { label: 'Passkey name', value: edit.value, min: 1, max: 79 }
+          }
+          close={() => show(undefined)}
+          submit={async (name) => {
+            await api('account', { action: edit.action, id: edit.id, name })
+            refresh()
+          }}
+        >
+          {edit.action === 'remove' && <p>You won’t be able to sign in with “{edit.value}” anymore.</p>}
+        </ActionDialog>
+      )}
       {err && <p role="alert">{err}</p>}
       <div className="line">
         <strong>{data.user.name}</strong>
         <button
           className="small-btn"
-          onClick={() => change('rename', '', prompt('Username', data.user.name))}
+          onClick={() => show({ action: 'rename', id: '', value: data.user.name })}
         >
-          Rename
+          <Pencil size={16} /> Rename
         </button>
       </div>
       <h3>Passkeys</h3>
@@ -126,15 +201,15 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
             {label}
             <small>Added {date(time)}</small>
           </div>
-          <button className="small-btn" onClick={() => change('label', id, prompt('Passkey name', label))}>
-            Rename
+          <button className="small-btn" onClick={() => show({ action: 'label', id, value: label })}>
+            <Pencil size={16} /> Rename
           </button>
           <button
             className="small-btn"
             disabled={data.keys.length < 2}
-            onClick={() => confirm('Remove this passkey?') && change('remove', id)}
+            onClick={() => show({ action: 'remove', id, value: label })}
           >
-            Remove
+            <Trash2 size={16} /> Remove
           </button>
         </div>
       ))}
@@ -150,7 +225,7 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
             <small>Expires {date(expiry)}</small>
           </div>
           <button className="small-btn" onClick={() => change('revoke', id)}>
-            Sign out
+            <LogOut size={16} /> Sign out
           </button>
         </div>
       ))}
@@ -330,6 +405,7 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
 }
 function App() {
   const [acc, account] = useState<Account | null>(),
+    [needsBootstrap, setup] = useState(false),
     [route, navigate] = useState(location.hash.slice(1) || 'home'),
     [items, library] = useState<Media[]>([]),
     [busy, scanning] = useState(true),
@@ -340,14 +416,17 @@ function App() {
   const popup = useRef<HTMLDialogElement>(null),
     profile = useRef<HTMLDivElement>(null)
   const [page, id, start] = route.split('/')
-  function refresh() {
-    api<Account>('account', {})
-      .then((d) => account({ ...d, prefs: { ...defaultPreferences, ...d.prefs } }))
+  const refresh = useCallback(() => {
+    api<{ account: Account | null; bootstrapRequired: boolean }>('session')
+      .then(({ account: d, bootstrapRequired }) => {
+        setup(bootstrapRequired)
+        account(d ? { ...d, prefs: { ...defaultPreferences, ...d.prefs } } : null)
+      })
       .catch((e) => {
-        if (message(e) !== 'Sign in again') fail(message(e))
+        fail(message(e))
         account(null)
       })
-  }
+  }, [])
   useEffect(() => {
     const change = () => {
       navigate(location.hash.slice(1) || 'home')
@@ -371,7 +450,7 @@ function App() {
       window.removeEventListener('signedout', exit)
       document.removeEventListener('pointerdown', dismiss)
     }
-  }, [])
+  }, [refresh])
   useEffect(() => {
     if (!acc) return
     let valid = true
@@ -398,11 +477,14 @@ function App() {
         <LoaderCircle className="spin" />
       </div>
     )
+  if (needsBootstrap && !(page === 'bootstrap' && id)) return <Setup refresh={refresh} />
   if (!acc || ['invite', 'bootstrap', 'recover'].includes(page))
     return (
       <SignIn
+        key={route}
         route={route}
         done={() => {
+          account(undefined)
           navigate('home')
           refresh()
         }}
@@ -554,5 +636,6 @@ createRoot(document.getElementById('root')!).render(
     }
   >
     <App />
+    <PageScrollbar />
   </Suspense>,
 )

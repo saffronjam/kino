@@ -1,6 +1,23 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   Activity,
+  Ban,
+  CirclePause,
+  CirclePlay,
+  Eraser,
+  Info,
+  KeyRound,
+  Link2Off,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  ScanSearch,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  UserRound,
+  UserX,
   ArrowLeft,
   ArrowUp,
   ArrowDown,
@@ -22,6 +39,7 @@ import {
 import { api, type Media, type Stream, date, message } from './api'
 import { Dropdown } from './dropdown'
 import { Brand } from './brand'
+import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
 import { Performance, type Metrics } from './performance'
 import { SessionRow, working } from './playback'
@@ -63,7 +81,6 @@ type Data = {
   review: [string, string, string, boolean][]
   media: string
   integrations: Record<string, { set: boolean; locked: boolean; editable: boolean; error: boolean }>
-  link?: string
 }
 type Usage = {
   cpu: number
@@ -160,12 +177,139 @@ function NumberField({
     />
   )
 }
-function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Run; compat: boolean }) {
+const tickets = {
+  invite: {
+    title: 'Create invite',
+    icon: UserPlus,
+    detail: 'Share this link privately. One person can use it to join your library within 24 hours.',
+  },
+  worker: {
+    title: 'Add new worker',
+    icon: Plus,
+    detail: 'Enter this token when the worker prompts you to join. It works once and expires in 10 minutes.',
+  },
+  recover: {
+    title: 'Recovery link',
+    icon: KeyRound,
+    detail: 'Share this link privately with the account owner. It works once and expires in 30 minutes.',
+  },
+}
+
+function TicketButton({
+  action,
+  run,
+  id,
+  disabled,
+}: {
+  action: keyof typeof tickets
+  run: Run
+  id?: string
+  disabled?: boolean
+}) {
+  const [ticket, show] = useState<{ value?: string; error?: string }>()
+  const { value, error } = ticket ?? {}
+  const { title, icon: Icon, detail } = tickets[action]
+  const worker = action === 'worker'
+  const manual = location.protocol === 'http:' && !value?.startsWith('https://')
+  async function create() {
+    // A dismissed request must never populate a later dialog.
+    const pending = {}
+    show(pending)
+    try {
+      const { link } = await api<{ link: string }>('admin', { action, id })
+      show((current) => (current === pending ? { value: link } : current))
+      void run('')
+    } catch (e) {
+      show((current) => (current === pending ? { error: message(e) } : current))
+    }
+  }
   return (
     <>
+      <Btn click={create} disabled={disabled}>
+        <Icon size={16} />
+        {title}
+      </Btn>
+      {ticket && (
+        <Dialog title={title} close={() => show(undefined)}>
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : value ? (
+            <>
+              <p>{detail}</p>
+              {manual && <code>{value}</code>}
+              {(navigator.clipboard || !manual) && (
+                <CopyButton label={worker ? 'Copy token' : 'Copy URL'} value={value} />
+              )}
+            </>
+          ) : (
+            <LoaderCircle aria-label="Creating" className="spin" />
+          )}
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+function DeviceName({ device }: { device: Device }) {
+  const [info, show] = useState(false)
+  return (
+    <>
+      <span className="device-name">
+        {device.name}
+        <button
+          className="icon-btn"
+          type="button"
+          aria-label={'Probe details for ' + device.name}
+          title="Probe details"
+          onClick={() => show(true)}
+        >
+          <Info size={16} />
+        </button>
+      </span>
+      {info && (
+        <Dialog title="Probe details" close={() => show(false)}>
+          <p>
+            {device.name} · {device.kind}
+          </p>
+          {device.issues.length ? (
+            <ul className="probe-list">
+              {device.issues.map((issue, i) => (
+                <li key={i}>{issue}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>No issues reported.</p>
+          )}
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Run; compat: boolean }) {
+  const [revoking, revoke] = useState<Worker>()
+  return (
+    <>
+      {revoking && (
+        <ActionDialog
+          title="Revoke worker access?"
+          action="Revoke"
+          icon={Ban}
+          close={() => revoke(undefined)}
+          submit={async () => {
+            await api('admin', { action: 'revoke', id: revoking.id })
+            void run('')
+          }}
+        >
+          <p>
+            Disconnect <strong>{revoking.name}</strong> and stop its current jobs. It will need a new token to
+            rejoin.
+          </p>
+        </ActionDialog>
+      )}
       {!compat && (
         <Line title="Worker enrollment" detail="A join token can be used once within 10 minutes.">
-          <Btn click={() => run('worker')}>Create join token</Btn>
+          <TicketButton action="worker" run={run} />
         </Line>
       )}
       {!data.workers.length && <p>No workers enrolled.</p>}
@@ -177,8 +321,10 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
         return (
           <section className="worker" key={w.id}>
             <h2>
-              {w.name}{' '}
-              <small className={liveWorker ? 'positive' : ''}>{liveWorker ? 'Online' : 'Offline'}</small>
+              {w.name}
+              <span className={'worker-status' + (liveWorker ? ' positive' : '')}>
+                {liveWorker ? 'Online' : 'Offline'}
+              </span>
             </h2>
             {!compat && (
               <div className="admin-box">
@@ -203,11 +349,11 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                 </Line>
                 <Line title="FFmpeg" detail={inv.ffmpeg || 'Awaiting first connection'}>
                   <Btn disabled={!liveWorker} click={() => run('probe', w.id)}>
+                    <RefreshCw size={16} />
                     Probe again
                   </Btn>
-                  <Btn
-                    click={() => confirm('Revoke worker access and disconnect it?') && run('revoke', w.id)}
-                  >
+                  <Btn click={() => revoke(w)}>
+                    <Ban size={16} />
                     Revoke
                   </Btn>
                 </Line>
@@ -226,7 +372,7 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
               return (
                 <div key={d.id} className="admin-box device">
                   <Line
-                    title={d.name}
+                    title={<DeviceName device={d} />}
                     detail={
                       d.kind +
                       ' · ' +
@@ -290,14 +436,6 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                           />
                         </div>
                       ))}
-                      {!!d.issues.length && (
-                        <details>
-                          <summary>Probe details</summary>
-                          {d.issues.map((x) => (
-                            <small key={x}>{x}</small>
-                          ))}
-                        </details>
-                      )}
                     </>
                   )}
                 </div>
@@ -411,13 +549,18 @@ function Integration({
         <span className={data.integrations[keys[0]].set ? 'positive' : 'dim'}>
           {data.integrations[keys[0]].set ? 'Configured' : 'Not configured'}
         </span>
-        <Btn click={() => show(!edit)}>{edit ? 'Close' : 'Configure'}</Btn>
+        <Btn click={() => show(!edit)}>
+          {edit ? <X size={16} /> : <Settings2 size={16} />}
+          {edit ? 'Close' : 'Configure'}
+        </Btn>
         <Btn click={test} disabled={status === 'running'}>
           {status === 'running' ? (
             <LoaderCircle className="spin" size={16} />
           ) : status === 'ok' ? (
             <Check size={17} className="good" />
-          ) : null}
+          ) : (
+            <Activity size={16} />
+          )}
           Test
         </Btn>
       </Line>
@@ -463,13 +606,17 @@ function Integration({
                         placeholder="Enter value"
                         required
                       />
-                      <button className="admin-button">Save</button>
+                      <button className="admin-button">
+                        <Save size={16} />
+                        Save
+                      </button>
                       {info.set && (
                         <button
                           type="button"
                           className="admin-button"
                           onClick={() => run('credential', key, '')}
                         >
+                          <Eraser size={16} />
                           Clear
                         </button>
                       )}
@@ -549,7 +696,12 @@ function Review({ row, run }: { row: Data['review'][number]; run: Run }) {
   return (
     <>
       <Line title={path} detail={available ? m.issue : 'Media file unavailable'}>
-        {available && m.duration > 0 && <Btn click={() => show(!edit)}>Identify</Btn>}
+        {available && m.duration > 0 && (
+          <Btn click={() => show(!edit)}>
+            <Pencil size={16} />
+            Identify
+          </Btn>
+        )}
       </Line>
       {edit && (
         <form
@@ -562,7 +714,10 @@ function Review({ row, run }: { row: Data['review'][number]; run: Run }) {
         >
           <input name="title" defaultValue={m.title} required />
           <input name="year" type="number" defaultValue={m.year ?? ''} placeholder="Year" />
-          <button className="admin-button">Save</button>
+          <button className="admin-button">
+            <Save size={16} />
+            Save
+          </button>
         </form>
       )}
     </>
@@ -572,7 +727,6 @@ export default function Admin({ page, user }: { page: string; user: string }) {
   const [data, set] = useState<Data>(),
     [history, append] = useState<History>({ samples: [] }),
     [error, fail] = useState(''),
-    [link, share] = useState(''),
     [drawer, toggle] = useState(false),
     [online, connect] = useState(false)
   const run: Run = async (action, id, value) => {
@@ -584,10 +738,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
         value,
         ...(action === 'resolve' ? (value as object) : {}),
       })
-      if (r.link) {
-        share(r.link)
-        set(await api<Data>('admin', {}))
-      } else set(r)
+      set(r)
       return true
     } catch (e) {
       fail(message(e))
@@ -611,7 +762,6 @@ export default function Admin({ page, user }: { page: string; user: string }) {
   useEffect(() => {
     run('')
     toggle(false)
-    share('')
   }, [page])
   const live = history.live,
     job = live?.job
@@ -657,7 +807,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             <ChevronRight size={14} />
             {heading}
           </div>
-          <span className={'live-toggle ' + (online ? 'positive' : 'dim')}>
+          <span className={'live-status ' + (online ? 'positive' : 'dim')}>
             <i />
             {online ? 'Live' : 'Connecting'}
           </span>
@@ -665,15 +815,6 @@ export default function Admin({ page, user }: { page: string; user: string }) {
         <main className="admin-main">
           <h1>{heading}</h1>
           {error && <p role="alert">{error}</p>}
-          {link && (
-            <div className="line share">
-              <code>{link}</code>
-              <Btn click={() => navigator.clipboard.writeText(link)}>Copy</Btn>
-              <Btn click={() => share('')}>
-                <X size={16} />
-              </Btn>
-            </div>
-          )}
           {data && (
             <>
               {page === 'activity' && (
@@ -722,11 +863,20 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                   <div className="admin-box">
                     <Line title={job?.stage || 'Library'} detail={job?.current || data.media}>
                       {job?.running ? (
-                        <Btn click={() => run('pause')}>{job.paused ? 'Resume' : 'Pause'}</Btn>
+                        <Btn click={() => run('pause')}>
+                          {job.paused ? <CirclePlay size={16} /> : <CirclePause size={16} />}
+                          {job.paused ? 'Resume' : 'Pause'}
+                        </Btn>
                       ) : (
                         <>
-                          <Btn click={() => run('scan')}>Scan library</Btn>
-                          <Btn click={() => run('refresh')}>Refresh metadata and previews</Btn>
+                          <Btn click={() => run('scan')}>
+                            <ScanSearch size={16} />
+                            Scan library
+                          </Btn>
+                          <Btn click={() => run('refresh')}>
+                            <RefreshCw size={16} />
+                            Refresh metadata and previews
+                          </Btn>
                         </>
                       )}
                     </Line>
@@ -756,7 +906,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                 <>
                   <div className="admin-section-heading">
                     <h2>Library access</h2>
-                    <Btn click={() => run('invite')}>Create invite</Btn>
+                    <TicketButton action="invite" run={run} />
                   </div>
                   <div className="admin-box">
                     {data.users.map(([id, name, admin, suspended]) => (
@@ -767,11 +917,15 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                       >
                         {user !== id && (
                           <>
-                            <Btn click={() => run('role', id)}>{admin ? 'Make viewer' : 'Make admin'}</Btn>
-                            <Btn click={() => run('suspend', id)}>{suspended ? 'Restore' : 'Suspend'}</Btn>
-                            <Btn disabled={suspended} click={() => run('recover', id)}>
-                              Recovery link
+                            <Btn click={() => run('role', id)}>
+                              {admin ? <UserRound size={16} /> : <ShieldCheck size={16} />}
+                              {admin ? 'Make viewer' : 'Make admin'}
                             </Btn>
+                            <Btn click={() => run('suspend', id)}>
+                              {suspended ? <UserCheck size={16} /> : <UserX size={16} />}
+                              {suspended ? 'Restore' : 'Suspend'}
+                            </Btn>
+                            <TicketButton action="recover" id={id} disabled={suspended} run={run} />
                           </>
                         )}
                       </Line>
@@ -782,7 +936,10 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                       <h2>Pending links</h2>
                       {data.tickets.map(([id, kind, expiry]) => (
                         <Line key={id} title={kind} detail={'Expires ' + date(expiry)}>
-                          <Btn click={() => run('cancel', id)}>Revoke</Btn>
+                          <Btn click={() => run('cancel', id)}>
+                            <Link2Off size={16} />
+                            Revoke
+                          </Btn>
                         </Line>
                       ))}
                     </>

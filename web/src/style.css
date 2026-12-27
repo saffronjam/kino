@@ -15,6 +15,7 @@
   --warning: #ffcd75;
   --mint: #78dbb0;
   --hair: #ffffff19;
+  --control-radius: 999px;
   --gutter: clamp(24px, 4.65vw, 115px);
   --top: clamp(72px,6.1vw,100px);
   background: var(--bg);
@@ -306,7 +307,7 @@ nav .nav-link svg {
   gap: 10px;
   font-size: clamp(15px, 1.1vw, 20px);
   font-weight: 670;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   height: clamp(46px, 3.55vw, 66px);
   padding: 0 1.65em;
   letter-spacing: -0.018em;
@@ -441,7 +442,8 @@ nav .nav-link svg {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  *::backdrop {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
@@ -484,7 +486,7 @@ nav .nav-link svg {
   gap: 10px;
   border: 1px solid #ffffff20;
   background: #ffffff0b;
-  border-radius: 9px;
+  border-radius: var(--control-radius);
 }
 .choice > svg {
   color: #bfc1c8;
@@ -597,4 +599,35 @@ nav .nav-link svg {
 }
 .toggle:hover .toggle-track {
   filter: brightness(1.13);
+}
+
+.page-scroll {
+  display: none;
+}
+@media (any-pointer: fine) and (forced-colors: none) {
+  :root:has(.page-scroll) {
+    scrollbar-width: none;
+  }
+  body:not(:has(dialog[open])) .page-scroll:not([hidden]) {
+    display: block;
+    position: fixed;
+    z-index: 90;
+    inset: 0 0 0 auto;
+    width: 14px;
+    touch-action: none;
+    user-select: none;
+  }
+  .page-scroll > div {
+    border: 4px solid transparent;
+    border-radius: var(--control-radius);
+    background: #ffffff40;
+    background-clip: padding-box;
+    transition: background-color 140ms;
+  }
+  .page-scroll:hover > div {
+    background-color: #ffffff72;
+  }
+  .page-scroll:active > div {
+    background-color: #ffffff95;
+  }
 }

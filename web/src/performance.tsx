@@ -2,6 +2,7 @@ import { useState, useRef, useMemo, useEffect, type PointerEvent } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Clock3,
   Columns2,
   Expand,
@@ -18,6 +19,7 @@ export type Metrics = Record<
 type Machine = { name: string; gpu: string; memory: number; hasGpu: boolean }
 const displayTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour12: false })
 import { Dropdown } from './dropdown'
+import { Dialog } from './dialog'
 import { move, useSetting } from './settings'
 import { Toggle } from './toggle'
 import './performance.css'
@@ -116,18 +118,13 @@ function DateRange({
   apply: (v: Window) => void
   close: () => void
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    ref.current?.showModal()
-  }, [])
   const [from, setFrom] = useState(localDate(start + window.first * 2000))
   const [to, setTo] = useState(localDate(start + window.last * 2000))
   const first = Math.round((Date.parse(from) - start) / 2000)
   const last = Math.round((Date.parse(to) - start) / 2000)
   const valid = first >= 0 && last <= now && last - first >= 2
   return (
-    <dialog className="range-dialog" aria-label="Custom time range" onCancel={close} ref={ref}>
-      <h2>Custom time range</h2>
+    <Dialog title="Custom time range" close={close}>
       <label>
         From
         <input type="datetime-local" step="1" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -136,16 +133,19 @@ function DateRange({
         To
         <input type="datetime-local" step="1" value={to} onChange={(e) => setTo(e.target.value)} />
       </label>
-      <small className={valid ? '' : 'warning'}>
+      <small role={valid ? undefined : 'alert'}>
         Choose at least four seconds within the last 24 hours. Times are local.
       </small>
-      <div>
-        <button onClick={close}>Cancel</button>
-        <button className="admin-button save-action" disabled={!valid} onClick={() => apply({ first, last })}>
+      <div className="dialog-actions">
+        <button className="button glass" onClick={close}>
+          Cancel
+        </button>
+        <button className="button primary" disabled={!valid} onClick={() => apply({ first, last })}>
+          <Check size={17} />
           Apply
         </button>
       </div>
-    </dialog>
+    </Dialog>
   )
 }
 

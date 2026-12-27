@@ -117,7 +117,7 @@
 }
 .admin-path,
 .admin-tools,
-.live-toggle,
+.live-status,
 .admin-button,
 .text-link,
 .admin-section-heading,
@@ -141,13 +141,13 @@
   background: #1c1d21;
   border: 1px solid #34363b;
   min-height: 35px;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   font-size: 14px;
   font-weight: 510;
 }
 .admin-button {
   gap: 8px;
-  padding: 0 13px;
+  padding: 0 15px;
   white-space: nowrap;
   min-height: 34px;
   font-size: 0.94em;
@@ -157,16 +157,15 @@
   background: #27292d;
   border-color: #4e5056;
 }
-.live-toggle {
+.live-status {
   font-size: 0.9em;
   gap: 9px;
   color: var(--muted);
   padding: 8px 0;
+  cursor: default;
+  user-select: none;
 }
-.live-toggle:hover {
-  color: white;
-}
-.live-toggle i,
+.live-status i,
 .method i {
   width: 7px;
   height: 7px;

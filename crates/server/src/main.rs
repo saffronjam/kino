@@ -31,6 +31,7 @@ use tokio::sync::RwLock;
 #[derive(Debug)]
 enum Error {
     Login,
+    UnknownPasskey,
     Denied,
     Bad(&'static str),
     Internal(anyhow::Error),
@@ -45,6 +46,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
             Self::Login => (401, "Sign in again"),
+            Self::UnknownPasskey => (401, "Passkey not recognized"),
             Self::Denied => (403, "Access denied"),
             Self::Bad(m) => (400, m),
             Self::Internal(e) => {
@@ -247,6 +249,7 @@ async fn main() -> anyhow::Result<()> {
             .build()?,
     });
     let router = Router::new()
+        .route("/api/session", get(auth::session))
         .route("/api/start", post(auth::start))
         .route("/api/finish", post(auth::finish))
         .route("/api/account", post(auth::account))

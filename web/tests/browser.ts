@@ -23,17 +23,69 @@ async function passkeyDevice(page: Page) {
 }
 await passkeyDevice(page)
 const errors: string[] = []
+page.on('dialog', async (dialog) => {
+  errors.push('Unexpected browser ' + dialog.type())
+  await dialog.dismiss()
+})
 page.on('pageerror', (error) => errors.push(error.message))
 page.on('console', (m) => {
   if (m.type() === 'error') console.log(m.text().replace(/#\w+\/[\w-]+/g, '#redacted'))
 })
 const btn = (name: string) => page.getByRole('button', { name, exact: true })
+const modal = page.getByRole('dialog')
 async function request(path: string, body: object, expected = 200) {
   const result = await page.request.post(url + '/api/' + path, { headers: { Origin: url }, data: body })
   assert.equal(result.status(), expected, path + ' ' + result.status())
   return result.json()
 }
 const admin = (action = '', id = '', value?: unknown) => request('admin', { action, id, value })
+
+async function privateLinks() {
+  // Serve the same bundle on an intercepted HTTPS origin with disposable credentials.
+  const origin = 'https://kino.test'
+  const session = await (await page.request.get(url + '/api/session')).json()
+  const data = await admin()
+  const link = origin + '/#invite/example'
+  const token = 'example-worker-token'
+  await page.route(origin + '/**', async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/admin') {
+      const { action } = req.postDataJSON()
+      return route.fulfill({
+        json: action === 'invite' ? { link } : action === 'worker' ? { link: token } : data,
+      })
+    }
+    if (path === '/api/session') return route.fulfill({ json: session })
+    if (path === '/api/events') return route.fulfill({ status: 204 })
+    return route.fulfill({ response: await page.request.get(url + path) })
+  })
+  await page.goto(origin + '/#admin/users')
+  const clipboard: string[] = []
+  await page.exposeFunction('recordCopy', (value: string) => clipboard.push(value))
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: Reflect.get(window, 'recordCopy') },
+    }),
+  )
+  for (const [button, copy, value] of [
+    ['Create invite', 'Copy URL', link],
+    ['Add new worker', 'Copy token', token],
+  ]) {
+    await btn(button).click()
+    await expect(modal.getByRole('button', { name: copy })).toBeVisible()
+    assert(!(await modal.innerHTML()).includes(value))
+    await btn(copy).click()
+    await expect(btn('Copied')).toBeVisible()
+    assert.equal(clipboard.pop(), value)
+    await btn('Close').click()
+    await expect(modal).toHaveCount(0)
+    await page.goto(origin + '/#admin/workers')
+  }
+  await page.goto(url)
+  await page.unroute(origin + '/**')
+  console.log('HTTPS invite and join token copied without rendering their values')
+}
 async function until(test: () => Promise<boolean>, why: string) {
   for (let i = 0; i < 80; i++) {
     if (await test()) return
@@ -43,8 +95,34 @@ async function until(test: () => Promise<boolean>, why: string) {
 }
 try {
   const invite = readFileSync(work + '/url', 'utf8').trim()
+  await page.goto(url)
+  const signIn = btn('Sign in with passkey')
+  const submit = page.locator('.signin button[type=submit]')
+  await expect(page.getByRole('heading', { name: 'Bootstrap required' })).toBeVisible()
+  await expect(signIn).toHaveCount(0)
+  await expect(page.locator('code')).toHaveText('just bootstrap')
+  if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-setup.jpg' })
+  await btn('Docker').click()
+  await expect(page.locator('code')).toHaveText('docker exec kino-server kino-server bootstrap')
+  await btn('Kubernetes').click()
+  await expect(page.locator('code')).toHaveText(
+    'kubectl -n kino exec deploy/kino-server -- kino-server bootstrap',
+  )
+  await request('start', { login: true }, 400)
+  console.log('Bootstrap instructions and first-run guard passed')
   await page.goto(invite)
   await page.getByLabel('Username').fill('emil')
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 940 })
+    const controls = await page.locator('.signin input,.signin button').evaluateAll((elements) =>
+      elements.map((el) => {
+        const { x, width, height } = el.getBoundingClientRect()
+        return { x, width, height, radius: getComputedStyle(el).borderRadius }
+      }),
+    )
+    assert.deepEqual(controls[0], controls[1])
+  }
+  if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-register.jpg' })
   await btn('Create passkey').click()
   await expect(btn('Profile')).toBeVisible()
   await request('start', { token: invite.split('/').pop(), name: 'other' }, 400)
@@ -64,6 +142,15 @@ try {
   await btn('Profile').click()
   await btn('Preferences').click()
   await btn('Save preferences').click()
+  await page.goto(url + '/#account')
+  await btn('Rename').first().click()
+  await expect(modal.getByLabel('Username')).toHaveValue('emil')
+  await btn('Cancel').click()
+  await btn('Rename').last().click()
+  await modal.getByLabel('Passkey name').fill('Test passkey')
+  await btn('Save').click()
+  await expect(page.getByText('Test passkey')).toBeVisible()
+  await privateLinks()
   const library = async (): Promise<{ items: Media[]; busy: boolean }> =>
     (await page.request.get(url + '/api/library')).json()
   await until(async () => !(await library()).busy, 'Library scan stalled')
@@ -102,7 +189,14 @@ try {
   assert.equal((await range.body()).length, 54)
   const viewer = await browser.newPage()
   await passkeyDevice(viewer)
-  await viewer.goto((await admin('invite')).link)
+  await page.goto(url + '/#admin/users')
+  await btn('Create invite').click()
+  const viewerLink = await modal.locator('code').innerText()
+  assert(viewerLink.startsWith(url + '/#invite/'))
+  await page.keyboard.press('Escape')
+  await expect(btn('Create invite')).toBeFocused()
+  await expect(modal).toHaveCount(0)
+  await viewer.goto(viewerLink)
   await viewer.getByLabel('Username').fill('viewer')
   await viewer.getByRole('button', { name: 'Create passkey' }).click()
   await expect(viewer.getByRole('button', { name: 'Profile' })).toBeVisible()
@@ -178,9 +272,43 @@ try {
   await transcode('Original', 'CPU', episode, true)
   await page.goto(url + '/#admin/workers')
   await expect(page.getByRole('heading', { name: 'Workers', exact: true })).toBeVisible()
+  await expect(page.locator('.live-status')).toHaveCSS('cursor', 'default')
+  await expect(page.locator('.worker-status').first()).toHaveText('Online')
+  const scrollbar = page.locator('.page-scroll')
+  await expect(scrollbar).toBeVisible()
+  const width = await page.locator('.admin-bar').evaluate((el) => el.clientWidth)
+  assert(await page.evaluate(() => document.documentElement.clientWidth === window.innerWidth))
+  await scrollbar.click({ position: { x: 6, y: 850 } })
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
+  await page.evaluate(() => scrollTo(0, 0))
+  await btn('Add new worker').click()
+  await expect(modal.locator('code')).toBeVisible()
+  await expect(scrollbar).toBeHidden()
+  assert.equal(await page.locator('.admin-bar').evaluate((el) => el.clientWidth), width)
+  await btn('Close').click()
+  await btn('Revoke').first().click()
+  await expect(modal).toHaveAccessibleName('Revoke worker access?')
+  await btn('Cancel').click()
+  assert.equal((await admin()).workers.length, 2)
+  await page.goto(url + '/#admin/compatibility')
+  const probe = page.getByRole('button', { name: /^Probe details for / }).first()
+  await probe.click()
+  await expect(modal).toHaveAccessibleName('Probe details')
+  if (process.env.KINO_SCREENSHOT)
+    await page.screenshot({ path: work + '/../kino-probe.jpg', animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(probe).toBeFocused()
+  await page.goto(url + '/#admin/workers')
+  await expect(btn('Add new worker')).toBeVisible()
+  console.log('Kino dialogs, keyboard focus and overlay scrolling passed')
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-workers.jpg' })
   await page.goto(url + '/#admin/performance')
   await expect(page.getByText('CPU utilization', { exact: true })).toBeVisible({ timeout: 15000 })
+  await page.getByRole('combobox', { name: 'Time range' }).click()
+  await page.getByRole('option', { name: 'Custom range' }).click()
+  await expect(modal).toHaveAccessibleName('Custom time range')
+  await btn('Cancel').click()
+  await expect(modal).toHaveCount(0)
   await page.goto(url + '/#play/' + movie.id)
   await until(
     () => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime > 0 && !v.paused),
@@ -264,7 +392,10 @@ try {
   console.log('Browser player, quality switch, progress and performance charts passed')
   const pending = await request('play', { ...play, quality: '480p', position: 5 })
   assert.equal(pending.stream.worker, two.id)
-  await admin('revoke', two.id)
+  await page.goto(url + '/#admin/workers')
+  await page.locator('.worker').filter({ hasText: two.name }).getByRole('button', { name: 'Revoke' }).click()
+  await modal.getByRole('button', { name: 'Revoke' }).click()
+  await expect(modal).toHaveCount(0)
   await until(async () => {
     const p = await request('heartbeat', { id: pending.stream.id, position: 5 })
     return (
@@ -280,16 +411,39 @@ try {
   console.log('Priority and same-quality failover passed')
   assert.equal((await admin()).workers.length, 1)
   const recovery = Bun.spawnSync(['target/debug/kino-server', 'recover', 'emil']).stdout.toString().trim()
-  await page.goto(recovery)
-  await btn('Create passkey').click()
-  await expect(btn('Profile')).toBeVisible()
-  const account = await request('account', {})
+  const replacement = await browser.newPage()
+  await passkeyDevice(replacement)
+  await replacement.goto(recovery)
+  await replacement.getByRole('button', { name: 'Create passkey' }).click()
+  await expect(replacement.getByRole('button', { name: 'Profile' })).toBeVisible()
+  const account = await (
+    await replacement.request.post(url + '/api/account', { headers: { Origin: url }, data: {} })
+  ).json()
   assert.equal(account.keys.length, 1)
   assert.equal(account.sessions.length, 1)
+  await replacement.close()
+  await page.reload()
+  await expect(signIn).toBeVisible()
+  const initialBounds = await submit.boundingBox()
+  await signIn.click()
+  await expect(submit).toHaveAccessibleName('Passkey not recognized')
+  await expect(submit).toBeDisabled()
+  await expect(submit).toHaveCSS('background-color', 'rgb(255, 112, 108)')
+  assert.deepEqual(await submit.boundingBox(), initialBounds)
+  await expect(page.getByRole('alert')).toHaveText('Passkey not recognized')
+  await page.waitForTimeout(1000)
+  await expect(submit).toHaveAccessibleName('Passkey not recognized', { timeout: 100 })
+  await expect(signIn).toBeEnabled({ timeout: 1800 })
+  await expect(page.getByRole('alert')).toBeEmpty()
+  assert.deepEqual(await submit.boundingBox(), initialBounds)
+  console.log('Unknown passkey error and automatic reset passed')
   assert.equal(errors.length, 0, errors.join('\n'))
   console.log('Recovery and worker revocation passed')
 } catch (e) {
-  console.error((await page.locator('body').innerText()).slice(0, 400), errors)
+  console.error(
+    (await page.locator('body').innerText()).replace(/[\w-]{40,}/g, '[redacted]').slice(0, 400),
+    errors,
+  )
   throw e
 } finally {
   await browser.close()
