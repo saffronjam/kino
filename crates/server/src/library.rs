@@ -124,6 +124,28 @@ fn discover(root: PathBuf) -> anyhow::Result<(Vec<String>, Files)> {
     }
     Ok((paths, sidecars))
 }
+async fn assets_present(dir: &Path, m: &Media) -> anyhow::Result<bool> {
+    if m.duration == 0. {
+        return Ok(true);
+    }
+    if !m.art || !fs::try_exists(dir.join("cover.jpg")).await? {
+        return Ok(false);
+    }
+    for i in 0..m.subtitles.len() {
+        if !fs::try_exists(dir.join(format!("sub{i}.vtt"))).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+async fn previews_present(dir: &Path, m: &Media) -> anyhow::Result<bool> {
+    for i in 1..=m.sheets {
+        if !fs::try_exists(dir.join(format!("sheet{i}.jpg"))).await? {
+            return Ok(false);
+        }
+    }
+    Ok(m.sheets > 0)
+}
 async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     let root = a.media.clone();
     let (paths, files) = tokio::task::spawn_blocking(move || discover(root)).await??;
@@ -138,6 +160,8 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     let total = paths.len();
     a.library.jobs.lock().await.total = total;
     let mut work = Vec::new();
+    let cfg = a.settings.read().await.clone();
+    let mut previews = Vec::new();
     for (i, p) in paths.iter().enumerate() {
         stage(a, "Scan library", i, p).await;
         let path = stream::source(a, p).await?;
@@ -164,14 +188,18 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
         let dir = a.dir.join("assets").join(&uid);
         fs::create_dir_all(&dir).await?;
         let current: Option<Media> = serde_json::from_str(&info).ok();
-        if version == last
+        if let Some(m) = &current
+            && version == last
             && !refresh
-            && current.as_ref().is_some_and(|m| m.duration == 0. || m.art)
+            && assets_present(&dir, m).await?
         {
             sqlx::query("UPDATE media SET available=1 WHERE id=? AND available=0")
-                .bind(uid)
+                .bind(&uid)
                 .execute(&a.db)
                 .await?;
+            if cfg.previews && m.duration > 0. && !previews_present(&dir, m).await? {
+                previews.push((uid, path, dir, m.clone(), p.clone()));
+            }
             continue;
         }
         let mut m = match inspect(&path).await {
@@ -212,9 +240,11 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             let lang = if lang.is_empty() { "Default" } else { lang };
             convert(&sub, &dir, &mut m, lang).await;
         }
-        save(a, &uid, p, &version, &m, path.metadata()?.len()).await?;
+        // Publish playable files early. Only a completed metadata/subtitle pass earns the stamp.
+        let stamp = if m.duration > 0. { "" } else { &version };
+        save(a, &uid, p, stamp, &m, path.metadata()?.len()).await?;
         if m.duration > 0. {
-            work.push((uid, path, dir, m));
+            work.push((uid, path, dir, m, version));
         }
     }
     if !a.media.is_dir() {
@@ -226,11 +256,9 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             .execute(&a.db)
             .await?;
     }
-    let cfg = a.settings.read().await.clone();
-    let mut previews = Vec::new();
     let count = work.len();
     a.library.jobs.lock().await.total = count;
-    for (i, (uid, path, dir, mut m)) in work.into_iter().enumerate() {
+    for (i, (uid, path, dir, mut m, version)) in work.into_iter().enumerate() {
         let label = path.strip_prefix(&a.media)?.display().to_string();
         stage(a, "Match metadata", i, &label).await;
         if providers::metadata(a, &mut m, &dir).await.is_err() {
@@ -275,6 +303,8 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                     };
                     m.subtitles.push(format!("{lang} · track {}", t.index));
                 }
+            } else if m.issue.is_empty() {
+                m.issue = "Could not extract embedded subtitles".into();
             }
         }
         if cfg.subtitles && !m.subtitles.iter().any(|s| s.starts_with(&cfg.language)) {
@@ -291,6 +321,11 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             }
         }
         update(a, &uid, &m).await?;
+        sqlx::query("UPDATE media SET stamp=? WHERE id=?")
+            .bind(version)
+            .bind(&uid)
+            .execute(&a.db)
+            .await?;
         if cfg.previews {
             previews.push((uid, path, dir, m, label));
         }
@@ -298,13 +333,31 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     a.library.jobs.lock().await.total = previews.len();
     for (i, (uid, path, dir, mut m, label)) in previews.into_iter().enumerate() {
         stage(a, "Generate seek previews", i, &label).await;
+        m.sheets = 0;
+        // Generate a fresh set so an older, longer video cannot inflate the sheet count.
+        let pending = dir.join("previews");
+        if fs::try_exists(&pending).await? {
+            fs::remove_dir_all(&pending).await?;
+        }
+        fs::create_dir(&pending).await?;
         let mut c = ffmpeg();
         input(&mut c, &path);
-        c.args(["-map",&format!("0:{}",m.video_index),"-vf","fps=1/10:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x10","-q:v","4"]).arg(dir.join("sheet%d.jpg"));
+        c.args(["-map",&format!("0:{}",m.video_index),"-vf","fps=1/10:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x10","-q:v","4"]).arg(pending.join("sheet%d.jpg"));
         if run(&mut c, 7200).await.is_ok() {
-            while dir.join(format!("sheet{}.jpg", m.sheets + 1)).exists() {
+            loop {
+                let name = format!("sheet{}.jpg", m.sheets + 1);
+                if !fs::try_exists(pending.join(&name)).await? {
+                    break;
+                }
+                fs::rename(pending.join(&name), dir.join(name)).await?;
                 m.sheets += 1;
             }
+        }
+        fs::remove_dir_all(pending).await?;
+        if m.sheets == 0 && m.issue.is_empty() {
+            m.issue = "Could not generate seek previews".into();
+        } else if m.sheets > 0 && m.issue == "Could not generate seek previews" {
+            m.issue.clear();
         }
         update(a, &uid, &m).await?;
     }

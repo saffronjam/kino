@@ -24,6 +24,7 @@ import './style.css'
 import './app.css'
 import { type Account, type Media, api, art, duration, episode, passkey, message, date } from './api'
 import { Brand } from './brand'
+import { episodesFor, titles } from './catalog'
 import { Dropdown } from './dropdown'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
@@ -207,15 +208,7 @@ function Browse({
   const series = page === 'series',
     home = page === 'home'
   const active = items.filter((m) => m.position > 0).sort((a, b) => b.updated - a.updated)
-  const seen = new Set<string>()
-  const all = items
-    .filter((m) => home || series === (m.episode !== null))
-    .filter((m) => {
-      if (!m.episode) return true
-      if (seen.has(m.title)) return false
-      seen.add(m.title)
-      return true
-    })
+  const all = titles(items.filter((m) => home || series === (m.episode !== null)))
   const genres = Array.from(new Set(all.flatMap((m) => m.genres))).sort()
   const sorted = all
     .filter((m) => genre === 'All genres' || m.genres.includes(genre))
@@ -264,9 +257,7 @@ function Browse({
   )
 }
 function Details({ m, items }: { m: Media; items: Media[] }) {
-  const episodes = items
-    .filter((t) => t.title === m.title && t.episode !== null)
-    .sort((a, b) => a.season! - b.season! || a.episode! - b.episode!)
+  const episodes = episodesFor(m, items)
   return (
     <>
       <section className="hero">
@@ -284,7 +275,7 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
           <div className="actions">
             <a className="button primary" href={'#play/' + m.id}>
               <Play fill="currentColor" size={18} />
-              {m.position ? 'Resume' : m.episode ? 'Play episode' : 'Play movie'}
+              {m.position ? 'Resume' : m.episode !== null ? 'Play episode' : 'Play movie'}
             </a>
             {m.position > 0 && (
               <a className="button glass" href={'#play/' + m.id + '/start'}>
@@ -419,7 +410,9 @@ function App() {
     )
   if (page === 'admin' && acc.user.admin) return <Admin page={id || 'activity'} user={acc.user.id} />
   if (page === 'play' && title)
-    return <Player m={title} prefs={acc.prefs} restart={start === 'start'} admin={acc.user.admin} />
+    return (
+      <Player key={title.id} m={title} prefs={acc.prefs} restart={start === 'start'} admin={acc.user.admin} />
+    )
   return (
     <div className="library-view">
       <header className="solid">
