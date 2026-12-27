@@ -45,6 +45,7 @@ import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
 import { Performance, type Metrics } from './performance'
 import { SessionRow, working } from './playback'
+import { codecLabel } from './media-labels'
 import { move } from './settings'
 
 type Settings = {
@@ -540,16 +541,16 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                         <small>Encode</small>
                         <small>Allow</small>
                       </div>
-                      {['h264', 'hevc', 'hevc10', 'vp9', 'av1', 'mpeg2video'].map((codec, i) => (
+                      {['h264', 'hevc', 'hevc10', 'vp9', 'av1', 'mpeg2video'].map((codec) => (
                         <div className="codec-row" key={codec}>
-                          <strong>{['H.264', 'HEVC', 'HEVC 10-bit', 'VP9', 'AV1', 'MPEG-2'][i]}</strong>
+                          <strong>{codecLabel(codec)}</strong>
                           {[d.decode, d.encode].map((list, i) => (
                             <span key={i} className={list.includes(codec) ? 'positive' : 'dim'}>
                               {list.includes(codec) ? '✓ Yes' : '—'}
                             </span>
                           ))}
                           <Toggle
-                            label={'Allow ' + codec}
+                            label={'Allow ' + codecLabel(codec)}
                             disabled={!r.enabled || !(d.decode.includes(codec) || d.encode.includes(codec))}
                             checked={
                               r.enabled &&

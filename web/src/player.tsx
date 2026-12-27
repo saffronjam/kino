@@ -19,6 +19,7 @@ import Hls from 'hls.js'
 import { type Media, type Stream, api, episode, message } from './api'
 import { CaptionsLayer, type Cue } from './captions'
 import { average, clock, Facts, formats } from './playback'
+import { audioLabel, subtitleLabel } from './media-labels'
 import type { Preferences } from './settings'
 
 type Plan = { stream: Stream; url: string; offset: number; options: string[]; height: number; kbps: number }
@@ -405,15 +406,15 @@ export default function Player({
   const frame = Math.floor((hover || 0) / 10),
     sheet = Math.floor(frame / 100) + 1
   const s = plan?.stream
-  const button = (name: string, checked: boolean, action: () => void) => (
+  const button = (name: string, checked: boolean, action: () => void, key: number | string = name) => (
     <button
-      key={name}
+      key={key}
       onClick={() => {
         action()
         open('')
       }}
     >
-      {labels[name] || name}
+      {name}
       {checked && <Check size={16} />}
     </button>
   )
@@ -597,7 +598,7 @@ export default function Player({
               Mode: s.mode,
               ...formats(s),
               'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
-              Subtitles: m.subtitles[sub] || 'Off',
+              Subtitles: m.subtitles[sub] ? subtitleLabel(m.subtitles[sub]) : 'Off',
             }}
           />
           {admin && (
@@ -610,18 +611,19 @@ export default function Player({
       {panel === 'subs' && (
         <aside className="popup option-panel">
           <h3>Subtitles</h3>
-          {['Off', ...m.subtitles].map((n, i) => button(n, sub === i - 1, () => language(i - 1)))}
+          {button('Off', sub === -1, () => language(-1))}
+          {m.subtitles.map((n, i) => button(subtitleLabel(n), sub === i, () => language(i), i))}
         </aside>
       )}
       {panel === 'quality' && (
         <aside className="popup option-panel">
           <h3>Playback quality</h3>
-          {['Auto', ...options].map((q) => button(q, q === quality, () => start(q)))}
+          {['Auto', ...options].map((q) => button(labels[q] || q, q === quality, () => start(q)))}
           {m.audio.length > 1 && (
             <>
               <h3>Audio</h3>
               {m.audio.map((t, i) =>
-                button(i + 1 + ' · ' + t.language + ' ' + t.codec, i === audio, () => start(quality, i)),
+                button(i + 1 + ' · ' + audioLabel(t), i === audio, () => start(quality, i)),
               )}
             </>
           )}

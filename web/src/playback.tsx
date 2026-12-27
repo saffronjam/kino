@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { Stream } from './api'
+import { codecLabel, containerLabel } from './media-labels'
 
 export const clock = (s: number) =>
   new Date(Math.max(0, s) * 1000).toISOString().slice(s < 3600 ? 14 : 11, 19)
@@ -25,12 +26,10 @@ export function Facts({ rows }: { rows: Record<string, string> }) {
   )
 }
 export function formats({ pipeline: p }: Stream) {
-  const video =
-    ({ h264: 'H.264', hevc10: 'HEVC 10-bit' } as Record<string, string>)[p.video] ?? p.video.toUpperCase()
-  const source = p.height + 'p · ' + video + (p.hdr ? ' HDR' : '')
-  const audio = p.audio ? p.audio.toUpperCase() + ' ' + p.channels + ' ch' : 'None'
+  const source = p.height + 'p · ' + codecLabel(p.video) + (p.hdr ? ' HDR' : '')
+  const audio = p.audio ? codecLabel(p.audio) + ' ' + p.channels + ' ch' : 'None'
   return {
-    Source: source + ' · ' + p.container.toUpperCase(),
+    Source: source + ' · ' + containerLabel(p.container),
     Output: p.copy_video
       ? 'Video unchanged'
       : p.output_height + 'p · H.264 · ' + p.video_kbps / 1000 + ' Mbps',

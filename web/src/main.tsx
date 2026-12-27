@@ -33,6 +33,7 @@ import { ActionDialog } from './dialog'
 import { Setup } from './setup'
 import { PageScrollbar } from './scrollbar'
 import { episodesFor, titles } from './catalog'
+import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
@@ -233,7 +234,15 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
     </div>
   )
 }
-function Mosaic({ items, heading }: { items: Media[]; heading?: string }) {
+function Mosaic({
+  items,
+  heading,
+  showProgress = false,
+}: {
+  items: Media[]
+  heading?: string
+  showProgress?: boolean
+}) {
   if (!items.length) return null
   return (
     <section>
@@ -248,12 +257,15 @@ function Mosaic({ items, heading }: { items: Media[]; heading?: string }) {
               <div>
                 <strong>{m.title}</strong>
                 <small>
-                  {[episode(m) || m.year, duration(m.duration - m.position) + (m.position ? ' left' : '')]
+                  {[
+                    episode(m) || m.year,
+                    showProgress ? duration(m.duration - m.position) + ' left' : duration(m.duration),
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </small>
               </div>
-              {m.position > 0 && (
+              {showProgress && m.duration > 0 && (
                 <span className="progress">
                   <span style={{ width: (100 * m.position) / m.duration + '%' }} />
                 </span>
@@ -298,7 +310,7 @@ function Browse({
   return (
     <main className="view-body">
       {home ? (
-        <Mosaic heading="Continue watching" items={active} />
+        <Mosaic heading="Continue watching" items={active} showProgress />
       ) : (
         <div className="view-head">
           <h1>{series ? 'Series' : 'Movies'}</h1>
@@ -333,17 +345,14 @@ function Browse({
 function Details({ m, items }: { m: Media; items: Media[] }) {
   const episodes = episodesFor(m, items)
   return (
-    <>
+    <main className={m.episode === null ? 'movie-view' : undefined}>
       <section className="hero">
         <div className="backdrop">{m.art && <img src={art(m)} alt="" />}</div>
         <div className="feature">
           <h1>{m.title}</h1>
           <div className="meta">
-            {[episode(m), m.year, duration(m.duration), ...m.genres].filter(Boolean).join(' · ')}{' '}
-            <span className="tags">
-              <span>{m.height}p</span>
-              {m.hdr && <span>HDR</span>}
-            </span>
+            {[episode(m), m.year, duration(m.duration), ...m.genres].filter(Boolean).join(' · ')}
+            {m.hdr && <span className="hdr">HDR</span>}
           </div>
           {m.overview && <p>{m.overview}</p>}
           <div className="actions">
@@ -374,7 +383,7 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
             <div>
               <dt>Video</dt>
               <dd>
-                {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
+                {m.width} × {m.height} · {codecLabel(m.video)} · {containerLabel(m.container)}
               </dd>
             </div>
             <div>
@@ -385,21 +394,17 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
           <dl>
             <div>
               <dt>Audio</dt>
-              <dd>
-                {m.audio
-                  .map((t) => [t.language, t.codec, t.channels + ' ch'].filter(Boolean).join(' · '))
-                  .join(', ') || 'None'}
-              </dd>
+              <dd>{m.audio.map(audioLabel).join(', ') || 'None'}</dd>
             </div>
             <div>
               <dt>Subtitles</dt>
-              <dd>{m.subtitles.join(', ') || 'None'}</dd>
+              <dd>{m.subtitles.map(subtitleLabel).join(', ') || 'None'}</dd>
             </div>
           </dl>
         </div>
         {episodes.length > 0 && <Mosaic heading="Episodes" items={episodes} />}
       </div>
-    </>
+    </main>
   )
 }
 function LoadingScreen() {

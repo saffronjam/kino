@@ -559,6 +559,21 @@ try {
   await page.mouse.move(30, 30)
   await btn('Exit player').click()
   await expect(page.getByText('Resume', { exact: true })).toBeVisible()
+  await page.goto(url + '/#home')
+  const watching = page.locator('section').filter({ hasText: 'Continue watching' })
+  const card = watching.locator('.mosaic-photo').filter({ hasText: 'Summer' })
+  const progress = card.locator('.progress')
+  await expect(progress).toBeVisible()
+  await expect(
+    page.locator('section').filter({ hasText: 'Recently added' }).locator('.progress'),
+  ).toHaveCount(0)
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 940 })
+    const box = (await card.boundingBox())!
+    const bar = (await progress.boundingBox())!
+    assert.equal(bar.width, box.width)
+    assert.equal(bar.y + bar.height, box.y + box.height)
+  }
   await page.goto(url + '/#admin/activity')
   const active = await request('play', { ...play, quality: '480p' })
   assert.equal((await page.request.get(url + active.url)).status(), 200)
