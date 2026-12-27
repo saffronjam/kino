@@ -39,6 +39,7 @@ import {
 import { api, type Media, type Stream, date, message } from './api'
 import { Dropdown } from './dropdown'
 import { Brand } from './brand'
+import { BusyIcon } from './busy-icon'
 import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
 import { Performance, type Metrics } from './performance'
@@ -172,11 +173,11 @@ function LibraryActions({ job, run }: { job?: Live['job']; run: Run }) {
         </Btn>
       )}
       <Btn busy={active === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
-        <ScanSearch size={16} />
+        <BusyIcon icon={ScanSearch} size={16} />
         Scan library
       </Btn>
       <Btn busy={active === 'refresh'} disabled={!!active} click={() => begin('refresh', run('refresh'))}>
-        <RefreshCw size={16} />
+        <RefreshCw className="spin-when-busy" size={16} />
         Refresh metadata and previews
       </Btn>
     </>
@@ -191,7 +192,7 @@ function ProbeButton({ worker, run, id }: { worker?: Live['workers'][string]; ru
       busy={!!pending || !!worker?.probing}
       click={() => begin('probe', run('probe', id))}
     >
-      <RefreshCw size={16} /> Probe again
+      <RefreshCw className="spin-when-busy" size={16} /> Probe again
     </Btn>
   )
 }
@@ -622,7 +623,7 @@ function IntegrationTest({ credential }: { credential: string }) {
       data-state={status}
     >
       <span key={status}>
-        <Icon size={16} />
+        <Icon size={16} className={status === 'running' ? 'spin' : undefined} />
         {label}
       </span>
     </button>

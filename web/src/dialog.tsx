@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, LoaderCircle, X, type LucideIcon } from 'lucide-react'
+import { Check, Copy, X, type LucideIcon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { message } from './api'
+import { BusyIcon } from './busy-icon'
 import './dialog.css'
 
 export function Dialog({
@@ -98,8 +99,13 @@ export function ActionDialog({
           <button type="button" className="button glass" onClick={close}>
             Cancel
           </button>
-          <button type="submit" className={'button ' + (field ? 'primary' : 'danger')} disabled={busy}>
-            {busy ? <LoaderCircle size={17} className="spin" /> : <Icon size={17} />}
+          <button
+            type="submit"
+            className={'button ' + (field ? 'primary' : 'danger')}
+            disabled={busy}
+            aria-busy={busy}
+          >
+            <BusyIcon icon={Icon} size={17} />
             {action}
           </button>
         </div>

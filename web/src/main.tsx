@@ -28,6 +28,7 @@ import './style.css'
 import './app.css'
 import { type Account, type Media, api, art, duration, episode, passkey, message, date } from './api'
 import { Brand } from './brand'
+import { BusyIcon } from './busy-icon'
 import { ActionDialog } from './dialog'
 import { Setup } from './setup'
 import { PageScrollbar } from './scrollbar'
@@ -117,7 +118,7 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
           aria-busy={busy}
         >
           <span className="signin-label" aria-hidden>
-            {busy ? <LoaderCircle className="spin" /> : <Fingerprint />}
+            <BusyIcon icon={Fingerprint} />
             {label}
           </span>
           {!join && (

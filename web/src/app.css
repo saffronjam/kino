@@ -105,6 +105,25 @@
 .spin {
   animation: spin 0.85s linear infinite;
 }
+.busy-icon {
+  display: inline-grid;
+  flex-shrink: 0;
+}
+.busy-icon svg {
+  grid-area: 1 / 1;
+  transition: opacity 160ms ease-in-out;
+}
+.busy-icon .spin {
+  opacity: 0;
+  animation-play-state: paused;
+}
+button[aria-busy='true'] .busy-icon svg:first-child {
+  opacity: 0;
+}
+button[aria-busy='true'] .busy-icon .spin {
+  opacity: 1;
+  animation-play-state: running;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -421,7 +440,7 @@
   opacity: 1;
   cursor: progress;
 }
-.admin-button[aria-busy='true'] svg {
+.admin-button[aria-busy='true'] .spin-when-busy {
   animation: spin 1s linear infinite;
 }
 .integration {
