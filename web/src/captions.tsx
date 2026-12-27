@@ -96,9 +96,9 @@ export function CaptionPreview({ prefs, cover }: { prefs: Preferences; cover?: s
         </div>
       </div>
       <div className="preview-still">
-        {cover && (
-          <img alt="" style={{ filter: bright ? 'brightness(1.3)' : 'brightness(.6)' }} src={cover} />
-        )}
+        <div className="preview-backdrop" data-bright={bright}>
+          {cover && <img key={cover} alt="" src={cover} onError={(e) => (e.currentTarget.hidden = true)} />}
+        </div>
         <CaptionsLayer
           prefs={prefs}
           language={prefs.subtitles === 'Off' ? 'English' : prefs.subtitles}

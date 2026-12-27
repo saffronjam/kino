@@ -20,6 +20,7 @@ fn worker(kind: &str, priority: i32, enabled: bool) -> Worker {
         },
     );
     Worker {
+        probing: false,
         inventory: Inventory {
             devices: vec![device],
             audio: true,

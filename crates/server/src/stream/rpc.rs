@@ -96,6 +96,7 @@ impl Scheduler for Rpc {
             wid.clone(),
             Worker {
                 inventory,
+                probing: false,
                 policy: serde_json::from_str(&config).map_err(fault)?,
                 send: tx,
                 last: now(),
@@ -123,6 +124,7 @@ impl Scheduler for Rpc {
                 }
                 if let Ok(inv) = serde_json::from_str(&msg.inventory_json) {
                     w.inventory = inv;
+                    w.probing = false;
                 }
                 if let Ok(s) = assigned(&mut pool, &wid, &msg.job) {
                     if let Some(start) = msg.keyframe

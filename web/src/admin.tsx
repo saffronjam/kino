@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   Ban,
@@ -91,12 +91,15 @@ type Usage = {
   sent: number
   gpu: { id: string; encode: number | null; decode: number | null }[]
 }
+type LibraryAction = 'scan' | 'refresh'
 type Live = {
   time: number
   server: Usage
-  workers: Record<string, { usage: Usage; inventory: Inventory }>
+  workers: Record<string, { usage: Usage; inventory: Inventory; probing: boolean }>
   sessions: Stream[]
   job: {
+    queued: LibraryAction | null
+    action: LibraryAction
     current: string
     stage: string
     done: number
@@ -122,15 +125,74 @@ function Btn({
   children,
   click,
   disabled = false,
+  busy,
 }: {
   children: ReactNode
   click: () => void
   disabled?: boolean
+  busy?: boolean
 }) {
   return (
-    <button className="admin-button" disabled={disabled} onClick={click}>
+    <button className="admin-button" disabled={disabled || busy} aria-busy={busy} onClick={click}>
       {children}
     </button>
+  )
+}
+const minimumSpin = () => new Promise<void>((resolve) => setTimeout(resolve, 1000))
+
+// The POST queues work. Keep feedback visible until the next live snapshot takes over.
+function useJobFeedback<T extends string>(sample: object | undefined) {
+  const [starting, start] = useState<T>()
+  const [queued, queue] = useState<T>()
+  useEffect(() => queue(undefined), [sample])
+  useEffect(() => {
+    if (!queued) return
+    const timeout = setTimeout(() => queue(undefined), 3000)
+    return () => clearTimeout(timeout)
+  }, [queued])
+  async function begin(action: T, request: Promise<boolean>) {
+    start(action)
+    const minimum = minimumSpin()
+    if (await request) queue(action)
+    await minimum
+    start(undefined)
+  }
+  return [starting ?? queued, begin] as const
+}
+
+function LibraryActions({ job, run }: { job?: Live['job']; run: Run }) {
+  const [pending, begin] = useJobFeedback<LibraryAction>(job)
+  const active = pending ?? (job?.running ? job.action : job?.queued)
+  return (
+    <>
+      {job?.running && (
+        <Btn click={() => run('pause')}>
+          {job.paused ? <CirclePlay size={16} /> : <CirclePause size={16} />}
+          {job.paused ? 'Resume' : 'Pause'}
+        </Btn>
+      )}
+      <Btn busy={active === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
+        <ScanSearch size={16} />
+        Scan library
+      </Btn>
+      <Btn busy={active === 'refresh'} disabled={!!active} click={() => begin('refresh', run('refresh'))}>
+        <RefreshCw size={16} />
+        Refresh metadata and previews
+      </Btn>
+    </>
+  )
+}
+
+function ProbeButton({ worker, run, id }: { worker?: Live['workers'][string]; run: Run; id: string }) {
+  const [pending, begin] = useJobFeedback(worker)
+  return (
+    <Btn
+      disabled={!worker}
+      busy={!!pending || !!worker?.probing}
+      click={() => begin('probe', run('probe', id))}
+    >
+      <RefreshCw size={16} /> Probe again
+    </Btn>
   )
 }
 function Line({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
@@ -260,7 +322,6 @@ function DeviceName({ device }: { device: Device }) {
           className="icon-btn"
           type="button"
           aria-label={'Probe details for ' + device.name}
-          title="Probe details"
           onClick={() => show(true)}
         >
           <Info size={16} />
@@ -322,7 +383,7 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
           <section className="worker" key={w.id}>
             <h2>
               {w.name}
-              <span className={'worker-status' + (liveWorker ? ' positive' : '')}>
+              <span className={'status-chip' + (liveWorker ? ' positive' : '')}>
                 {liveWorker ? 'Online' : 'Offline'}
               </span>
             </h2>
@@ -348,10 +409,7 @@ function Workers({ data, live, run, compat }: { data: Data; live?: Live; run: Ru
                   <NumberField label="Worker capacity" value={p.limit} save={(limit) => set({ limit })} />
                 </Line>
                 <Line title="FFmpeg" detail={inv.ffmpeg || 'Awaiting first connection'}>
-                  <Btn disabled={!liveWorker} click={() => run('probe', w.id)}>
-                    <RefreshCw size={16} />
-                    Probe again
-                  </Btn>
+                  <ProbeButton worker={liveWorker} id={w.id} run={run} />
                   <Btn click={() => revoke(w)}>
                     <Ban size={16} />
                     Revoke
@@ -516,6 +574,102 @@ function Config({ data, run }: { data: Settings; run: Run }) {
     </>
   )
 }
+function IntegrationTest({ credential }: { credential: string }) {
+  const [status, set] = useState<'idle' | 'running' | 'ok' | 'failed'>('idle')
+  const [error, fail] = useState('')
+  const button = useRef<HTMLButtonElement>(null)
+  const width = useRef(0)
+  useLayoutEffect(() => {
+    const el = button.current!
+    const next = el.offsetWidth
+    if (width.current && width.current !== next && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.animate([{ width: width.current + 'px' }, { width: next + 'px' }], {
+        duration: 240,
+        easing: 'ease-in-out',
+      })
+    }
+    width.current = next
+  }, [status])
+  useEffect(() => {
+    if (status !== 'ok' && status !== 'failed') return
+    const timer = setTimeout(() => set('idle'), 3000)
+    return () => clearTimeout(timer)
+  }, [status])
+  async function test() {
+    if (status !== 'idle') return
+    set('running')
+    const minimum = minimumSpin()
+    try {
+      await api('admin', { action: 'test', id: credential })
+      await minimum
+      set('ok')
+    } catch (e) {
+      await minimum
+      fail(message(e))
+      set('failed')
+    }
+  }
+  const Icon = { idle: Activity, running: LoaderCircle, ok: Check, failed: CircleAlert }[status]
+  const label = { idle: 'Test', running: 'Testing', ok: 'Connected', failed: error }[status]
+  return (
+    <button
+      ref={button}
+      className="admin-button test-action"
+      onClick={test}
+      aria-live="polite"
+      aria-busy={status === 'running'}
+      aria-disabled={status !== 'idle'}
+      data-state={status}
+    >
+      <span key={status}>
+        <Icon size={16} />
+        {label}
+      </span>
+    </button>
+  )
+}
+function IntegrationCard({
+  name,
+  detail,
+  enabled,
+  children,
+  controls,
+}: {
+  name: 'TMDB' | 'OpenSubtitles' | 'FFmpeg'
+  detail: string
+  enabled: boolean
+  children?: ReactNode
+  controls?: ReactNode
+}) {
+  const status =
+    name === 'FFmpeg'
+      ? enabled
+        ? 'Previews enabled'
+        : 'Previews disabled'
+      : enabled
+        ? 'Configured'
+        : 'Not configured'
+  return (
+    <section className="admin-box integration" aria-label={name}>
+      <div className="integration-mark" data-service={name} aria-hidden />
+      <div className="integration-body">
+        <Line
+          title={
+            <span className="integration-name">
+              {name}
+              <span className={'status-chip' + (enabled ? ' positive' : '')}>{status}</span>
+            </span>
+          }
+          detail={detail}
+        >
+          {controls}
+        </Line>
+        {children}
+      </div>
+    </section>
+  )
+}
+
 function Integration({
   name,
   detail,
@@ -523,48 +677,28 @@ function Integration({
   data,
   run,
 }: {
-  name: string
+  name: 'TMDB' | 'OpenSubtitles'
   detail: string
   keys: string[]
   data: Data
   run: Run
 }) {
-  const [edit, show] = useState(false),
-    [status, set] = useState('')
-  const test = async () => {
-    set('running')
-    try {
-      await Promise.all([
-        api('admin', { action: 'test', id: keys[0] }),
-        new Promise((resolve) => setTimeout(resolve, 350)),
-      ])
-      set('ok')
-    } catch (e) {
-      set(message(e))
-    }
-  }
+  const [edit, show] = useState(false)
   return (
-    <section className="admin-box integration">
-      <Line title={name} detail={detail}>
-        <span className={data.integrations[keys[0]].set ? 'positive' : 'dim'}>
-          {data.integrations[keys[0]].set ? 'Configured' : 'Not configured'}
-        </span>
-        <Btn click={() => show(!edit)}>
-          {edit ? <X size={16} /> : <Settings2 size={16} />}
-          {edit ? 'Close' : 'Configure'}
-        </Btn>
-        <Btn click={test} disabled={status === 'running'}>
-          {status === 'running' ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : status === 'ok' ? (
-            <Check size={17} className="good" />
-          ) : (
-            <Activity size={16} />
-          )}
-          Test
-        </Btn>
-      </Line>
-      {!['', 'running', 'ok'].includes(status) && <p role="alert">{status}</p>}
+    <IntegrationCard
+      name={name}
+      detail={detail}
+      enabled={data.integrations[keys[0]].set}
+      controls={
+        <div className="service-actions">
+          <IntegrationTest credential={keys[0]} />
+          <Btn click={() => show(!edit)}>
+            {edit ? <X size={16} /> : <Settings2 size={16} />}
+            {edit ? 'Close' : 'Configure'}
+          </Btn>
+        </div>
+      }
+    >
       {edit &&
         keys.map((key) => {
           const info = data.integrations[key]
@@ -593,7 +727,6 @@ function Integration({
                         e.preventDefault()
                         const f = e.currentTarget
                         if (await run('credential', key, new FormData(f).get('key'))) {
-                          set('')
                           f.reset()
                         }
                       }}
@@ -627,7 +760,7 @@ function Integration({
             </div>
           )
         })}
-    </section>
+    </IntegrationCard>
   )
 }
 type Sample = Record<string, Metrics>
@@ -861,24 +994,11 @@ export default function Admin({ page, user }: { page: string; user: string }) {
               {page === 'jobs' && (
                 <>
                   <div className="admin-box">
-                    <Line title={job?.stage || 'Library'} detail={job?.current || data.media}>
-                      {job?.running ? (
-                        <Btn click={() => run('pause')}>
-                          {job.paused ? <CirclePlay size={16} /> : <CirclePause size={16} />}
-                          {job.paused ? 'Resume' : 'Pause'}
-                        </Btn>
-                      ) : (
-                        <>
-                          <Btn click={() => run('scan')}>
-                            <ScanSearch size={16} />
-                            Scan library
-                          </Btn>
-                          <Btn click={() => run('refresh')}>
-                            <RefreshCw size={16} />
-                            Refresh metadata and previews
-                          </Btn>
-                        </>
-                      )}
+                    <Line
+                      title={job?.queued && !job.running ? 'Queued' : job?.stage || 'Library'}
+                      detail={job?.current || data.media}
+                    >
+                      <LibraryActions job={job} run={run} />
                     </Line>
                     {job && (
                       <div className="job-meter">
@@ -962,11 +1082,11 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                     data={data}
                     run={run}
                   />
-                  <div className="admin-box">
-                    <Line title="FFmpeg" detail="Local covers and timeline thumbnails">
-                      {data.settings.previews ? 'Previews enabled' : 'Previews disabled'}
-                    </Line>
-                  </div>
+                  <IntegrationCard
+                    name="FFmpeg"
+                    detail="Local covers and timeline thumbnails"
+                    enabled={data.settings.previews}
+                  />
                 </>
               )}
             </>

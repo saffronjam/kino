@@ -10,8 +10,18 @@ use tokio::{
 };
 use walkdir::WalkDir;
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanAction {
+    #[default]
+    Scan,
+    Refresh,
+}
+
 #[derive(Default, Serialize)]
 pub struct Jobs {
+    pub queued: Option<ScanAction>,
+    pub action: ScanAction,
     pub running: bool,
     pub paused: bool,
     pub stage: String,
@@ -24,7 +34,6 @@ pub struct Jobs {
 pub struct Library {
     pub jobs: Mutex<Jobs>,
     pub scan: Notify,
-    pub refresh: std::sync::atomic::AtomicBool,
 }
 pub async fn watch(a: App) {
     let trigger = a.clone();
@@ -42,16 +51,17 @@ pub async fn watch(a: App) {
         tracing::warn!("Watcher unavailable: {e}");
     }
     loop {
-        let refresh = a
-            .library
-            .refresh
-            .swap(false, std::sync::atomic::Ordering::SeqCst);
-        *a.library.jobs.lock().await = Jobs {
-            running: true,
-            stage: "Scan library".into(),
-            ..Default::default()
+        let action = {
+            let mut job = a.library.jobs.lock().await;
+            *job = Jobs {
+                action: job.queued.unwrap_or_default(),
+                running: true,
+                stage: "Scan library".into(),
+                ..Default::default()
+            };
+            job.action
         };
-        let result = scan(&a, refresh).await;
+        let result = scan(&a, action == ScanAction::Refresh).await;
         {
             let mut job = a.library.jobs.lock().await;
             job.running = false;

@@ -126,11 +126,12 @@ async fn connect(
                         if controls.is_empty() {
                             *inv = kino_media::probe::inventory(a.name.clone()).await?;
                             inv.shared = a.shared.is_some();
-                            out.send(Report {
-                                inventory_json: serde_json::to_string(inv)?,
-                                ..Default::default()
-                            }).await?;
                         }
+                        // A job can start in transit. Acknowledge even a skipped probe.
+                        out.send(Report {
+                            inventory_json: serde_json::to_string(inv)?,
+                            ..Default::default()
+                        }).await?;
                     }
                     Action::Start => {
                         let device = inv.devices.iter().find(|d| d.id == cmd.device)

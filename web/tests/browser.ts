@@ -47,6 +47,7 @@ async function privateLinks() {
   const data = await admin()
   const link = origin + '/#invite/example'
   const token = 'example-worker-token'
+  const sessionGate = Promise.withResolvers<void>()
   await page.route(origin + '/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
@@ -56,11 +57,26 @@ async function privateLinks() {
         json: action === 'invite' ? { link } : action === 'worker' ? { link: token } : data,
       })
     }
-    if (path === '/api/session') return route.fulfill({ json: session })
+    if (path === '/api/session') {
+      await sessionGate.promise
+      return route.fulfill({ json: session })
+    }
     if (path === '/api/events') return route.fulfill({ status: 204 })
+    if (path === '/api/library') return route.fulfill({ json: { items: [], busy: false } })
     return route.fulfill({ response: await page.request.get(url + path) })
   })
   await page.goto(origin + '/#admin/users')
+  const loading = page.getByRole('status', { name: 'Loading' })
+  await expect(loading).toBeVisible()
+  await expect(loading.locator('svg')).toHaveCount(0, { timeout: 100 })
+  const viewport = page.viewportSize()!
+  assert.deepEqual(await loading.boundingBox(), { x: 0, y: 0, ...viewport })
+  await expect(loading.locator('svg')).toBeVisible()
+  const spin = (await loading.locator('svg').boundingBox())!
+  assert(Math.abs(spin.x + spin.width / 2 - viewport.width / 2) < 1)
+  assert(Math.abs(spin.y + spin.height / 2 - viewport.height / 2) < 1)
+  sessionGate.resolve()
+  await expect(loading).toBeHidden()
   const clipboard: string[] = []
   await page.exposeFunction('recordCopy', (value: string) => clipboard.push(value))
   await page.evaluate(() =>
@@ -82,9 +98,83 @@ async function privateLinks() {
     await expect(modal).toHaveCount(0)
     await page.goto(origin + '/#admin/workers')
   }
+  for (const section of ['Movies', 'Series']) {
+    await page.goto(origin + '/#' + section.toLowerCase())
+    await expect(page.locator('.view-head h1')).toHaveText(section)
+  }
+  await btn('Profile').hover()
+  await expect(btn('Profile')).toHaveCSS('padding-right', '12px')
+  await btn('Profile').click()
+  await btn('Preferences').click()
+  const scene = page.locator('.preview-backdrop')
+  await expect(scene.locator('img')).toHaveCount(0)
+  await expect(scene).toHaveCSS('background-image', /lake.*jpg/)
+  const dark = await scene.screenshot({ animations: 'disabled' })
+  await btn('Bright').click()
+  const bright = await scene.screenshot({ animations: 'disabled' })
+  assert(!dark.equals(bright))
+  if (process.env.KINO_SCREENSHOT)
+    await page.screenshot({ path: work + '/../kino-preview.jpg', animations: 'disabled' })
+  await btn('Cancel').click()
   await page.goto(url)
   await page.unroute(origin + '/**')
   console.log('HTTPS invite and join token copied without rendering their values')
+}
+async function checkIntegrations() {
+  await page.goto(url + '/#admin/integrations')
+  const tmdb = page.getByRole('region', { name: 'TMDB' })
+  const test = tmdb.getByRole('button').first()
+  await expect(test).toHaveAccessibleName('Test')
+  await expect(tmdb.locator('.integration-name .status-chip')).toHaveText('Not configured')
+  await expect(page.locator('.integration-mark')).toHaveCount(3)
+  for (const mark of await page.locator('.integration-mark').all()) {
+    await expect(mark).toHaveCSS('background-image', /svg/)
+  }
+  const color = await test.evaluate((el) => getComputedStyle(el).color)
+  const rowHeight = await tmdb.evaluate((el) => el.getBoundingClientRect().height)
+  await tmdb.evaluate((el) => {
+    const observer = new ResizeObserver(
+      () =>
+        (el.dataset.maxHeight = String(
+          Math.max(Number(el.dataset.maxHeight || 0), el.getBoundingClientRect().height),
+        )),
+    )
+    observer.observe(el)
+    setTimeout(() => observer.disconnect(), 2000)
+  })
+  await test.click()
+  await expect(test).toHaveAccessibleName('Testing')
+  await expect(test.locator('svg')).toHaveCSS('animation-name', 'spin')
+  await page.waitForTimeout(800)
+  await expect(test).toHaveAccessibleName('Testing', { timeout: 100 })
+  await expect(test).toHaveAccessibleName('No credential configured')
+  await expect(test.locator('svg')).toHaveCSS('color', 'rgb(255, 137, 132)')
+  await expect(test).toHaveCSS('color', color)
+  await page.waitForTimeout(300)
+  assert.equal(
+    Number(await tmdb.getAttribute('data-max-height')),
+    rowHeight,
+    'Inline test feedback shifted the next card',
+  )
+  if (process.env.KINO_SCREENSHOT)
+    await page.screenshot({ path: work + '/../kino-integrations.jpg', animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  if (process.env.KINO_SCREENSHOT)
+    await page.screenshot({ path: work + '/../kino-integrations-mobile.jpg', animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await expect(test).toHaveAccessibleName('Test')
+  // Exercise the success state without provider credentials or a network call.
+  await page.route('**/api/admin', (route) =>
+    route.request().postDataJSON().action === 'test' ? route.fulfill({ json: {} }) : route.continue(),
+  )
+  await test.click()
+  await expect(test).toHaveAccessibleName('Connected')
+  await expect(test.locator('svg')).toHaveCSS('color', 'rgb(120, 219, 176)')
+  await expect(test).toHaveCSS('color', color)
+  await expect(test).toHaveAccessibleName('Test')
+  await page.unroute('**/api/admin')
+  console.log('Integration icons, inline failure, simulated success and reset passed')
 }
 async function until(test: () => Promise<boolean>, why: string) {
   for (let i = 0; i < 80; i++) {
@@ -139,8 +229,23 @@ try {
   await expect(btn('Profile')).toBeVisible()
   await expect(page.locator('main').getByText('Summer', { exact: true })).toBeVisible()
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-library.jpg' })
+  await btn('Search').click()
+  const query = modal.getByRole('textbox')
+  await expect(modal.locator('.search-results')).toBeHidden()
+  await query.fill('Summer')
+  await expect(modal.locator('.search-results')).toBeVisible()
+  await query.fill('No results expected')
+  await expect(modal.locator('.search-results')).toBeHidden()
+  await page.keyboard.press('Escape')
   await btn('Profile').click()
+  const iconPositions = await page
+    .locator('.profile-link svg')
+    .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x))
+  assert.equal(new Set(iconPositions).size, 1)
   await btn('Preferences').click()
+  await expect(page.locator('.preview-backdrop img')).toBeVisible()
+  await expect(page.locator('.pref-field .choice').first()).toHaveCSS('border-radius', '999px')
+  await expect(btn('Bright')).toHaveCSS('border-radius', '999px')
   await btn('Save preferences').click()
   await page.goto(url + '/#account')
   await btn('Rename').first().click()
@@ -151,6 +256,23 @@ try {
   await btn('Save').click()
   await expect(page.getByText('Test passkey')).toBeVisible()
   await privateLinks()
+  await checkIntegrations()
+  await page.goto(url + '/#admin/jobs')
+  const scan = btn('Scan library')
+  const refresh = btn('Refresh metadata and previews')
+  await expect(page.locator('.live-status')).toHaveText('Live')
+  for (const action of [scan, refresh]) {
+    await action.click()
+    await expect(action).toHaveAttribute('aria-busy', 'true', { timeout: 500 })
+    await expect(action.locator('svg')).toHaveCSS('animation-name', 'spin')
+    await expect(scan).toBeDisabled()
+    await expect(refresh).toBeDisabled()
+    await page.waitForTimeout(900)
+    await expect(action).toHaveAttribute('aria-busy', 'true', { timeout: 100 })
+    await expect(action).toBeEnabled({ timeout: 15000 })
+    await expect(action.locator('svg')).toHaveCSS('animation-name', 'none')
+  }
+  console.log('Library action icons spin immediately and reset after the job')
   const library = async (): Promise<{ items: Media[]; busy: boolean }> =>
     (await page.request.get(url + '/api/library')).json()
   await until(async () => !(await library()).busy, 'Library scan stalled')
@@ -273,7 +395,12 @@ try {
   await page.goto(url + '/#admin/workers')
   await expect(page.getByRole('heading', { name: 'Workers', exact: true })).toBeVisible()
   await expect(page.locator('.live-status')).toHaveCSS('cursor', 'default')
-  await expect(page.locator('.worker-status').first()).toHaveText('Online')
+  await expect(page.locator('.worker .status-chip').first()).toHaveText('Online')
+  const reprobe = btn('Probe again').first()
+  await reprobe.click()
+  await expect(reprobe).toHaveAttribute('aria-busy', 'true')
+  await expect(reprobe.locator('svg')).toHaveCSS('animation-name', 'spin')
+  await expect(reprobe).toBeEnabled({ timeout: 30000 })
   const scrollbar = page.locator('.page-scroll')
   await expect(scrollbar).toBeVisible()
   const width = await page.locator('.admin-bar').evaluate((el) => el.clientWidth)
@@ -292,6 +419,7 @@ try {
   assert.equal((await admin()).workers.length, 2)
   await page.goto(url + '/#admin/compatibility')
   const probe = page.getByRole('button', { name: /^Probe details for / }).first()
+  await expect(probe).not.toHaveAttribute('title')
   await probe.click()
   await expect(modal).toHaveAccessibleName('Probe details')
   if (process.env.KINO_SCREENSHOT)

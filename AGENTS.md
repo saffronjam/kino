@@ -54,12 +54,20 @@ The browser reports its capabilities. Auto selects an available format at playba
 | `crates/server/migrations/` | Ordered SQLx schema changes. Add migrations for schema changes |
 | `crates/worker/src/` | Worker enrollment, job control, local source proxy and FFmpeg execution |
 | `web/src/` | React and TypeScript application, player and admin UI |
+| `web/src/assets/` | Bundled integration icons and fallback photo for subtitle previews |
 | `web/tests/` | Bun unit tests and Chromium playback tests |
 | `mock/` | Standalone design reference with its own `mock/justfile`. No runtime dependency on this folder |
 | `mock/src/`, `mock/tests/` | Simulated playback, layouts, error states and prototype tests |
 | `mock/public/`, `mock/public/art/` | Prototype icons and sample artwork |
 
 Generated files live under `target/` for Rust, `web/node_modules/` for Bun dependencies and `web/dist/` for browser output. The prototype has separate `mock/node_modules/` and `mock/dist/` directories. Treat `.kino/` as private, persistent data.
+
+### Asset credits
+
+- `web/src/assets/lake.jpg` — [Creek and forest at Lake Louise in Banff](https://commons.wikimedia.org/wiki/File:Creek_and_forest_at_Lake_Louise_in_Banff.jpg) by Rschroeder1985, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+- `web/src/assets/tmdb.svg` — [TMDB logo](https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg) by Travis Bell, unchanged, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- `web/src/assets/ffmpeg.svg` — [FFmpeg icon from Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/ffmpeg.svg) with a green fill.
+- `web/src/assets/opensubtitles.svg` — Kino drawing of the [OpenSubtitles mark](https://github.com/opensubtitles/service.subtitles.opensubtitles_by_opensubtitles/blob/master/resources/media/os_logo_512x512.png).
 
 ## Checks and packaging
 

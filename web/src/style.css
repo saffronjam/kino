@@ -198,7 +198,8 @@ nav .nav-link svg {
 }
 .avatar {
   gap: 8px;
-  border-radius: 30px;
+  padding-right: 12px;
+  border-radius: var(--control-radius);
 }
 .avatar img,
 .user img {
@@ -267,7 +268,6 @@ nav .nav-link svg {
   gap: 12px;
   padding: 13px 15px 13px 22px;
   align-items: center;
-  border-bottom: 1px solid var(--hair);
 }
 .search-popup input {
   padding: 6px;
@@ -277,7 +277,11 @@ nav .nav-link svg {
   flex: 1;
   font-size: 18px;
 }
+.search-results:empty {
+  display: none;
+}
 .search-results {
+  border-top: 1px solid var(--hair);
   padding: 8px;
   max-height: 60dvh;
   overflow: auto;
@@ -420,6 +424,9 @@ nav .nav-link svg {
   .profile {
     padding: 0;
   }
+  .avatar {
+    padding-right: 0;
+  }
 
   .button {
     font-size: 14px;
@@ -459,10 +466,6 @@ nav .nav-link svg {
   font-size: 15px;
   font-weight: 550;
   border-radius: 8px;
-}
-.profile-menu .profile-link svg:last-child {
-  margin-left: auto;
-  color: var(--muted);
 }
 .profile-menu .profile-link:hover {
   background: #ffffff0b;

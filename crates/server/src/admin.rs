@@ -10,7 +10,7 @@ pub async fn events(State(a): State<App>, h: HeaderMap) -> Result<Response> {
             let mut snapshot = {
                 let pool = a.pool.lock().await;
                 let workers:Value = pool.workers.iter().map(|(id,w)| (
-                    id.clone(), json!({"inventory":w.inventory,"usage":w.usage,"last":w.last})
+                    id.clone(), json!({"inventory":w.inventory,"usage":w.usage,"last":w.last,"probing":w.probing})
                 )).collect();
                 json!({"time":now(),"workers":workers,"sessions":pool.sessions.values().collect::<Vec<_>>()})
             };
@@ -85,8 +85,7 @@ pub async fn action(
             }
         }
         "probe" => {
-            let pool = a.pool.lock().await;
-            let w = pool.workers.get(key).ok_or(Error::Bad("Worker offline"))?;
+            let mut pool = a.pool.lock().await;
             require(
                 !pool
                     .sessions
@@ -94,12 +93,18 @@ pub async fn action(
                     .any(|s| s.worker == key && s.working()),
                 "Wait for playback to finish",
             )?;
+            let w = pool
+                .workers
+                .get_mut(key)
+                .ok_or(Error::Bad("Worker offline"))?;
+            require(!w.probing, "Probe already running")?;
             w.send
                 .try_send(Ok(Command {
                     action: Action::Probe.into(),
                     ..Default::default()
                 }))
                 .map_err(|_| Error::Bad("Worker busy"))?;
+            w.probing = true;
         }
         "revoke" => {
             sqlx::query("UPDATE workers SET revoked=1 WHERE id=?")
@@ -129,10 +134,12 @@ pub async fn action(
             *a.settings.write().await = cfg;
         }
         "scan" | "refresh" => {
+            let mut job = a.library.jobs.lock().await;
+            // A full refresh also scans. Never downgrade one already in the queue.
             if op == "refresh" {
-                a.library
-                    .refresh
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                job.queued = Some(library::ScanAction::Refresh);
+            } else {
+                job.queued.get_or_insert(library::ScanAction::Scan);
             }
             a.library.scan.notify_one();
         }

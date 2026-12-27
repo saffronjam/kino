@@ -238,7 +238,6 @@ export function Performance({ machine, tick, start, loads }: Props) {
             {i === 3 ? machine.memory + ' GB total' : i === 5 ? 'Active streams' : units.join(' / ')}
           </span>
           <button
-            title={large ? 'Collapse' : 'Expand'}
             aria-label={(large ? 'Collapse ' : 'Expand ') + name}
             onClick={() => {
               expand(large ? undefined : i)
@@ -476,7 +475,6 @@ export function Performance({ machine, tick, start, loads }: Props) {
                 />
                 <span>{name}</span>
                 <button
-                  title="Full width"
                   aria-label={'Full width ' + name}
                   aria-pressed={layout.wide.includes(id)}
                   onClick={() => update({ wide: flip(layout.wide, id) })}

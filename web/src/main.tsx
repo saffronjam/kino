@@ -300,9 +300,7 @@ function Browse({
         <Mosaic heading="Continue watching" items={active} />
       ) : (
         <div className="view-head">
-          <h1>
-            {series ? 'Series' : 'Movies'} <small>{sorted.length}</small>
-          </h1>
+          <h1>{series ? 'Series' : 'Movies'}</h1>
           <div className="filters">
             <Dropdown
               label="Genre"
@@ -403,6 +401,18 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
     </>
   )
 }
+function LoadingScreen() {
+  const [visible, show] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => show(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div className="loading-screen" role="status" aria-label="Loading">
+      {visible && <LoaderCircle className="spin" />}
+    </div>
+  )
+}
 function App() {
   const [acc, account] = useState<Account | null>(),
     [needsBootstrap, setup] = useState(false),
@@ -471,12 +481,7 @@ function App() {
     }
   }, [acc, route, busy])
   const title = items.find((m) => m.id === id)
-  if (acc === undefined)
-    return (
-      <div className="empty">
-        <LoaderCircle className="spin" />
-      </div>
-    )
+  if (acc === undefined) return <LoadingScreen />
   if (needsBootstrap && !(page === 'bootstrap' && id)) return <Setup refresh={refresh} />
   if (!acc || ['invite', 'bootstrap', 'recover'].includes(page))
     return (
@@ -601,15 +606,16 @@ function App() {
           </button>
         </label>
         <div className="search-results">
-          {items
-            .filter((m) => m.title.toLowerCase().includes(query.toLowerCase()))
-            .slice(0, 14)
-            .map((m) => (
-              <a key={m.id} onClick={() => popup.current?.close()} href={'#title/' + m.id}>
-                {m.art && <img alt="" src={art(m)} />}
-                {m.title} {episode(m)}
-              </a>
-            ))}
+          {query.trim() &&
+            items
+              .filter((m) => m.title.toLowerCase().includes(query.trim().toLowerCase()))
+              .slice(0, 14)
+              .map((m) => (
+                <a key={m.id} onClick={() => popup.current?.close()} href={'#title/' + m.id}>
+                  {m.art && <img alt="" src={art(m)} />}
+                  {m.title} {episode(m)}
+                </a>
+              ))}
         </div>
       </dialog>
       {prefs && (
@@ -628,13 +634,7 @@ function App() {
   )
 }
 createRoot(document.getElementById('root')!).render(
-  <Suspense
-    fallback={
-      <div className="empty">
-        <LoaderCircle className="spin" />
-      </div>
-    }
-  >
+  <Suspense fallback={<LoadingScreen />}>
     <App />
     <PageScrollbar />
   </Suspense>,

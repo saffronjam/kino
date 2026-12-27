@@ -15,6 +15,7 @@ pub use rpc::{Rpc, enroll};
 
 pub struct Worker {
     pub inventory: Inventory,
+    pub probing: bool,
     pub policy: Policy,
     pub send: mpsc::Sender<std::result::Result<Command, tonic::Status>>,
     pub last: i64,
