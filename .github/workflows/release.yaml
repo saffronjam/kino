@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Publish server and worker
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify annotated version tag
+        run: |
+          test "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$(git rev-parse HEAD)"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: extractions/setup-just@v3
+        with:
+          just-version: '1.59.0'
+      - name: Build locked release binaries and web assets
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup override set 1.99.1
+          just setup
+          just build
+
+      - name: Build and verify both images before publishing
+        run: |
+          for target in server worker; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$target:$GITHUB_REF_NAME"
+            docker build -f Containerfile --target "$target" -t "$image" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+              --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
+            test "$(docker run --rm "$image" --version)" = "kino-$target ${GITHUB_REF_NAME#v}"
+            docker run --rm --entrypoint ffmpeg "$image" -version
+            docker run --rm --entrypoint ffprobe "$image" -version
+          done
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tagged images to GHCR
+        run: |
+          for target in server worker; do
+            docker push "ghcr.io/${GITHUB_REPOSITORY,,}-$target:$GITHUB_REF_NAME"
+          done
+
+  release:
+    name: Draft release from the annotated tag
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

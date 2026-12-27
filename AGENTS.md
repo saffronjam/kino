@@ -101,3 +101,9 @@ Under **Integrations**, each of `TMDB_TOKEN`, `OPENSUBTITLES_API_KEY`, `OPENSUBT
 `just dev` generates and reuses a private key at `$XDG_CONFIG_HOME/kino/dev.key` (default `$HOME/.config/kino/dev.key`) unless you provide `KINO_SECRET_KEY`. Other deployments need a persistent 32-byte hex `KINO_SECRET_KEY` supplied separately to enable browser editing. This protects provider values only. SQLite and the local CA files still require private storage.
 
 Back up consistent server state (`KINO_DATA`, default `.kino/server/`) including SQLite, RPC and signing material. Protect the encryption key separately. Keep worker identity data (`KINO_WORKER_DATA`, default `.kino/worker/`) private. Never commit media, state, keys, passkey links or provider credentials.
+
+## Releases
+
+Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` and update both image examples in `README.md`. Run `just check`, `just test --integration`, `just container` and `actionlint .github/workflows/release.yaml` before tagging. Both binaries support `--version`.
+
+Push an annotated `vX.Y.Z` tag with release notes in its body. The release workflow checks that the tag matches the workspace version, verifies both container entrypoints and publishes matching server and worker packages on GHCR. It then creates a GitHub release draft from the tag body. Check package visibility separately from repository visibility.

@@ -71,6 +71,7 @@ fn require(ok: bool, msg: &'static str) -> Result<()> {
     Ok(())
 }
 #[derive(Parser)]
+#[command(version)]
 struct Args {
     #[arg(long, env = "KINO_BIND", default_value = "127.0.0.1:8080")]
     bind: std::net::SocketAddr,

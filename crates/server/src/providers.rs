@@ -82,7 +82,8 @@ pub async fn status(a: &App) -> Value {
     status
 }
 fn os(c: RequestBuilder, k: &str) -> RequestBuilder {
-    c.header("Api-Key", k).header("User-Agent", "Kino v0.1.0")
+    c.header("Api-Key", k)
+        .header("User-Agent", concat!("Kino v", env!("CARGO_PKG_VERSION")))
 }
 async fn login(a: &App, key: &str) -> Result<Option<String>> {
     let user = get(a, KEYS[2]).await?;

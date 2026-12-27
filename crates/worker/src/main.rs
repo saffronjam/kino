@@ -19,6 +19,7 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 type Client = SchedulerClient<Channel>;
 
 #[derive(Parser)]
+#[command(version)]
 struct Args {
     #[arg(long, env = "KINO_SERVER", default_value = "http://localhost:3000")]
     server: String,
