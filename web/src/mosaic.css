@@ -165,7 +165,8 @@
   width: 43%;
   height: 43%;
 }
-.view-play:is(:hover, :focus-visible) {
+.view-play:hover,
+:where(:root:not([data-pointer-focus])) .view-play:focus-visible {
   background: var(--accent);
   color: #171218;
 }

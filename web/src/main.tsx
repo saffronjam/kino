@@ -449,17 +449,26 @@ function App() {
       account(null)
       library([])
     }
-    const dismiss = (e: PointerEvent) => {
+    const pointerDown = (e: PointerEvent) => {
+      document.documentElement.dataset.pointerFocus = ''
       if (!profile.current?.contains(e.target as Node)) open(false)
+    }
+    // Chromium can switch :focus-visible on for a clicked control on Shift alone.
+    const keyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')
+        delete document.documentElement.dataset.pointerFocus
     }
     window.addEventListener('hashchange', change)
     window.addEventListener('signedout', exit)
-    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('pointerdown', pointerDown, true)
+    document.addEventListener('keydown', keyDown, true)
     refresh()
     return () => {
       window.removeEventListener('hashchange', change)
       window.removeEventListener('signedout', exit)
-      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('pointerdown', pointerDown, true)
+      document.removeEventListener('keydown', keyDown, true)
+      delete document.documentElement.dataset.pointerFocus
     }
   }, [refresh])
   useEffect(() => {

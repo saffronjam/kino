@@ -84,6 +84,9 @@ svg {
   stroke-width: 1.9;
 }
 :focus-visible {
+  outline: none;
+}
+:where(:root:not([data-pointer-focus])) :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
   border-radius: 5px;
