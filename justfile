@@ -57,14 +57,14 @@ worker server=env('KINO_SERVER', 'http://localhost:3000'):
 [group('quality')]
 fmt:
     cargo fmt --all
-    cd web && bun fmt --single-quote --no-semi --print-width=110 src tests dev.ts index.html package.json tsconfig.json
+    cd web && bun fmt --single-quote --no-semi --print-width=110 src tests scripts dev.ts index.html package.json tsconfig.json
 
 # Check Rust and TypeScript formatting, types and lints.
 [group('quality')]
 check:
     cargo fmt --all --check
     cargo clippy --locked --workspace --all-targets -- -D warnings
-    cd web && bun check && bun lint src tests dev.ts && bun fmt --check --single-quote --no-semi --print-width=110 src tests dev.ts index.html package.json tsconfig.json
+    cd web && bun check && bun lint src tests scripts dev.ts && bun fmt --check --single-quote --no-semi --print-width=110 src tests scripts dev.ts index.html package.json tsconfig.json
 
 # Run unit tests. Include Chromium, WebAuthn and two workers with --integration.
 [group('quality')]
@@ -95,3 +95,9 @@ build: _web
 container: build
     podman build --target server -t localhost/kino-server:local .
     podman build --target worker -t localhost/kino-worker:local .
+
+# Capture the README images in Chromium with the bundled UI and sample library.
+[group('develop')]
+readme: _web
+    cd web && PLAYWRIGHT_SKIP_BROWSER_GC=1 bun --bun x playwright install chromium --only-shell
+    cd web && bun scripts/capture-readme.ts

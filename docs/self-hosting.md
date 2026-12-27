@@ -1,0 +1,91 @@
+# Self-hosting Kino
+
+Kino runs on Linux x86-64. The server keeps the catalogue, accounts and playback history. It reads your media without modifying it. Browsers always stream from the server, even when a worker converts the video.
+
+## Docker
+
+This example runs Kino on the same computer as your browser. Set `MEDIA` to an existing folder that UID 10001 can read. For a permanent hostname or an external certificate authority, read [Network and trust](#network-and-trust) before starting the server.
+
+```sh
+export MEDIA="$HOME/Videos"
+docker run -d --name kino-server \
+  -p 127.0.0.1:8080:8080 \
+  --mount type=bind,src="$MEDIA",dst=/media,readonly \
+  --volume kino-server-state:/state \
+  ghcr.io/saffronjam/kino-server:v0.0.1
+```
+
+Open [localhost:8080](http://localhost:8080). When the page says **Bootstrap required**, run this once in a private terminal.
+
+```sh
+docker exec kino-server kino-server bootstrap
+```
+
+Open the printed link in that browser, choose a username and create a passkey. The link can create one administrator and expires after 24 hours. Issuing another invalidates the first.
+
+## From source
+
+Install stable Rust, Bun 1.5, Just, Bash, OpenSSL and its development headers, pkg-config, curl and xz. Run these commands from the repository root.
+
+```sh
+just setup
+just dev --media "$HOME/Videos"
+```
+
+In a second terminal run `just bootstrap`. Open the private link at [localhost:3000](http://localhost:3000) and create the administrator passkey. The development stack includes a local worker. Run `just dev` without a media argument to use `.kino/media/`.
+
+## Library
+
+Include the year in movie names and the season and episode in series names. Place subtitles beside the video.
+
+```text
+Movies/Summer (2026)/Summer (2026).mp4
+Movies/Summer (2026)/Summer (2026).sv.srt
+Series/Island (2024)/Season 01/Island (2024) S01E03.mkv
+```
+
+Under **Administration**, check **Library jobs** for scan progress and **Review queue** for unmatched files. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
+
+Local artwork and seek previews work without provider accounts. For optional TMDB and OpenSubtitles credentials, supply a persistent 32-byte hex `KINO_SECRET_KEY` to the server before editing secrets in **Integrations**. Back up the key separately. [Environment settings](../AGENTS.md#separate-hosts-and-secrets) lock individual fields.
+
+## Workers
+
+A worker runs FFmpeg when playback needs a different container, audio format or video size. The browser reports what it can play. **Auto** chooses a compatible option at the start of playback. The server sends only the source ranges a worker requests. A worker with the same files mounted read-only can use `KINO_SHARED_MEDIA` instead.
+
+For the local Docker example, select **Administration → Workers → Add new worker**. Run the command below and paste the one-use token at the hidden prompt within ten minutes. The containers share a network namespace so they can reach each other on localhost. Each has its own state volume.
+
+```sh
+docker run -it --name kino-worker \
+  --network container:kino-server \
+  --volume kino-worker-state:/state \
+  -e KINO_SERVER=http://localhost:8080 \
+  -e KINO_WORKER_NAME=local \
+  ghcr.io/saffronjam/kino-worker:v0.0.1
+```
+
+Detach with Ctrl-P then Ctrl-Q. Under **Workers**, enable the devices Kino may use. The example uses software encoding. Hardware encoding requires passing the device to the worker and making the matching drivers available. Check **Compatibility** for probe results and **Activity** for the playback path of each stream.
+
+For unattended enrollment, point `KINO_JOIN_FILE` at a mounted file containing a fresh token. Remove the token after registration. Give each worker a distinct name and a private persistent volume writable by UID 10001.
+
+## Network and trust
+
+For other devices, put the web listener on port 8080 behind HTTPS. Set `KINO_ORIGIN` to the exact browser origin, such as `https://kino.example.org`, without a trailing slash. Use this same origin for bootstrap and sign-in.
+
+Remote workers make two outbound connections. They do not need an inbound port.
+
+| Destination | Purpose |
+| --- | --- |
+| `KINO_SERVER` on the worker | The HTTPS web origin for enrollment. Set `KINO_SERVER_CA` to a mounted CA certificate if the web server uses a private CA. |
+| `KINO_WORKER_URL` on the server | The server advertises this address to workers, for example `https://kino.internal.example.org:7443`. Route it directly to the mutual TLS listener. Only workers need access. |
+
+Choose the signing provider before first start. Kino pins the trust configuration in server state. The default provider stores the signing key there. For [OpenBao](../AGENTS.md#separate-hosts-and-secrets), the server authenticates with a JWT and asks OpenBao to sign the worker's certificate. The private key stays on the worker.
+
+## Upgrades
+
+Pin both images to the same release. Kino has no exact version check and makes no cross-version compatibility guarantee.
+
+1. Let active streams finish. Back up the server database and identity together. Save each worker’s state and keep a separate backup of the integration encryption key.
+2. Replace the server first, keeping its original state volume, origin and trust configuration. Recreate each worker with its own original volume mounted at `/state`.
+3. Check that the same workers are online under **Administration → Workers**. Their stored identities let them reconnect without new join tokens.
+
+Worker certificates last seven days and renew automatically while connected and idle. An expired certificate requires a fresh join token and explicit enrollment with `--enroll`. Never share a worker identity between replicas.

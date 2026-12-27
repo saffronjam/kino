@@ -58,6 +58,7 @@ The browser reports its capabilities. Auto selects an available format at playba
 | `web/src/` | React and TypeScript application, player and admin UI |
 | `web/src/assets/` | Bundled integration icons and fallback photo for subtitle previews |
 | `web/tests/` | Bun unit tests and Chromium playback tests |
+| `web/scripts/capture-readme.ts` | `just readme` captures the built app in Chromium with an isolated sample library and exports the logo and framed images to `docs/images/` |
 | `mock/` | Standalone design reference with its own `mock/justfile`. No runtime dependency on this folder |
 | `mock/src/`, `mock/tests/` | Simulated playback, layouts, error states and prototype tests |
 | `mock/public/`, `mock/public/art/` | Prototype icons and sample artwork |
@@ -66,6 +67,7 @@ Generated files live under `target/` for Rust, `web/node_modules/` for Bun depen
 
 ### Asset credits
 
+- README screenshots use sample artwork from `mock/public/art/`. [Artwork sources](mock/artwork.json) list the TMDB image URLs. No live server, account or media directory is used.
 - `web/src/assets/lake.jpg` — [Creek and forest at Lake Louise in Banff](https://commons.wikimedia.org/wiki/File:Creek_and_forest_at_Lake_Louise_in_Banff.jpg) by Rschroeder1985, [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 - `web/src/assets/tmdb.svg` — [TMDB logo](https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg) by Travis Bell, unchanged, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - `web/src/assets/ffmpeg.svg` — [FFmpeg icon from Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/ffmpeg.svg) with a green fill.
@@ -104,6 +106,6 @@ Back up consistent server state (`KINO_DATA`, default `.kino/server/`) including
 
 ## Releases
 
-Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` and update both image examples in `README.md`. Run `just check`, `just test --integration`, `just container` and `actionlint .github/workflows/release.yaml` before tagging. Both binaries support `--version`.
+Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` and update both image examples in `docs/self-hosting.md`. Run `just check`, `just test --integration`, `just container` and `actionlint .github/workflows/release.yaml` before tagging. Both binaries support `--version`.
 
 Push an annotated `vX.Y.Z` tag with release notes in its body. The release workflow checks that the tag matches the workspace version, verifies both container entrypoints and publishes matching server and worker packages on GHCR. It then creates a GitHub release draft from the tag body. Check package visibility separately from repository visibility.
