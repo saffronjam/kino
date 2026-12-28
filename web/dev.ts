@@ -6,6 +6,12 @@ const server = Bun.serve({
   idleTimeout: 60,
   routes: {
     '/': index,
+    ...Object.fromEntries(
+      Array.from(new Bun.Glob('*').scanSync('public'), (file) => [
+        '/' + file,
+        () => new Response(Bun.file('public/' + file)),
+      ]),
+    ),
     '/api/*': async (req) => {
       const url = new URL(req.url)
       const headers = new Headers(req.headers)

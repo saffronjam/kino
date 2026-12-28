@@ -34,6 +34,12 @@ just dev --media "$HOME/Videos"
 
 In a second terminal run `just bootstrap`. Open the private link at [localhost:3000](http://localhost:3000) and create the administrator passkey. The development stack includes a local worker. Run `just dev` without a media argument to use `.kino/media/`.
 
+## Install Kino as an app
+
+Open your Kino HTTPS address in the browser on your phone or computer. Use the browser’s install option to launch Kino from its own icon. On an [iPhone](https://support.apple.com/guide/iphone/iph42ab2f3a7/ios), choose **Share → Add to Home Screen** in Safari and turn on **Open as Web App**. On [Android](https://support.google.com/chrome/answer/9658361?hl=en&co=GENIE.Platform%3DAndroid), open Chrome’s menu and choose **Install**.
+
+Kino still needs a connection to your server for the library and playback. If you open it offline, reconnect and select **Try again**.
+
 ## Library
 
 Include the year in movie names and the season and episode in series names. Place subtitles beside the video.

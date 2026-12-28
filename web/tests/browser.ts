@@ -1,3 +1,4 @@
+import { checkInstall } from './pwa'
 import { checkTV } from './tv'
 import { checkSeries } from './series'
 import { checkLoading } from './loading'
@@ -471,6 +472,7 @@ try {
   await expect(page).toHaveURL(moviePage)
   await privateLinks()
   await checkLoading(browser, url)
+  await checkInstall(browser, url)
   await checkIntegrations()
   await page.goto(url + '/#admin/jobs')
   const scan = btn('Scan library')

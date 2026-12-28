@@ -1,5 +1,50 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Browser, type Page } from '@playwright/test'
 import { strict as assert } from 'node:assert'
+
+export async function checkInstall(browser: Browser, origin: string) {
+  const page = await browser.newPage({
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  })
+  try {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Page.enable')
+    await page.goto(origin)
+    await page.waitForFunction(
+      async () => !!(await navigator.serviceWorker.getRegistration())?.active,
+      undefined,
+      { timeout: 5000 },
+    )
+    const manifest = await cdp.send('Page.getAppManifest')
+    assert.deepEqual(manifest.errors, [])
+    const data = JSON.parse(manifest.data!)
+    assert.equal(data.display, 'standalone')
+    assert.equal(data.start_url, '/')
+    for (const size of [192, 512]) {
+      const icon = data.icons.find((i: { sizes: string }) => i.sizes === size + 'x' + size)
+      const image = await page.evaluate(async (src) => {
+        const image = new Image()
+        image.src = src
+        await image.decode()
+        return [image.naturalWidth, image.naturalHeight]
+      }, icon.src)
+      assert.deepEqual(image, [size, size])
+    }
+    assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, [])
+    await page.reload()
+    await page.context().setOffline(true)
+    await page.reload()
+    await expect(page.getByText('Kino is offline')).toBeVisible()
+    assert.deepEqual(await page.evaluate(() => caches.keys()), [])
+    await page.context().setOffline(false)
+    await page.getByText('Try again').click()
+    await expect(page.getByText('Kino is offline')).toHaveCount(0)
+    console.log('PWA manifest, icons, offline launch and reconnect passed')
+  } finally {
+    await page.close()
+  }
+}
 
 // Feed an actual TV QR image into a camera stream without accessing a camera.
 export async function checkScanner(viewer: Page, origin: string, png: Buffer, code: string) {

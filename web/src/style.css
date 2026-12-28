@@ -419,7 +419,10 @@ nav .nav-link svg {
 @media (max-width: 720px) {
   :root {
     --gutter: 5vw;
-    --top: 64px;
+    --top: calc(64px + env(safe-area-inset-top));
+  }
+  .library-view header {
+    padding-top: env(safe-area-inset-top);
   }
   body {
     padding-bottom: calc(62px + env(safe-area-inset-bottom));

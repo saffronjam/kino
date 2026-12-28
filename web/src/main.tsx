@@ -726,3 +726,9 @@ createRoot(document.getElementById('root')!).render(
     <PageScrollbar />
   </Suspense>,
 )
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {
+    // The online player also works in browsers that block service workers.
+  })
+}
