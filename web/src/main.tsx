@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronRight,
   CircleAlert,
   Clapperboard,
   Film,
@@ -29,12 +30,13 @@ import './app.css'
 import { type Account, type Media, api, art, duration, episode, passkey, message, date } from './api'
 import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
-import { ActionDialog } from './dialog'
+import { ActionDialog, Dialog } from './dialog'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton } from './skeleton'
 import { PageScrollbar } from './scrollbar'
-import { episodesFor, titles } from './catalog'
+import { episodeName, seriesId, titles } from './catalog'
+import { SeriesView } from './series'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
 import { Mosaic, type Dismiss } from './mosaic'
@@ -314,12 +316,39 @@ function LoadingMosaic({ home }: { home: boolean }) {
     </section>
   )
 }
+function Tracks({ label, values }: { label: string; values: string[] }) {
+  const [open, show] = useState(false)
+  const limit = 2
+  if (!values.length) return 'None'
+  return (
+    <>
+      {values.slice(0, limit).join(', ')}
+      {values.length > limit && (
+        <>
+          {' '}
+          <button className="more-tracks" aria-haspopup="dialog" onClick={() => show(true)}>
+            and {values.length - limit} more…
+          </button>
+        </>
+      )}
+      {open && (
+        <Dialog title={label} close={() => show(false)}>
+          <ul className="track-list">
+            {values.map((value, i) => (
+              <li key={i}>{value}</li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
+    </>
+  )
+}
 function MovieData({ m }: { m?: Media }) {
   const values = m && {
     Video: m.width + ' × ' + m.height + ' · ' + codecLabel(m.video) + ' · ' + containerLabel(m.container),
     Bitrate: (m.bitrate / 1e6).toFixed(1) + ' Mbps',
-    Audio: m.audio.map(audioLabel).join(', ') || 'None',
-    Subtitles: m.subtitles.map(subtitleLabel).join(', ') || 'None',
+    Audio: <Tracks label="Audio" values={m.audio.map(audioLabel)} />,
+    Subtitles: <Tracks label="Subtitles" values={m.subtitles.map(subtitleLabel)} />,
   }
   const columns = [
     ['Video', 'Bitrate'],
@@ -432,19 +461,41 @@ function Browse({
     </main>
   )
 }
-function Details({ m, items }: { m: Media; items: Media[] }) {
-  const episodes = episodesFor(m, items)
+function Details({ m }: { m: Media }) {
+  const isEpisode = m.episode !== null
+  const [expanded, expand] = useState(false)
   return (
-    <main className={m.episode === null ? 'movie-view' : undefined}>
+    <main className={isEpisode ? 'movie-view episode-view' : 'movie-view'}>
       <section className="hero">
         <div className="backdrop">{m.art && <img src={art(m)} alt="" />}</div>
         <div className="feature">
-          <h1>{m.title}</h1>
+          <h1>{isEpisode ? episodeName(m) : m.title}</h1>
+          {isEpisode && (
+            <a className="series-link" href={'#series/' + seriesId(m)}>
+              {m.title}
+              <ChevronRight size={18} />
+            </a>
+          )}
           <div className="meta">
             {[episode(m), m.year, duration(m.duration), ...m.genres].filter(Boolean).join(' · ')}
             {m.hdr && <span className="hdr">HDR</span>}
           </div>
-          {m.overview && <p>{m.overview}</p>}
+          {m.overview &&
+            (isEpisode && m.overview.length > 130 ? (
+              <p>
+                {m.overview.slice(0, 125).replace(/\s+\S*$/, '')}…{' '}
+                <button className="read-more" onClick={() => expand(true)}>
+                  More
+                </button>
+              </p>
+            ) : (
+              <p>{m.overview}</p>
+            ))}
+          {expanded && (
+            <Dialog title={episodeName(m)} close={() => expand(false)}>
+              <p>{m.overview}</p>
+            </Dialog>
+          )}
           <div className="actions">
             <a className="button primary" href={'#play/' + m.id}>
               <Play fill="currentColor" size={18} />
@@ -469,7 +520,6 @@ function Details({ m, items }: { m: Media; items: Media[] }) {
       </section>
       <div className="details-body">
         <MovieData m={m} />
-        {episodes.length > 0 && <Mosaic heading="Episodes" items={episodes} />}
       </div>
     </main>
   )
@@ -594,6 +644,8 @@ function App() {
     }
   }
   const title = items.find((m) => m.id === id)
+  const series =
+    page === 'series' && id ? titles(items).find((m) => m.id === id && 'episodes' in m) : undefined
   if (acc === undefined) return <LoadingScreen />
   const registration = ['invite', 'bootstrap', 'recover'].includes(page)
   if (needsBootstrap && !registration) return <Setup refresh={refresh} />
@@ -711,10 +763,14 @@ function App() {
             </button>
           </div>
         </main>
+      ) : page === 'series' && id && !series && busy ? (
+        <LoadingDetails />
+      ) : series && 'episodes' in series ? (
+        <SeriesView series={series} />
       ) : (page === 'title' || page === 'play') && !title && busy ? (
         <LoadingDetails />
       ) : page === 'title' && title ? (
-        <Details m={title} items={items} />
+        <Details key={title.id} m={title} />
       ) : (
         <Browse
           key={page}

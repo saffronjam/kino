@@ -475,20 +475,19 @@ pub async fn heartbeat(
         }));
     }
     drop(pool);
-    let pos = if s.duration - s.position <= 1.0 {
-        0.
-    } else {
-        s.position
-    };
+    let finished = s.position > 0. && s.duration - s.position <= 1.0;
+    let pos = if finished { 0. } else { s.position };
     // A paused player on another device can keep sending the same position.
     sqlx::query(
-        "INSERT INTO progress(user,media,position,updated) VALUES(?,?,?,unixepoch())
+        "INSERT INTO progress(user,media,position,updated,watched) VALUES(?,?,?,unixepoch(),?)
          ON CONFLICT(user,media) DO UPDATE SET position=excluded.position, updated=excluded.updated,
+         watched=progress.watched OR excluded.watched,
          dismissed=CASE WHEN progress.position=excluded.position THEN progress.dismissed ELSE 0 END",
     )
     .bind(&s.user)
     .bind(&s.media)
     .bind(pos)
+    .bind(finished)
     .execute(&a.db)
     .await?;
     Ok(Json(s.view()))

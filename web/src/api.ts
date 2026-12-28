@@ -14,6 +14,10 @@ export type Media = {
   year: number | null
   season: number | null
   episode: number | null
+  episode_title?: string
+  series_art?: boolean
+  tmdb?: number | null
+  watched?: boolean
   genres: string[]
   duration: number
   position: number

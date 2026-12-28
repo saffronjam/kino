@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
-import { art, episode, type Media } from './api'
+import { episode, type Media } from './api'
+import { cover, titleLink, titles, type Title } from './catalog'
 import { useModalDialog } from './dialog'
 
 export function LibrarySearch({ items, close }: { items: Media[]; close: () => void }) {
@@ -9,10 +10,12 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
   const [query, search] = useState('')
   const [selected, select] = useState<string>()
   const term = query.trim().toLowerCase()
-  const results = useMemo(
-    () => (term ? items.filter((m) => m.title.toLowerCase().includes(term)).slice(0, 14) : []),
-    [items, term],
-  )
+  const results = useMemo((): Title[] => {
+    if (!term) return []
+    const shows = titles(items).filter((m) => m.title.toLowerCase().includes(term))
+    const episodes = items.filter((m) => m.episode_title?.toLowerCase().includes(term))
+    return [...shows, ...episodes].slice(0, 14)
+  }, [items, term])
   const index = results.findIndex((m) => m.id === selected)
   const active = results[index]
   const activeId = active && 'result-' + active.id
@@ -42,7 +45,7 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
             if (e.nativeEvent.isComposing || !results.length) return
             if (e.key === 'Enter') {
               e.preventDefault()
-              location.hash = 'title/' + (active ?? results[0]).id
+              location.hash = titleLink(active ?? results[0])
               close()
             } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault()
@@ -69,10 +72,11 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
             aria-selected={active === m}
             tabIndex={-1}
             onClick={close}
-            href={'#title/' + m.id}
+            href={titleLink(m)}
           >
-            {m.art && <img alt="" src={art(m)} />}
-            {m.title} {episode(m)}
+            {cover(m) && <img alt="" src={cover(m)} />}
+            {m.title}{' '}
+            {'episodes' in m ? '· Series' : [episode(m), m.episode_title].filter(Boolean).join(' · ')}
           </a>
         ))}
       </div>

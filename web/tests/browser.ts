@@ -1,3 +1,4 @@
+import { checkSeries } from './series'
 import { checkLoading } from './loading'
 import { chromium, expect, type Page } from '@playwright/test'
 import { readFileSync, unlinkSync } from 'node:fs'
@@ -478,6 +479,7 @@ try {
   const episode = media.find((m) => m.title === 'Island')!
   assert.equal(movie.subtitles[0], 'sv')
   assert.equal(episode.subtitles[0], 'en · track 2')
+  await checkSeries(page, url, episode)
   const asset = (m: Media, name: string) => page.request.get(url + '/api/assets/' + m.id + '/' + name)
   for (const m of [movie, episode]) {
     assert.equal(m.sheets, 1)
@@ -569,6 +571,15 @@ try {
   assert.equal((await viewer.request.get(url + viewerSession.url)).status(), 401)
   await viewer.close()
   console.log('Viewer invitation, stream isolation and suspension passed')
+  const completed = await request('play', { ...play, media: episode.id, direct: true })
+  const watched = async () => (await library()).items.find((m) => m.id === episode.id)!
+  await request('heartbeat', { id: completed.stream.id, position: 0 })
+  assert.equal((await watched()).watched, false)
+  await request('heartbeat', { id: completed.stream.id, position: episode.duration })
+  assert.equal((await watched()).watched, true)
+  assert.equal((await watched()).position, 0)
+  await request('heartbeat', { id: completed.stream.id, position: 0, stop: true })
+  assert.equal((await watched()).watched, true)
   await request('heartbeat', { id: direct.stream.id, position: 3, stop: true })
   console.log('Passkey sign-in, scan, subtitles, opt-in and direct Range passed')
   await until(async () => {

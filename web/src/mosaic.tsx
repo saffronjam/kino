@@ -1,49 +1,58 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { CircleMinus, Play } from 'lucide-react'
-import { type Media, art, duration, episode } from './api'
+import { type Media, duration, episode } from './api'
+import { cover, titleLink, type Title } from './catalog'
 
 export type Dismiss = (id: string) => Promise<boolean>
 
-export function Mosaic({ items, heading, dismiss }: { items: Media[]; heading?: string; dismiss?: Dismiss }) {
+export function Mosaic({ items, heading, dismiss }: { items: Title[]; heading?: string; dismiss?: Dismiss }) {
   if (!items.length) return null
   return (
     <section>
       {heading && <h2>{heading}</h2>}
       <div className="mosaic-grid">
         {items.map((m) => {
+          const photo = cover(m)
+          const series = 'episodes' in m
           const links = (
             <>
               <a
                 className="mosaic-photo reveal"
-                href={'#title/' + m.id}
+                href={titleLink(m)}
                 aria-keyshortcuts={dismiss && 'Shift+F10'}
               >
-                {m.art && (
-                  <img alt="" loading="lazy" src={art(m)} onError={(e) => (e.currentTarget.hidden = true)} />
+                {photo && (
+                  <img alt="" loading="lazy" src={photo} onError={(e) => (e.currentTarget.hidden = true)} />
                 )}
                 <div>
                   <strong>{m.title}</strong>
                   <small>
                     {[
-                      episode(m) || m.year,
-                      dismiss ? duration(m.duration - m.position) + ' left' : duration(m.duration),
+                      series ? m.year : episode(m) || m.year,
+                      series
+                        ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
+                        : dismiss
+                          ? duration(m.duration - m.position) + ' left'
+                          : duration(m.duration),
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   </small>
                 </div>
-                {dismiss && m.duration > 0 && (
+                {dismiss && !series && m.duration > 0 && (
                   <span className="progress">
                     <span style={{ width: (100 * m.position) / m.duration + '%' }} />
                   </span>
                 )}
               </a>
-              <a className="view-play" href={'#play/' + m.id} aria-label={'Play ' + m.title}>
-                <Play fill="currentColor" />
-              </a>
+              {!series && (
+                <a className="view-play" href={'#play/' + m.id} aria-label={'Play ' + m.title}>
+                  <Play fill="currentColor" />
+                </a>
+              )}
             </>
           )
-          return dismiss ? (
+          return dismiss && !series ? (
             <WatchingCard key={m.id} item={m} dismiss={dismiss}>
               {links}
             </WatchingCard>

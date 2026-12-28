@@ -485,7 +485,7 @@ export default function Player({
         </button>
         <div className="now-title">
           <strong>{m.title}</strong>
-          <small>{episode(m)}</small>
+          <small>{[episode(m), m.episode_title].filter(Boolean).join(' · ')}</small>
         </div>
       </div>
       {error ? (

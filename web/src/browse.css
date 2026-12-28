@@ -353,3 +353,81 @@
 .file-info dt {
   color: var(--muted);
 }
+.more-tracks {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.more-tracks:hover,
+.series-link:hover,
+.read-more {
+  color: var(--accent);
+}
+.track-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 60dvh;
+  overflow: auto;
+}
+.track-list li {
+  padding: 10px 0;
+}
+.track-list li + li {
+  border-top: 1px solid var(--hair);
+}
+.series-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 14px;
+  font-size: clamp(18px, 1.4vw, 27px);
+  color: #e4e0de;
+  font-weight: 550;
+}
+.episode-view .feature {
+  width: min(46vw, 880px);
+  overflow-wrap: anywhere;
+}
+.episode-view .feature h1 {
+  font-size: clamp(36px, min(4.2vw, 8dvh), 80px);
+}
+.episode-view .meta,
+.episode-view .feature p {
+  margin-top: clamp(10px, 1.8dvh, 22px);
+}
+.episode-view .feature p {
+  max-width: 56ch;
+  font-size: clamp(15px, min(1.12vw, 2.4dvh), 21px);
+}
+.episode-view .actions,
+.episode-view .resume-progress {
+  margin-top: clamp(14px, 3dvh, 30px);
+}
+@media (min-width: 721px) {
+  .episode-view .hero {
+    padding-block: calc(var(--top) + 2.5dvh) 2.5dvh;
+  }
+  .episode-view .details-body {
+    padding-bottom: clamp(16px, 3dvh, 36px);
+  }
+  .episode-view .actions .button {
+    height: clamp(46px, 7dvh, 66px);
+  }
+}
+@media (max-width: 720px) {
+  .episode-view .feature {
+    width: 100%;
+  }
+  .episode-view .hero {
+    padding-block: clamp(155px, calc(48dvh - 135px), 300px) 14px;
+  }
+  .episode-view .feature h1 {
+    font-size: clamp(27px, 7vw, 36px);
+  }
+  .episode-view .details-body {
+    padding-bottom: 12px;
+  }
+  .episode-view .movie-data {
+    margin-bottom: 0;
+  }
+}

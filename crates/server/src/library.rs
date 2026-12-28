@@ -457,8 +457,8 @@ pub async fn dismiss(
 }
 pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     let u = auth::user(&a, &h).await?;
-    let rows: Vec<(String, String, i64, f64, i64, bool)> = sqlx::query_as(
-        "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0),coalesce(dismissed,0)
+    let rows: Vec<(String, String, i64, f64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0),coalesce(dismissed,0),coalesce(watched,0)
          FROM media LEFT JOIN progress ON media.id=progress.media AND progress.user=?
          WHERE available=1 ORDER BY added DESC,media.rowid DESC",
     )
@@ -466,7 +466,7 @@ pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
     .fetch_all(&a.db)
     .await?;
     let mut items = Vec::new();
-    for (uid, info, added, pos, updated, dismissed) in rows {
+    for (uid, info, added, pos, updated, dismissed, watched) in rows {
         let mut m: Value = serde_json::from_str(&info)?;
         if m["duration"] == 0.0 {
             continue;
@@ -476,6 +476,7 @@ pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
         m["position"] = json!(pos);
         m["updated"] = json!(updated);
         m["dismissed"] = json!(dismissed);
+        m["watched"] = json!(watched);
         items.push(m);
     }
     Ok(Json(
