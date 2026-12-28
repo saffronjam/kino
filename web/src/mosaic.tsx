@@ -17,11 +17,7 @@ export function Mosaic({ items, heading, dismiss }: { items: Title[]; heading?: 
           const series = 'episodes' in m
           const links = (
             <>
-              <a
-                className="mosaic-photo reveal"
-                href={titleLink(m)}
-                aria-keyshortcuts={dismiss && 'Shift+F10'}
-              >
+              <a className="mosaic-photo" href={titleLink(m)} aria-keyshortcuts={dismiss && 'Shift+F10'}>
                 {photo && (
                   <img alt="" loading="lazy" src={photo} onError={(e) => (e.currentTarget.hidden = true)} />
                 )}

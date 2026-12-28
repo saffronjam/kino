@@ -135,6 +135,7 @@ export function Gallery({
 export function Browse({ items, client, select, restore }: GridProps) {
   const [order, sort] = useState('Recently added')
   const [genre, filter] = useState('All genres')
+  if (!items.length) return <p>No titles here yet.</p>
   const genres = Array.from(new Set(items.flatMap((m) => m.genres || []))).sort()
   const active = genres.includes(genre) ? genre : 'All genres'
   const list = active === 'All genres' ? [...items] : items.filter((m) => m.genres?.includes(active))
@@ -167,11 +168,7 @@ export function Browse({ items, client, select, restore }: GridProps) {
           />
         )}
       </div>
-      {list.length ? (
-        <Gallery items={list} client={client} select={select} restore={restore} />
-      ) : (
-        <p>No titles here yet.</p>
-      )}
+      <Gallery items={list} client={client} select={select} restore={restore} />
     </>
   )
 }

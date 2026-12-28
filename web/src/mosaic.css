@@ -7,6 +7,22 @@
 .library-view header.solid {
   background: #101012f2;
 }
+/* Fade the library once, without restarting an animation on every cover. */
+.library-content {
+  animation: library-in var(--library-fade);
+}
+@keyframes library-in {
+  from {
+    opacity: 0.5;
+  }
+}
+.library-content .view-head {
+  margin-bottom: 22px;
+}
+.library-content .view-head h1,
+.library-content > section > h2 {
+  line-height: max(40px, 1.25em);
+}
 .view-body {
   padding: calc(var(--top) + clamp(24px, 2.4vw, 46px)) var(--gutter) 70px;
 }

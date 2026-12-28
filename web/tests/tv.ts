@@ -334,6 +334,10 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   const key = async (...keys: string[]) => {
     for (const k of keys) await tv.keyboard.press(k)
   }
+  await key('ArrowRight')
+  await expect(tv.locator('.view')).toHaveText('No titles here yet.')
+  await expect(tv.getByRole('combobox')).toHaveCount(0)
+  await key('ArrowLeft')
   await key('ArrowDown', 'ArrowUp')
   await expect(sort).toBeFocused()
   await key('Enter', 'ArrowUp')

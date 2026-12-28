@@ -34,7 +34,7 @@ import { ActionDialog, Dialog } from './dialog'
 import { PairTV } from './pair'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
-import { Skeleton } from './skeleton'
+import { Skeleton, useLoadingDelay } from './skeleton'
 import { PageScrollbar } from './scrollbar'
 import { episodeName, seriesId, titles } from './catalog'
 import { SeriesView } from './series'
@@ -339,6 +339,8 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
   )
 }
 function LoadingMosaic({ home }: { home: boolean }) {
+  const visible = useLoadingDelay()
+  if (!visible) return null
   return (
     <section aria-busy="true" aria-label="Loading titles">
       {home && (
@@ -410,6 +412,8 @@ function MovieData({ m }: { m?: Media }) {
   )
 }
 function LoadingDetails() {
+  const visible = useLoadingDelay()
+  if (!visible) return null
   return (
     <main className="movie-view" aria-busy="true" aria-label="Loading title">
       <section className="hero">
@@ -469,21 +473,23 @@ function Browse({
       ) : (
         <div className="view-head">
           <h1>{series ? 'Series' : 'Movies'}</h1>
-          <div className="filters">
-            <Dropdown
-              label="Genre"
-              value={genre}
-              options={['All genres', ...genres]}
-              icon={<SlidersHorizontal size={16} />}
-              onChange={filter}
-            />
-            <Dropdown
-              label="Sort by"
-              value={order}
-              options={['Recently added', 'Title', 'Release year']}
-              onChange={sort}
-            />
-          </div>
+          {all.length > 0 && (
+            <div className="filters">
+              <Dropdown
+                label="Genre"
+                value={genre}
+                options={['All genres', ...genres]}
+                icon={<SlidersHorizontal size={16} />}
+                onChange={filter}
+              />
+              <Dropdown
+                label="Sort by"
+                value={order}
+                options={['Recently added', 'Title', 'Release year']}
+                onChange={sort}
+              />
+            </div>
+          )}
         </div>
       )}
       {loading ? (
@@ -565,11 +571,7 @@ function Details({ m }: { m: Media }) {
   )
 }
 function LoadingScreen() {
-  const [visible, show] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => show(true), 300)
-    return () => clearTimeout(timer)
-  }, [])
+  const visible = useLoadingDelay()
   return (
     <div className="loading-screen" role="status" aria-label="Loading">
       {visible && <LoaderCircle className="spin" />}

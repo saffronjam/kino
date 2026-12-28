@@ -176,6 +176,10 @@ nav .nav-link svg {
   border-radius: 50%;
   flex-shrink: 0;
 }
+.tools .icon-btn,
+.avatar {
+  transition: background-color var(--motion-fade);
+}
 .icon-btn:hover,
 .avatar:hover {
   background: #ffffff19;
@@ -263,8 +267,18 @@ nav .nav-link svg {
 .search-field {
   display: flex;
   gap: 12px;
-  padding: 13px 15px 13px 22px;
+  padding: 12px 8px 12px 22px;
   align-items: center;
+}
+.search-field .icon-btn {
+  color: #ffffffbf;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
+}
+.search-field .icon-btn:hover,
+.search-field .icon-btn:focus-visible {
+  color: white;
 }
 .search-popup input {
   min-width: 0;
@@ -665,6 +679,11 @@ nav .nav-link svg {
   }
 }
 
+/* Keep chart dimensions stable while waiting for the first measurements. */
+.admin[data-skeletons='false'] .skeleton {
+  visibility: hidden;
+  animation: none;
+}
 .skeleton {
   display: inline-block;
   max-width: 100%;

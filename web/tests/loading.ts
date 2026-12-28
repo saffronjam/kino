@@ -142,6 +142,8 @@ export async function checkLoading(browser: Browser, url: string) {
     await expect(page.locator('.live-status')).toHaveText('Reconnecting')
     await expect(page.locator('.skeleton')).toHaveCount(0)
     await page.goto(url + '/#home')
+    await expect(page.locator('main.library-content')).toBeVisible()
+    await expect(page.locator('.mosaic-grid')).toHaveCount(0, { timeout: 100 })
     await expect(page.locator('.mosaic-grid .skeleton').first()).toBeVisible()
     await expect(page.locator('.empty')).toHaveCount(0)
     await page.emulateMedia({ reducedMotion: 'reduce' })

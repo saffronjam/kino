@@ -46,7 +46,7 @@ import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
 import { Performance } from './performance'
 import { measurements, type Usage, type Sample } from './metrics'
-import { Skeleton } from './skeleton'
+import { Skeleton, useLoadingDelay } from './skeleton'
 import { SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
 import { move } from './settings'
@@ -1222,6 +1222,7 @@ function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmd
   )
 }
 export default function Admin({ page, user }: { page: string; user: string }) {
+  const showSkeletons = useLoadingDelay()
   const [data, set] = useState<Data>(),
     [history, append] = useState<History>({ samples: [] }),
     [error, fail] = useState(''),
@@ -1271,7 +1272,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
   }, [running, connected])
   const heading = pages.find((p) => p[0] === page)?.[1]
   return (
-    <div className={'admin' + (drawer ? ' menu-open' : '')}>
+    <div className={'admin' + (drawer ? ' menu-open' : '')} data-skeletons={showSkeletons}>
       {drawer && (
         <button aria-label="Close menu" className="drawer-background" onClick={() => toggle(false)} />
       )}

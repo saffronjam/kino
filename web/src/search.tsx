@@ -24,7 +24,15 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
     else list.current?.scrollTo(0, 0)
   }, [activeId, term])
   return (
-    <dialog ref={popup} className="search-popup" aria-label="Search" onCancel={close}>
+    <dialog
+      ref={popup}
+      className="search-popup"
+      aria-label="Search"
+      onCancel={close}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
+    >
       <div className="search-field">
         <Search />
         <input
@@ -59,7 +67,7 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
             }
           }}
         />
-        <button aria-label="Close" onClick={close}>
+        <button className="icon-btn" aria-label="Close" onClick={close}>
           <X />
         </button>
       </div>

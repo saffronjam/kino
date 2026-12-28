@@ -1,3 +1,6 @@
+:root {
+  --library-fade: 260ms cubic-bezier(0.3, 0.1, 0.3, 1);
+}
 .library-tabs {
   position: relative;
   display: grid;
@@ -16,8 +19,8 @@
   opacity: 0;
   transform: translateX(var(--offset, 0%)) scaleX(var(--line-scale, 0.56));
   transition:
-    transform 190ms cubic-bezier(0.22, 0.85, 0.24, 1),
-    opacity 120ms ease-out;
+    transform 240ms cubic-bezier(0.22, 0.85, 0.24, 1),
+    opacity 180ms ease-out;
 }
 .library-tabs[data-current='home' i]::before,
 .library-tabs[data-current='movies' i]::before,
@@ -31,14 +34,4 @@
 .library-tabs[data-current='search' i],
 .library-tabs[data-current='account' i] {
   --offset: 200%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .library-content {
-    animation: library-in 140ms ease-out;
-  }
-}
-@keyframes library-in {
-  from {
-    opacity: 0.35;
-  }
 }

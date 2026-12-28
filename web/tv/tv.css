@@ -226,7 +226,7 @@ nav > button:focus {
   scrollbar-width: none;
   contain: strict;
   will-change: opacity;
-  transition: opacity 140ms ease-out;
+  transition: opacity var(--library-fade);
 }
 .tab-stack > div::-webkit-scrollbar {
   display: none;
