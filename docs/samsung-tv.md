@@ -41,7 +41,7 @@ The TV shares your library, playback history and subtitle preferences. It has vi
 
 ## View the TV from your computer
 
-With Developer Mode enabled, close Kino on the TV first. From the computer registered on the TV, run
+With Developer Mode enabled, run this from the computer registered on the TV
 
 ```sh
 just tv-remote --host 192.168.1.11
@@ -49,7 +49,11 @@ just tv-remote --host 192.168.1.11
 
 Open [the local remote](http://127.0.0.1:3974) on that computer. Click the picture to operate the actual app, or use the arrow keys, Enter, Escape and Space. **Save screenshot** downloads the displayed frame. The view refreshes a few times a second and only covers Kino. Samsung menus and native video may be absent.
 
-To save a JPEG to your Pictures folder from the terminal, use `just tv-screenshot --host 192.168.1.11`. Both commands start Kino in debug mode. To reuse an open debug session, append `--port` and the inspector port printed by the first command.
+To save a JPEG to your Pictures folder from the terminal, use `just tv-screenshot --host 192.168.1.11`.
+
+Both commands remember the last inspector port for each TV. They check that Kino is still there before reconnecting. Running the remote command again shows the local address if it is already running.
+
+If there is no saved session, the commands launch Kino in debug mode. Close Kino first if you opened it normally on the TV. To attach to a session started elsewhere, append `--port` and its inspector port once.
 
 Keep pairing codes and QR screenshots private. Stop the local remote with Ctrl+C and exit Kino on the TV to end the debug session.
 

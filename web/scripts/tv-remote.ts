@@ -1,66 +1,122 @@
 // Developer tool only. Never expose the TV's inspector directly to a browser.
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { isIPv4 } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 const [mode, host, port] = process.argv.slice(2)
-if (!isIPv4(host) || !['remote', 'screenshot'].includes(mode))
-  throw Error('Provide the TV IPv4 address with --host')
-function launch() {
-  const serial = host + ':26101'
-  const sdb = (...args: string[]) => execFileSync('sdb', args, { encoding: 'utf8', timeout: 8000 })
-  sdb('connect', serial)
-  try {
-    const output = sdb('-s', serial, 'shell', '0', 'debug', 'KinoTV0001.Kino')
-    const match = output.match(/port:\s*(\d+)/)
-    if (match) return match[1]
-  } catch {
-    /* An already running widget cannot be launched again. */
+const local = 'http://127.0.0.1:3974'
+function stop(message: string): never {
+  console.error('Kino TV: ' + message)
+  process.exit(1)
+}
+if (!isIPv4(host) || !['remote', 'screenshot'].includes(mode)) stop('Provide the TV IPv4 address with --host')
+function validPort(value: string) {
+  return /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535
+}
+if (port && !validPort(port)) stop('Invalid inspector port')
+if (mode === 'remote') {
+  const existing = await fetch(local, { signal: AbortSignal.timeout(1000), redirect: 'error' }).catch(
+    () => null,
+  )
+  if (existing) {
+    const attached = existing.headers.get('X-Kino-Inspector')?.split(':')
+    if (attached?.[0] === host && (!port || attached[1] === port)) {
+      console.log('Kino is already connected. Open ' + local)
+      process.exit(0)
+    }
+    stop('Port 3974 is in use. Stop the other local server first.')
   }
-  throw Error('Close Kino on the TV first, or use --port for an open debug session.')
 }
 
-const inspector = port || launch()
-if (!/^\d{1,5}$/.test(inspector) || Number(inspector) > 65535 || !Number(inspector))
-  throw Error('Invalid inspector port')
-const address = host + ':' + inspector
+function launch() {
+  const serial = host + ':26101'
+  function sdb(...args: string[]) {
+    const { stdout, stderr, error, status, signal } = spawnSync('sdb', args, {
+      encoding: 'utf8',
+      timeout: 8000,
+    })
+    const output = [stdout, stderr].filter(Boolean).join('\n').trim()
+    const code = error && 'code' in error ? error.code : undefined
+    if (code === 'ENOENT') stop('Install SDB or set TIZEN_SDK_PATH to your Tizen SDK.')
+    if (code === 'ETIMEDOUT') stop('SDB timed out. Check Developer Mode and the TV connection.')
+    if (error || status !== 0) stop(output || error?.message || 'SDB exited with ' + (signal || status))
+    return output
+  }
+  const connection = sdb('connect', serial)
+  if (/failed|refused|cannot connect|offline/i.test(connection)) stop(connection)
+  const output = sdb('-s', serial, 'shell', '0', 'debug', 'KinoTV0001.Kino')
+  const match = output.match(/port:\s*(\d+)/)
+  if (match && validPort(match[1])) return match[1]
+  stop(
+    (output ? output + '\n' : '') +
+      'No inspector port returned. If Kino is open, close it on the TV or pass --port for its debug session.',
+  )
+}
+
 type Target = { title: string; url: string; webSocketDebuggerUrl: string }
-async function connect() {
-  // The inspector may start listening before the packaged page has a title.
-  for (let n = 0; n < 10; n++) {
+async function findKino(inspector: string) {
+  const address = host + ':' + inspector
+  try {
     const response = await fetch('http://' + address + '/json/list', {
       signal: AbortSignal.timeout(1500),
       redirect: 'error',
-    }).catch(() => null)
-    if (response?.ok) {
-      const pages = (await response.json()) as Target[]
-      const page = pages.find((p) => p.title === 'Kino' && p.url.startsWith('file:'))
-      if (page?.webSocketDebuggerUrl?.startsWith('ws://' + address + '/devtools/page/')) {
-        const ws = new WebSocket(page.webSocketDebuggerUrl)
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            ws.close()
-            reject(Error('TV inspector timed out'))
-          }, 5000)
-          ws.onopen = () => {
-            clearTimeout(timeout)
-            resolve()
-          }
-          ws.onerror = () => {
-            clearTimeout(timeout)
-            reject(Error('Cannot open Kino inspector'))
-          }
-        })
-        return ws
-      }
-    } else if (port) break
-    await Bun.sleep(300)
+    })
+    if (!response.ok) return
+    const pages = (await response.json()) as Target[]
+    return pages.find(
+      (p) =>
+        p.title === 'Kino' &&
+        p.url.startsWith('file:') &&
+        p.webSocketDebuggerUrl.startsWith('ws://' + address + '/devtools/page/'),
+    )?.webSocketDebuggerUrl
+  } catch {
+    // A cached port can go away whenever the TV app closes.
+    return
   }
-  throw Error('No Kino inspector at ' + address + '. Check the TV or close Kino and run without --port.')
 }
-const socket = await connect()
+
+const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'kino', 'tv', host + '.port')
+async function connect() {
+  let inspector =
+    port ||
+    (await Bun.file(cache)
+      .text()
+      .catch(() => ''))
+  let endpoint = validPort(inspector) ? await findKino(inspector) : undefined
+  if (!endpoint && !port) {
+    inspector = launch()
+    // The inspector can start listening before the page has its title.
+    for (let n = 0; n < 10; n++) {
+      endpoint = await findKino(inspector)
+      if (endpoint) break
+      await Bun.sleep(300)
+    }
+  }
+  if (!endpoint)
+    stop(`No Kino inspector at ${host}:${inspector}. Check the TV or close Kino and run without --port.`)
+  const socket = new WebSocket(endpoint)
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.close()
+      reject(Error('TV inspector timed out'))
+    }, 5000)
+    socket.onopen = () => {
+      clearTimeout(timeout)
+      resolve()
+    }
+    socket.onerror = () => {
+      clearTimeout(timeout)
+      reject(Error('Cannot open Kino inspector'))
+    }
+  })
+  // Remember only the port after the TV accepted the connection. A read-only
+  // cache should never prevent access to the live session.
+  await Bun.write(cache, inspector).catch(() => console.warn('Could not remember the TV inspector port.'))
+  return { socket, inspector }
+}
+const { socket, inspector } = await connect().catch((e) => stop(e.message))
 console.log('For this session, reuse --host ' + host + ' --port ' + inspector)
 let sequence = 0
 const pending = new Map<number, (value: unknown, error?: string) => void>()
@@ -111,7 +167,6 @@ if (mode === 'screenshot') {
       MediaPlayPause: 10252,
     }),
   )
-  const local = 'http://127.0.0.1:3974'
   const html = await Bun.file(join(import.meta.dir, 'tv-remote.html')).text()
   const headers = {
     'Cache-Control': 'no-store',
@@ -126,7 +181,13 @@ if (mode === 'screenshot') {
       const url = new URL(request.url)
       if (request.headers.get('host') !== new URL(local).host) return new Response(null, { status: 403 })
       if (request.method === 'GET' && url.pathname === '/')
-        return new Response(html, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } })
+        return new Response(html, {
+          headers: {
+            ...headers,
+            'X-Kino-Inspector': host + ':' + inspector,
+            'Content-Type': 'text/html; charset=utf-8',
+          },
+        })
       if (request.method !== 'POST' || request.headers.get('origin') !== local)
         return new Response(null, { status: 403 })
       try {
