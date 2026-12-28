@@ -632,7 +632,9 @@ try {
     await transcode('720p', device.kind)
   }
   const copied = await request('play', { ...play, quality: 'Original', position: 16 })
-  assert.equal((await page.request.get(url + copied.url)).status(), 200)
+  const firstPlaylist = await page.request.get(url + copied.url)
+  assert.equal(firstPlaylist.status(), 200)
+  assert((await firstPlaylist.text()).includes('part1.m4s'), 'Missing continuation after the seek')
   await until(async () => {
     const p = await request('heartbeat', { id: copied.stream.id, position: 16 })
     return p.offset > 10 && p.offset < 11 && p.stream.source_bytes > 0
@@ -702,7 +704,8 @@ try {
   await expect(page.getByText('480p · H.264 · 1.5 Mbps', { exact: true })).toBeVisible()
   await expect(page.getByText('libx264', { exact: true })).toBeVisible()
   await expect(page.getByText('Transcode speed', { exact: true })).toBeVisible()
-  await expect(page.getByText('Ready ahead', { exact: true })).toBeVisible()
+  await expect(page.getByText('Browser buffer', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server buffer', { exact: true })).toBeVisible()
   assert(
     await page
       .locator('.stats-panel')
@@ -806,22 +809,39 @@ try {
   await page.setViewportSize({ width: 1440, height: 940 })
   await request('heartbeat', { id: active.stream.id, position: 0, stop: true })
   console.log('Playback info and responsive activity details passed')
+  // The fixture has keyframes at 10.42 and 20.83 seconds. Leave just one
+  // second after the resume point, then withhold the continuation.
   await request('heartbeat', {
     id: (await request('play', { ...play, media: episode.id })).stream.id,
-    position: 16,
+    position: 19.8,
     stop: true,
   })
   await page.goto('about:blank')
-  await page.goto(url + '/#play/' + episode.id)
+  let releasePart!: () => void
+  const held = new Promise<void>((resolve) => (releasePart = resolve))
+  await page.route('**/part1.m4s', async (route) => {
+    await held
+    await route.continue()
+  })
+  const video = page.locator('video')
+  try {
+    await page.goto(url + '/#play/' + episode.id)
+    await page.waitForFunction(() => {
+      const el = document.querySelector('video')
+      return el && !el.seeking && el.currentTime > 9 && el.buffered.length > 0
+    })
+    await expect(page.getByRole('status', { name: 'Buffering' })).toBeVisible()
+    assert(await video.evaluate((v: HTMLVideoElement) => v.paused && v.buffered.end(0) - v.currentTime < 2))
+  } finally {
+    releasePart()
+  }
   await until(
-    () =>
-      page
-        .locator('video')
-        .evaluate((v: HTMLVideoElement) => v.currentTime > 5 && v.currentTime < 8 && !v.paused),
-    'Video copy did not skip back to the requested point after a keyframe seek',
+    () => video.evaluate((v: HTMLVideoElement) => v.currentTime > 9 && v.currentTime < 12 && !v.paused),
+    'Video copy did not resume after receiving the second segment',
   )
+  await page.unroute('**/part1.m4s')
   const resumed = Number(await page.getByLabel('Seek').inputValue())
-  assert(resumed >= 15.9 && resumed < 19)
+  assert(resumed >= 19.7 && resumed < 23)
   await page.mouse.move(30, 30)
   await btn('Exit player').click()
   console.log('Browser player, quality switch, progress and performance charts passed')

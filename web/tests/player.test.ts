@@ -1,7 +1,16 @@
 import { expect, test } from 'bun:test'
 import type { Media, Stream } from '../src/api'
-import { capabilities } from '../src/player'
+import { bufferedAhead, capabilities } from '../src/player'
 import { formats } from '../src/playback'
+
+test('browser buffer excludes skipped video and data beyond a gap', () => {
+  const ranges = { length: 2, start: (i: number) => [0, 10][i], end: (i: number) => [4.55, 16][i] }
+  expect(bufferedAhead(ranges, 3.54)).toBeCloseTo(1.01)
+  expect(bufferedAhead(ranges, 4.55)).toBe(0)
+  expect(bufferedAhead(ranges, 9)).toBe(0)
+  expect(bufferedAhead(ranges, 10)).toBe(6)
+  expect(bufferedAhead(ranges, 18)).toBe(0)
+})
 
 test('probe the original H.264 dimensions before falling back to preset resolutions', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaCapabilities')

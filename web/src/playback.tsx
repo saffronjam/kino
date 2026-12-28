@@ -134,7 +134,7 @@ export function SessionRow({
                 'Worker input': s.worker ? (p.shared ? 'Shared storage' : 'Server ranges') : '',
                 'Sent to worker': s.worker ? mb(s.source_bytes) : '',
                 'From worker': s.worker ? mb(s.upload_bytes) : '',
-                'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
+                'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
                 'Processing speed':
                   s.mode === 'Remux' && working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
               }}

@@ -24,6 +24,15 @@ import { BusyIcon } from './busy-icon'
 import type { Preferences } from './settings'
 
 type Plan = { stream: Stream; url: string; offset: number; options: string[]; height: number; kbps: number }
+
+// Only the range containing the playhead can be played without another wait.
+export function bufferedAhead(ranges: TimeRanges, at: number) {
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= at && at < ranges.end(i)) return ranges.end(i) - at
+  }
+  return 0
+}
+
 const labels: Record<string, string> = {
   '2160p': '2160p · 25 Mbps',
   '1080p': '1080p · 10 Mbps',
@@ -157,6 +166,7 @@ export default function Player({
     idle = useRef(0),
     offset = useRef<number | null>(null)
   const [plan, show] = useState<Plan>(),
+    [browserBuffer, setBrowserBuffer] = useState(0),
     [time, setTime] = useState(pos.current),
     [error, fail] = useState(''),
     [retrying, retry] = useState(false),
@@ -219,7 +229,8 @@ export default function Player({
     const ready = async () => {
       if (!active()) return
       let start = p.offset
-      if (target > 0 && !direct && p.stream.mode !== 'Transcode') {
+      const copiedSeek = target > 0 && !direct && p.stream.pipeline.copy_video
+      if (copiedSeek) {
         // The worker has read the actual keyframe by the time metadata is available.
         try {
           let next: Plan
@@ -239,8 +250,25 @@ export default function Player({
           return
         }
       }
+      const localTime = Math.max(0, target - start)
+      if (localTime > 0) el.currentTime = localTime
+      if (copiedSeek && localTime > 0) {
+        // Server progress doesn't tell us which segments the browser has
+        // appended. Wait for playable data at the seek point, even when the
+        // first playlist is short. Bound the wait for native HLS and slow links.
+        const minimum = Math.min(2, p.stream.duration - target - 0.2)
+        const deadline = performance.now() + 6000
+        while (
+          active() &&
+          !el.error &&
+          bufferedAhead(el.buffered, Math.max(localTime, el.currentTime)) < minimum &&
+          performance.now() < deadline
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        if (!active() || el.error) return
+      }
       offset.current = start
-      if (target > start) el.currentTime = target - start
       void el.play().catch(() => {
         if (!active()) return
         pause(true)
@@ -341,7 +369,7 @@ export default function Player({
     else void start(quality)
   }
   function toggle() {
-    if (error) return
+    if (error || offset.current === null) return
     const el = video.current!
     if (el.paused) void el.play().catch(badMedia)
     else el.pause()
@@ -355,6 +383,16 @@ export default function Player({
     void start(quality)
     wake()
   })
+  useEffect(() => {
+    if (panel !== 'info') return
+    const sample = () => {
+      const el = video.current
+      setBrowserBuffer(el && offset.current !== null ? bufferedAhead(el.buffered, el.currentTime) : 0)
+    }
+    sample()
+    const timer = window.setInterval(sample, 250)
+    return () => clearInterval(timer)
+  }, [panel])
   const dispose = useEffectEvent(() => {
     ++generation.current
     engine.current?.destroy()
@@ -461,7 +499,9 @@ export default function Player({
           pause(false)
         }}
         onPause={() => pause(true)}
-        onCanPlay={() => load(false)}
+        onCanPlay={() => {
+          if (offset.current !== null) load(false)
+        }}
         onWaiting={() => load(true)}
         onTimeUpdate={(e) => {
           if (offset.current !== null && e.currentTarget.readyState >= 1)
@@ -632,7 +672,8 @@ export default function Player({
             rows={{
               Mode: s.mode,
               ...formats(s),
-              'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
+              'Browser buffer': browserBuffer.toFixed(1) + ' s',
+              'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
               'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
               Subtitles: m.subtitles[sub] ? subtitleLabel(m.subtitles[sub]) : 'Off',
             }}

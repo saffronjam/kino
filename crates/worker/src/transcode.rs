@@ -127,6 +127,21 @@ async fn upload(client: &mut Client, dir: &Path, job: &str, name: &str) -> Resul
     written.context("upload interrupted")?;
     Ok(())
 }
+// A copied stream starts at a keyframe before the seek target. The player
+// consumes that pre-roll immediately, then may wait a target duration for
+// its next playlist refresh. Allow a little extra time for the next download.
+fn seek_playlist_ready(index: &str, seconds: f64, preroll: f64) -> bool {
+    let target = index
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("#EXT-X-TARGETDURATION:")?
+                .parse::<f64>()
+                .ok()
+        })
+        .unwrap_or(4.);
+    index.lines().any(|line| line == "#EXT-X-ENDLIST") || seconds - preroll >= target + 0.5
+}
+
 pub async fn run(
     mut client: Client,
     d: Device,
@@ -164,8 +179,11 @@ pub async fn run(
         _proxy = task;
         (PathBuf::from(url), "tcp,http")
     };
-    if cmd.copy_video && cmd.offset > 0. {
+    let seeking = cmd.copy_video && cmd.offset > 0.;
+    let mut preroll = 0.;
+    if seeking {
         let start = keyframe(&cmd, &input, protocols).await?;
+        preroll = cmd.offset - start;
         out.send(Report {
             job: cmd.job.clone(),
             keyframe: Some(start),
@@ -238,6 +256,7 @@ pub async fn run(
     let mut child = c.spawn()?;
     let mut count = 0;
     let mut last = String::new();
+    let mut first_segment = None;
     let mut stopped = false;
     let mut tick = time::Instant::now();
     let mut prev = 0.0;
@@ -276,6 +295,7 @@ pub async fn run(
             }
             if index != last {
                 let produced = time::Instant::now();
+                let first = first_segment.get_or_insert(produced);
                 if count == 0 {
                     upload(&mut client, dir, &cmd.job, "init.mp4").await?;
                 }
@@ -285,6 +305,17 @@ pub async fn run(
                     upload(&mut client, dir, &cmd.job, &file).await?;
                     fs::remove_file(dir.join(file)).await?;
                     count += 1;
+                }
+                // Upload segments immediately. Briefly hold only the first
+                // manifest, never a finished or window-limited stream.
+                if seeking
+                    && last.is_empty()
+                    && status.is_none()
+                    && !stopped
+                    && !seek_playlist_ready(&index, seconds, preroll)
+                    && first.elapsed() < Duration::from_millis(800)
+                {
+                    continue;
                 }
                 fs::write(dir.join("published.m3u8"), &index).await?;
                 upload(&mut client, dir, &cmd.job, "published.m3u8").await?;
@@ -306,5 +337,19 @@ pub async fn run(
             ensure!(count > 0, "No segments produced");
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_playlist_covers_a_refresh_after_skipping_to_the_target() {
+        let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n";
+        assert!(!seek_playlist_ready(playlist, 4.546, 3.54));
+        assert!(seek_playlist_ready(playlist, 9.676, 3.54));
+        assert!(!seek_playlist_ready(playlist, 9.676, 5.));
+        assert!(seek_playlist_ready("#EXT-X-ENDLIST\n", 4.546, 3.54));
     }
 }
