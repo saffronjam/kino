@@ -332,14 +332,10 @@
   object-fit: cover;
 }
 .preview-examples {
-  margin: 16px 0 12px;
+  margin-top: 16px;
 }
 .preview-examples button {
   flex: auto;
-}
-.preview-side small {
-  font-size: 13px;
-  line-height: 1.55;
 }
 .captions {
   bottom: calc(var(--offset) * 100%);
@@ -406,9 +402,6 @@
   .preview-side {
     padding: 10px 16px;
     border-bottom: 1px solid var(--hair);
-  }
-  .preview-side small {
-    display: none;
   }
   .preview-still {
     max-height: 23dvh;

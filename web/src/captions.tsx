@@ -112,15 +112,6 @@ export function CaptionPreview({ prefs, cover }: { prefs: Preferences; cover?: s
           </button>
         ))}
       </div>
-      <small>
-        {prefs.subtitles === 'Off'
-          ? 'Subtitles are off. English is shown for the preview.'
-          : prefs.overlap === 'Stack both'
-            ? 'When dialogue overlaps, the earlier line stays above the new one.'
-            : prefs.overlap === 'Newest only'
-              ? 'A new line immediately replaces the previous one.'
-              : 'Overlaps up to 200 ms are trimmed. Longer overlaps show both lines.'}
-      </small>
     </section>
   )
 }

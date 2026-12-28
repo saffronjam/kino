@@ -152,6 +152,9 @@ input:focus {
   width: 45px;
 }
 .library {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   padding: 42px 5vw 6vh;
 }
 header,
@@ -180,6 +183,9 @@ nav button:focus,
   --line-scale: 0.4;
   margin-right: auto;
 }
+.library-tabs::before {
+  will-change: transform;
+}
 .library-tabs:focus-within {
   --line-scale: 0.63;
 }
@@ -202,6 +208,34 @@ nav > button:focus {
 }
 nav > button:focus {
   transform: scale(1.2);
+}
+/* Give each tab its own scroll surface. A taller library must not resize
+   the other grids, reflow the header or change which covers they retain. */
+.tab-stack {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: -30px -5vw -6vh;
+}
+.tab-stack > div {
+  position: absolute;
+  inset: 0;
+  padding: 30px 5vw 6vh;
+  overflow: hidden auto;
+  scroll-padding-block: 4vh;
+  scrollbar-width: none;
+  contain: strict;
+  will-change: opacity;
+  transition: opacity 140ms ease-out;
+}
+.tab-stack > div::-webkit-scrollbar {
+  display: none;
+}
+.tab-stack > [inert] {
+  /* At zero, Tizen discards the layer and stalls on the first frame.
+     Keep it composited below one 8-bit alpha step. */
+  opacity: 0.001;
+  pointer-events: none;
 }
 section,
 .tiles {
@@ -234,8 +268,9 @@ input {
     transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
     background-color 140ms ease;
 }
+.shelves:focus-within .tile:not(:focus),
 .tiles:focus-within button:not(:focus) {
-  opacity: 0.63;
+  opacity: 0.42;
 }
 .tile,
 .still {

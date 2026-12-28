@@ -269,9 +269,8 @@ export function Account({ profile, host, prefs, save, disconnect }: Props) {
     }
   }
   return (
-    <article className="tv-prefs" data-editing={!!selection}>
+    <article aria-label="Preferences" className="tv-prefs" data-editing={!!selection}>
       <div className="pref-title">
-        <h1>Preferences</h1>
         <span className="avatar">{profile.name[0]?.toUpperCase()}</span>
         <div>
           <strong>{profile.name}</strong>

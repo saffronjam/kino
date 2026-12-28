@@ -5,50 +5,82 @@ import { cover, episodeName, type Title, type Series } from '../src/catalog'
 import { WatchProgress } from '../src/watch-progress'
 import type { TVClient } from './client'
 
+// Share one observer per scroll surface. Load the next row before the viewer
+// reaches it, without keeping the whole library decoded.
+const visibility = new WeakMap<Element, (visible: boolean) => void>()
+const observers = new WeakMap<Element, IntersectionObserver>()
+function observe(el: Element, notify: (visible: boolean) => void) {
+  const root = el.closest('.tab-stack > div') || document.documentElement
+  let observer = observers.get(root)
+  if (!observer) {
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting)
+      },
+      { root: root === document.documentElement ? null : root, rootMargin: '350px' },
+    )
+    observers.set(root, observer)
+  }
+  visibility.set(el, notify)
+  observer.observe(el)
+  return () => {
+    observer.unobserve(el)
+    visibility.delete(el)
+  }
+}
+
 export function Photo({ item, client }: { item: Title; client: TVClient }) {
   const ref = useRef<HTMLImageElement>(null)
-  const [src, setSrc] = useState<string>()
   const path = cover(item)
   useLayoutEffect(() => {
     const image = ref.current
     if (!image || !path) return
     let release: (() => void) | undefined
-    const attach = () => {
-      release ??= client.artwork.acquire(path, setSrc)
+    const update = (visible: boolean) => {
+      if (visible) {
+        release ??= client.artwork.acquire(path, (src) => {
+          image.src = src
+        })
+      } else {
+        image.removeAttribute('src')
+        release?.()
+        release = undefined
+      }
     }
-    const detach = () => {
-      setSrc(undefined)
-      release?.()
-      release = undefined
-    }
-    // A cached cover can be attached before the first paint. Cold requests
-    // wait for visibility, even when a library contains thousands of titles.
-    if (client.artwork.has(path)) attach()
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[entries.length - 1].isIntersecting) attach()
-        else detach()
-      },
-      { rootMargin: '500px' },
-    )
-    observer.observe(image)
+    if (client.artwork.has(path)) update(true)
+    const stop = observe(image, update)
     return () => {
-      observer.takeRecords()
-      observer.disconnect()
-      detach()
+      stop()
+      update(false)
     }
   }, [client, path])
-  return <img alt="" src={src} ref={ref} onError={() => setSrc(undefined)} />
+  return <img alt="" decoding="async" ref={ref} onError={(e) => e.currentTarget.removeAttribute('src')} />
 }
 
-type GridProps = { client: TVClient; items: Title[]; select: (m: Title) => void }
+type GridProps = { client: TVClient; items: Title[]; select: (m: Title) => void; restore?: string }
+// Render six rows at a time, including the row to focus when leaving Details.
+const batch = 24
 export function Gallery({
   client,
   items,
   select,
+  restore,
   title,
   watching = false,
 }: GridProps & { title?: string; watching?: boolean }) {
+  const prefix = title || 'browse'
+  const [limit, extend] = useState(() => {
+    const index = restore ? items.findIndex((m) => prefix + m.id === restore) : -1
+    return Math.max(1, Math.ceil((index + 1) / batch)) * batch
+  })
+  const edge = useRef<HTMLButtonElement>(null)
+  const more = limit < items.length
+  useLayoutEffect(() => {
+    if (!edge.current || !more) return
+    return observe(edge.current, (visible) => {
+      if (visible) extend(limit + batch)
+    })
+  }, [limit, more, items])
   if (!items.length) return null
   return (
     <section>
@@ -60,7 +92,7 @@ export function Gallery({
             : 'tiles'
         }
       >
-        {items.map((m) => {
+        {items.slice(0, limit).map((m, i) => {
           const series = 'episodes' in m
           const info = series
             ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
@@ -73,7 +105,8 @@ export function Gallery({
           return (
             <button
               key={m.id}
-              data-id={(title || 'browse') + m.id}
+              ref={i === limit - 1 ? edge : undefined}
+              data-id={prefix + m.id}
               className="tile"
               onClick={() => select(m)}
             >
@@ -98,7 +131,7 @@ export function Gallery({
   )
 }
 
-export function Browse({ items, client, select }: GridProps) {
+export function Browse({ items, client, select, restore }: GridProps) {
   const [sort, order] = useState(0),
     [filter, set] = useState('')
   const genres = Array.from(new Set(items.flatMap((m) => m.genres || []))).sort()
@@ -124,7 +157,11 @@ export function Browse({ items, client, select }: GridProps) {
           </button>
         )}
       </div>
-      {list.length ? <Gallery items={list} client={client} select={select} /> : <p>No titles here yet.</p>}
+      {list.length ? (
+        <Gallery items={list} client={client} select={select} restore={restore} />
+      ) : (
+        <p>No titles here yet.</p>
+      )}
     </>
   )
 }

@@ -13,11 +13,6 @@
 .tv-prefs .pref-title {
   margin: -35px 0 26px;
 }
-.tv-prefs h1 {
-  margin: 0 auto 0 0;
-  font-size: 62px;
-  font-weight: 650;
-}
 .tv-prefs .avatar {
   display: grid;
   place-items: center;
@@ -44,7 +39,7 @@
   font-size: 22px;
 }
 .tv-prefs .pref-title button {
-  margin-left: 18px;
+  margin-left: auto;
   font-size: 23px;
 }
 .tv-prefs .pref-layout {
@@ -200,7 +195,7 @@
   font-size: 1.77vw;
 }
 .tv-prefs .preview-examples {
-  margin: 18px 0 13px;
+  margin-top: 18px;
 }
 .tv-prefs .pref-actions {
   border-top: 1px solid var(--line);

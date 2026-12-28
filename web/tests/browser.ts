@@ -153,6 +153,7 @@ async function privateLinks() {
   await expect(btn('Profile')).toBeFocused()
   await expect(btn('Profile')).toHaveCSS('outline-style', 'none')
   await btn('Preferences').click()
+  await expect(modal.locator('.preview-side small')).toHaveCount(0)
   const scene = page.locator('.preview-backdrop')
   await expect(scene.locator('img')).toHaveCount(0)
   await expect(scene).toHaveCSS('background-image', /lake.*jpg/)

@@ -104,21 +104,34 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(viewer.getByText('TV approved', { exact: true })).toBeVisible()
     const current = tv.locator('nav [aria-current]')
     await expect(current).toHaveText('Home', { timeout: 8000 })
+    await checkLargeLibrary(tv, movie)
     await tv.reload()
     await expect(current).toBeFocused()
+    await key('ArrowDown')
+    const home = tv.locator('.view .shelves')
+    await expect(home.locator('.tile').first()).toBeFocused()
+    const otherRow = home.locator('section').last().locator('.tile').first()
+    await expect(otherRow).toHaveCSS('opacity', '0.42')
+    await key('ArrowUp')
+    await expect(otherRow).toHaveCSS('opacity', '1')
     await key('ArrowRight')
     await expect(current).toHaveText('Movies')
     await expect(current).toHaveCSS('outline-style', 'none')
     await expect(current).toHaveCSS('color', 'rgb(255, 255, 255)')
-    const movieTile = tv.locator('.tile').first()
+    const movieTile = tv.locator('.view .tile').first()
     await expect(movieTile).toContainText('Summer')
     const art = movieTile.locator('img')
     await expect(art).toHaveAttribute('src', /^blob:/)
     const url = await art.getAttribute('src')
     const requestsBefore = covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length
+    const movieCover = await art.elementHandle()
     await key('ArrowRight')
     await expect(current).toHaveText('Series')
-    await expect(tv.locator('.tile').first()).toContainText('Island')
+    await expect(movieTile).toContainText('Island')
+    assert(await movieCover.evaluate((el) => !!el.closest('[inert]')))
+    await key('ArrowLeft')
+    assert(await art.evaluate((el, prev) => el === prev, movieCover))
+    await key('ArrowRight')
     await key('ArrowRight')
     await expect(current).toHaveAccessibleName('Search')
     await expect(current).toBeFocused()
@@ -127,7 +140,8 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await key('ArrowRight')
     await expect(current).toHaveAccessibleName('Account')
     await expect(current).toHaveText('')
-    await expect(tv.getByRole('heading', { name: 'Preferences' })).toBeVisible()
+    await expect(tv.getByRole('article', { name: 'Preferences' })).toBeVisible()
+    await expect(tv.locator('.tv-prefs h1, .preview-side small')).toHaveCount(0)
     await expect(tv.locator('[data-pref]')).toHaveCount(11)
     assert(await tv.evaluate(() => document.documentElement.scrollHeight === innerHeight))
     await key('ArrowDown', 'Enter', 'ArrowDown')
@@ -181,7 +195,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await key('Escape')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
     await key('Escape')
-    await expect(tv.locator('.tile').first()).toBeFocused()
+    await expect(tv.locator('.view .tile').first()).toBeFocused()
     await key('ArrowUp', 'ArrowUp')
     await expect(current).toBeFocused()
     await key('ArrowLeft')
@@ -285,6 +299,37 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
   } finally {
     await tv.close()
   }
+}
+
+// Keep the initial grid small, then return to a title beyond the first batch.
+async function checkLargeLibrary(tv: Page, movie: Media) {
+  const items = Array.from({ length: 300 }, (_, i) => ({
+    ...movie,
+    id: 'movie-' + i,
+    title: 'Movie ' + i,
+    added: 300 - i,
+    position: 0,
+    art: false,
+  }))
+  const endpoint = '**/api/tv/library'
+  await tv.route(endpoint, (route) =>
+    route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { items } }),
+  )
+  await tv.reload()
+  await expect(tv.locator('nav [aria-current]')).toBeFocused()
+  await tv.keyboard.press('ArrowRight')
+  const tiles = tv.locator('.view .tile')
+  await expect(tiles.first()).toContainText('Movie 0')
+  assert((await tiles.count()) < 40)
+  await tiles.last().scrollIntoViewIfNeeded()
+  await tiles.nth(38).click()
+  await expect(tv.locator('.details h1')).toHaveText('Movie 38')
+  await tv.keyboard.press('Escape')
+  await expect(tiles.nth(38)).toBeFocused()
+  await expect(tiles.nth(38)).toBeInViewport()
+  await tv.keyboard.press('ArrowDown')
+  await expect(tiles.nth(42)).toBeFocused()
+  await tv.unroute(endpoint)
 }
 
 // Exercise the developer remote without connecting to a physical TV.
