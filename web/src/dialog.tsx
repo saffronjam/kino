@@ -16,6 +16,7 @@ export function useModalDialog() {
 }
 
 export function Dialog({
+  className = '',
   title,
   close,
   children,
@@ -23,6 +24,7 @@ export function Dialog({
   title: string
   close: () => void
   children: ReactNode
+  className?: string
 }) {
   const ref = useModalDialog()
   const heading = useId()
@@ -33,8 +35,11 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={heading}
-      className="kino-dialog"
-      onCancel={close}
+      className={'kino-dialog ' + className}
+      onCancel={(event) => {
+        event.stopPropagation()
+        close()
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) close()
       }}

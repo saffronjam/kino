@@ -173,16 +173,6 @@ button[aria-busy='true'] .busy-icon .spin {
   font-size: 15px;
   margin-block: 20px;
 }
-.account {
-  max-width: 880px;
-  margin: auto;
-}
-.account h3 {
-  margin: 36px 0 12px;
-}
-.account .line {
-  margin-bottom: 16px;
-}
 .line {
   display: flex;
   align-items: center;

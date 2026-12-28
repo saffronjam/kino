@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Media } from '../src/api'
+import { checkScanner } from './pwa'
 
 // Run the actual preview bundle as a file, with zero browser cookies, against
 // the same server as the signed-in viewer. This exercises the cross-origin API.
@@ -98,6 +99,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     const display = tv.locator('.pair strong')
     await expect(display).toBeVisible()
     const shown = await display.innerText()
+    await checkScanner(viewer, origin, await tv.locator('.pair > svg').screenshot(), shown)
     await viewer.goto(origin + '/#pair/' + shown)
     await expect(viewer.getByLabel('TV code')).toHaveValue(shown)
     await viewer.getByRole('button', { name: 'Approve TV' }).click()
@@ -294,13 +296,16 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await viewer.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
     const renamed = viewer.locator('.line').filter({ hasText: 'Den TV' })
     await renamed.getByRole('button', { name: 'Disconnect' }).click()
-    await viewer.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click()
+    await viewer
+      .getByRole('dialog', { name: 'Disconnect TV?' })
+      .getByRole('button', { name: 'Disconnect' })
+      .click()
     await expect(renamed).toHaveCount(0)
     await expect(display).toBeVisible({ timeout: 10000 })
     await checkRemote(tv)
     assert.deepEqual(errors, [])
     console.log(
-      'TV QR approval page, saved pairing, remote navigation, playback, quality and disconnect passed',
+      'TV QR approval dialog, saved pairing, remote navigation, playback, quality and disconnect passed',
     )
   } finally {
     await tv.close()

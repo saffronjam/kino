@@ -9,29 +9,25 @@ import {
   Film,
   Fingerprint,
   House,
-  KeyRound,
   LoaderCircle,
   LogOut,
-  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
-  Save,
   Server,
   SlidersHorizontal,
   Tv,
-  Trash2,
   UserRound,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
 import './app.css'
-import { type Account, type Media, api, art, duration, episode, passkey, message, date } from './api'
+import { type Account, type Media, api, art, duration, episode, passkey, message } from './api'
 import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
-import { ActionDialog, Dialog } from './dialog'
-import { PairTV } from './pair'
+import { Dialog } from './dialog'
+import { AccountDialog } from './account'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton, useLoadingDelay } from './skeleton'
@@ -138,7 +134,7 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
           fail({ text: '', active: false })
           try {
             await passkey(join ? { name, token } : { login: true })
-            if (action !== 'pair') history.replaceState(null, '', '#home')
+            if (action !== 'pair' && action !== 'account') history.replaceState(null, '', '#home')
             done()
           } catch (e) {
             if (join) recheck(check + 1)
@@ -203,139 +199,6 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
         )}
       </form>
     </main>
-  )
-}
-function AccountView({ data, refresh }: { data: Account; refresh: () => void }) {
-  useEffect(refresh, [refresh])
-  const [err, fail] = useState('')
-  const [edit, show] = useState<{
-    action: 'rename' | 'label' | 'remove' | 'device' | 'disconnect'
-    id: string
-    value: string
-  }>()
-  async function change(action: string, id?: string) {
-    fail('')
-    try {
-      if (action === 'add') await passkey({ add: true })
-      else await api('account', { action, id })
-      refresh()
-    } catch (e) {
-      fail(message(e))
-    }
-  }
-  return (
-    <div className="view-body account">
-      <a className="back" href="#home">
-        <ArrowLeft size={17} /> Library
-      </a>
-      <h2>Account</h2>
-      {edit && (
-        <ActionDialog
-          title={
-            edit.action === 'rename'
-              ? 'Rename account'
-              : edit.action === 'label'
-                ? 'Rename passkey'
-                : edit.action === 'device'
-                  ? 'Rename TV'
-                  : edit.action === 'disconnect'
-                    ? 'Disconnect TV?'
-                    : 'Remove passkey?'
-          }
-          action={edit.action === 'remove' ? 'Remove' : edit.action === 'disconnect' ? 'Disconnect' : 'Save'}
-          icon={edit.action === 'remove' ? Trash2 : edit.action === 'disconnect' ? LogOut : Save}
-          field={
-            edit.action === 'remove' || edit.action === 'disconnect'
-              ? undefined
-              : edit.action === 'rename'
-                ? { label: 'Username', value: edit.value, min: 2, max: 40 }
-                : {
-                    label: edit.action === 'device' ? 'TV name' : 'Passkey name',
-                    value: edit.value,
-                    min: 1,
-                    max: 79,
-                  }
-          }
-          close={() => show(undefined)}
-          submit={async (name) => {
-            await api('account', {
-              action: edit.action === 'disconnect' ? 'revoke' : edit.action,
-              id: edit.id,
-              name,
-            })
-            refresh()
-          }}
-        >
-          {edit.action === 'disconnect' && (
-            <p>Playback on “{edit.value}” will stop. You can pair it again later.</p>
-          )}
-          {edit.action === 'remove' && <p>You won’t be able to sign in with “{edit.value}” anymore.</p>}
-        </ActionDialog>
-      )}
-      {err && <p role="alert">{err}</p>}
-      <div className="line">
-        <strong>{data.user.name}</strong>
-        <button
-          className="small-btn"
-          onClick={() => show({ action: 'rename', id: '', value: data.user.name })}
-        >
-          <Pencil size={16} /> Rename
-        </button>
-      </div>
-      <h3>Passkeys</h3>
-      {data.keys.map(([id, label, time]) => (
-        <div className="line" key={id}>
-          <div>
-            {label}
-            <small>Added {date(time)}</small>
-          </div>
-          <button className="small-btn" onClick={() => show({ action: 'label', id, value: label })}>
-            <Pencil size={16} /> Rename
-          </button>
-          <button
-            className="small-btn"
-            disabled={data.keys.length < 2}
-            onClick={() => show({ action: 'remove', id, value: label })}
-          >
-            <Trash2 size={16} /> Remove
-          </button>
-        </div>
-      ))}
-      <button className="small-btn" onClick={() => change('add')}>
-        <KeyRound size={16} /> Add passkey
-      </button>
-      <h3>Connected TVs</h3>
-      {data.devices?.map(([id, label, expiry]) => (
-        <div className="line" key={id}>
-          <div>
-            {label}
-            <small>Expires {date(expiry)}</small>
-          </div>
-          <button className="small-btn" onClick={() => show({ action: 'device', id, value: label })}>
-            <Pencil size={16} /> Rename
-          </button>
-          <button className="small-btn" onClick={() => show({ action: 'disconnect', id, value: label })}>
-            <LogOut size={16} /> Disconnect
-          </button>
-        </div>
-      ))}
-      <a className="small-btn" href="#pair">
-        <Tv size={16} /> Connect a TV
-      </a>
-      <h3>Signed-in devices</h3>
-      {data.sessions.map(([id, label, expiry]) => (
-        <div className="line" key={id}>
-          <div>
-            {id === data.current ? 'This device' : 'Browser'}
-            <small>{label}</small>
-            <small>Expires {date(expiry)}</small>
-          </div>
-          <button className="small-btn" onClick={() => change('revoke', id)}>
-            <LogOut size={16} /> Sign out
-          </button>
-        </div>
-      ))}
-    </div>
   )
 }
 function LoadingMosaic({ home }: { home: boolean }) {
@@ -586,11 +449,26 @@ function App() {
     [libraryError, libraryFailed] = useState(''),
     [attempt, retry] = useState(0),
     [error, fail] = useState('')
-  const [prefs, preferences] = useState(false),
+  const [panel, setPanel] = useState<'account' | 'preferences'>(),
     [menu, open] = useState(false),
     [searchOpen, showSearch] = useState(false)
   const profile = useRef<HTMLDivElement>(null)
-  const [page, id, start] = route.split('/')
+  const [destination, id, start] = route.split('/')
+  const accountLink = destination === 'account' || destination === 'pair'
+  const page = accountLink ? 'home' : destination
+  function openPanel(name: 'account' | 'preferences') {
+    // The menu item unmounts. Return focus to the persistent trigger on dismissal.
+    profile.current?.querySelector('button')?.focus()
+    open(false)
+    setPanel(name)
+  }
+  function closePanel() {
+    setPanel(undefined)
+    if (accountLink) {
+      history.replaceState(null, '', '#home')
+      navigate('home')
+    }
+  }
   const items = catalog?.items ?? []
   const busy = catalog?.busy ?? true
   const refresh = useCallback(() => {
@@ -608,10 +486,12 @@ function App() {
     const change = () => {
       navigate(location.hash.slice(1) || 'home')
       open(false)
+      setPanel(undefined)
       showSearch(false)
       window.scrollTo(0, 0)
     }
     const exit = () => {
+      setPanel(undefined)
       account(null)
       library(undefined)
       libraryFailed('')
@@ -703,7 +583,6 @@ function App() {
         }}
       />
     )
-  if (page === 'pair') return <PairTV name={acc.user.name} initial={id} key={route} />
   if (page === 'admin' && acc.user.admin) return <Admin page={id || 'activity'} user={acc.user.id} />
   if (page === 'play' && title)
     return (
@@ -742,16 +621,10 @@ function App() {
             {menu && (
               <aside className="popup profile-menu">
                 <div className="user">{acc.user.name}</div>
-                <a className="profile-link" href="#account">
+                <button className="profile-link" onClick={() => openPanel('account')}>
                   <UserRound size={18} /> Account
-                </a>
-                <button
-                  className="profile-link"
-                  onClick={() => {
-                    open(false)
-                    preferences(true)
-                  }}
-                >
+                </button>
+                <button className="profile-link" onClick={() => openPanel('preferences')}>
                   <SlidersHorizontal size={18} /> Preferences
                 </button>
                 {acc.user.admin && (
@@ -787,9 +660,7 @@ function App() {
           {libraryError}
         </p>
       )}
-      {page === 'account' ? (
-        <AccountView data={acc} refresh={refresh} />
-      ) : libraryError && !items.length ? (
+      {libraryError && !items.length ? (
         <main className="view-body">
           <div className="empty">
             <CircleAlert />
@@ -825,11 +696,20 @@ function App() {
         />
       )}
       {searchOpen && <LibrarySearch items={items} close={() => showSearch(false)} />}
-      {prefs && (
+      {(panel === 'account' || accountLink) && (
+        <AccountDialog
+          key={route}
+          data={acc}
+          refresh={refresh}
+          close={closePanel}
+          pairCode={destination === 'pair' ? id || '' : undefined}
+        />
+      )}
+      {panel === 'preferences' && (
         <PreferenceDialog
           cover={items.find((m) => m.art) ? art(items.find((m) => m.art)!) : undefined}
           value={acc.prefs}
-          close={() => preferences(false)}
+          close={closePanel}
           save={(prefs) =>
             api('account', { action: 'prefs', prefs })
               .then(refresh)

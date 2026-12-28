@@ -22,7 +22,9 @@ The deploy command bundles the selected server origin into the app, signs it wit
 
 ## Pair a viewer
 
-Scan the QR code with your phone or open **Account → Connect a TV** in Kino. Sign in with a passkey, check that the eight characters match your TV, then select **Approve TV**. The code expires after five minutes. Select **Try again** on the TV for a fresh code.
+Scan the TV’s QR code with your phone’s camera to open Kino. If you already have Kino open, choose **Profile → Account → Connect a TV**. Tap **Scan QR** on your phone or enter the code manually.
+
+Sign in with a passkey if prompted. Check that the eight characters match your TV, then select **Approve TV**. The code expires after five minutes. Select **Try again** on the TV for a fresh code.
 
 The TV shares your library, playback history and subtitle preferences. It has viewer access even when an administrator pairs it. Use **Account → Connected TVs** in the browser to rename a TV or disconnect it and stop playback. You can also disconnect from the TV’s account page.
 
