@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-12-28T17:49:18.092Z",
         "reason": "Agent verified in Chromium at 320–2400px: the D-pad arrow targets intentionally meet the circular edge. Enter is centered with at least 13.5px of space inside its button and 63px to the pad edge."
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "web/tv/library.tsx"
+        ],
+        "createdAt": "2026-12-28T18:28:00.987Z",
+        "reason": "Agent verified in Chromium that Photo assigns cached artwork through a ref. Pending, missing and corrupt covers stay hidden via img:not([src]), leaving the card and title visible."
       }
     ]
   }
