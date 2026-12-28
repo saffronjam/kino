@@ -1,27 +1,22 @@
-import { Circle, CircleCheck, CirclePlay } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { art, duration, type Media } from './api'
 import { episodeName, type Series, titleLink } from './catalog'
+import { WatchProgress } from './watch-progress'
 import './series.css'
 
 function EpisodeCard({ m }: { m: Media }) {
-  const Status = m.watched ? CircleCheck : m.position ? CirclePlay : Circle
-  const state = m.watched ? 'Watched' : m.position ? 'In progress' : 'Unwatched'
   return (
     <a className="episode-card" href={titleLink(m)}>
-      <div>
+      <div className="episode-thumbnail">
         {m.art && <img alt="" loading="lazy" src={art(m)} onError={(e) => (e.currentTarget.hidden = true)} />}
+        {m.watched && <Check className="episode-check" role="img" aria-label="Watched" strokeWidth={3} />}
+        <WatchProgress media={m} />
       </div>
       <strong>
         {m.episode_title ? m.episode + '. ' : ''}
         {episodeName(m)}
       </strong>
-      <small>
-        {duration(m.duration)}
-        <span className={m.watched ? 'watched' : ''}>
-          <Status size={15} />
-          {state}
-        </span>
-      </small>
+      <small>{duration(m.duration)}</small>
     </a>
   )
 }

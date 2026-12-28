@@ -112,13 +112,13 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
           ) : (
             <>
               <h1>Link expired or already used</h1>
-              <p>
-                {action === 'bootstrap'
-                  ? 'If setup is unfinished, generate a new administrator link.'
-                  : recover
+              {action !== 'bootstrap' && (
+                <p>
+                  {recover
                     ? 'Ask your administrator for a new recovery link.'
                     : 'Ask your administrator for a new invite.'}
-              </p>
+                </p>
+              )}
               <a className="button primary" href="#home">
                 <ArrowLeft size={18} /> Back to Kino
               </a>

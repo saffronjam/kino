@@ -217,7 +217,7 @@
 :where(:root:not([data-pointer-focus])) .watch-menu [role='menuitem']:focus-visible svg {
   color: var(--accent);
 }
-.mosaic-grid .progress {
+.progress.watch-progress {
   position: absolute;
   z-index: 1;
   inset: auto 0 0;

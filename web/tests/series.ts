@@ -53,9 +53,25 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   await container.click()
   const cards = tab.locator('.episode-card')
   await expect(cards).toHaveCount(5)
-  await expect(cards.first()).toContainText('Watched')
-  await expect(cards.nth(1)).toContainText('In progress')
-  await expect(cards.nth(2)).toContainText('Unwatched')
+  await expect(cards.locator('small')).toHaveText(items.map(() => '1h 7m'))
+  await expect(cards.getByRole('img', { name: 'Watched' })).toHaveCount(1)
+  const watched = cards.first().locator('.episode-thumbnail')
+  const check = watched.getByRole('img', { name: 'Watched' })
+  await expect(check).toBeVisible()
+  await expect(watched.locator('img')).not.toHaveCSS('filter', 'none')
+  await expect(cards.nth(2).locator('img')).toHaveCSS('filter', 'none')
+  const frame = (await watched.boundingBox())!
+  const mark = (await check.boundingBox())!
+  assert.ok(mark.x > frame.x + frame.width * 0.75 && mark.y < frame.y + frame.height * 0.25)
+  await expect(cards.locator('.progress')).toHaveCount(1)
+  const progress = cards.nth(1).locator('.progress')
+  await expect(progress).toBeVisible()
+  const thumbnail = (await cards.nth(1).locator('.episode-thumbnail').boundingBox())!
+  const bar = (await progress.boundingBox())!
+  const fill = (await progress.locator('span').boundingBox())!
+  assert.equal(bar.width, thumbnail.width)
+  assert.equal(bar.y + bar.height, thumbnail.y + thumbnail.height)
+  assert.ok(Math.abs(fill.width - (bar.width * 150) / 4000) < 1)
   if (process.env.KINO_SCREENSHOT)
     await tab.screenshot({ path: '/tmp/kino-episodes-check.jpg', animations: 'disabled' })
   await cards.nth(3).click()

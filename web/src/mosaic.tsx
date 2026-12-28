@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { CircleMinus, Play } from 'lucide-react'
 import { type Media, duration, episode } from './api'
 import { cover, titleLink, type Title } from './catalog'
+import { WatchProgress } from './watch-progress'
 
 export type Dismiss = (id: string) => Promise<boolean>
 
@@ -39,11 +40,7 @@ export function Mosaic({ items, heading, dismiss }: { items: Title[]; heading?: 
                       .join(' · ')}
                   </small>
                 </div>
-                {dismiss && !series && m.duration > 0 && (
-                  <span className="progress">
-                    <span style={{ width: (100 * m.position) / m.duration + '%' }} />
-                  </span>
-                )}
+                {dismiss && !series && <WatchProgress media={m} />}
               </a>
               {!series && (
                 <a className="view-play" href={'#play/' + m.id} aria-label={'Play ' + m.title}>
