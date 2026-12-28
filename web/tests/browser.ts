@@ -268,6 +268,15 @@ try {
   )
   await request('start', { login: true }, 400)
   console.log('Bootstrap instructions and first-run guard passed')
+  const bootstrapToken = invite.split('/').pop()
+  assert.equal((await request('link', { kind: 'recover', token: bootstrapToken })).remaining, 0)
+  assert((await request('link', { kind: 'bootstrap', token: bootstrapToken })).remaining > 0)
+  for (const kind of ['bootstrap', 'recover', 'invite']) {
+    await page.goto(url + '/#' + kind + '/invalid')
+    await expect(page.getByRole('heading', { name: 'Link expired or already used' })).toBeVisible()
+    await expect(btn('Create passkey')).toHaveCount(0)
+    await expect(page.getByLabel('Username')).toHaveCount(0)
+  }
   await page.goto(invite)
   await page.getByLabel('Username').fill('emil')
   for (const width of [390, 1440]) {
@@ -283,7 +292,11 @@ try {
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-register.jpg' })
   await btn('Create passkey').click()
   await expect(btn('Profile')).toBeVisible()
-  await request('start', { token: invite.split('/').pop(), name: 'other' }, 400)
+  await request('start', { token: bootstrapToken, name: 'other' }, 400)
+  await page.goto(invite)
+  await expect(page.getByRole('heading', { name: 'Link expired or already used' })).toBeVisible()
+  await expect(page.getByLabel('Username')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Back to Kino' }).click()
   assert.equal(
     (
       await page.request.post(url + '/api/admin', { headers: { Origin: 'https://other.invalid' }, data: {} })

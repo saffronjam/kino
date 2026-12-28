@@ -126,6 +126,29 @@ pub async fn session(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> 
         Err(e) => Err(e),
     }
 }
+async fn registration_link(a: &App, ticket: &str) -> Result<Option<(String, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT kind,target,expires-unixepoch() FROM tickets
+         WHERE id=? AND expires>unixepoch() AND (
+           kind='invite' OR
+           (kind='bootstrap' AND NOT EXISTS(SELECT 1 FROM users)) OR
+           (kind='recover' AND EXISTS(SELECT 1 FROM users WHERE id=tickets.target AND suspended=0))
+         )",
+    )
+    .bind(ticket)
+    .fetch_optional(&a.db)
+    .await?)
+}
+
+// Inspect the fragment token without creating a challenge or consuming the link.
+pub async fn check_link(State(a): State<App>, Json(v): Json<Value>) -> Result<Json<Value>> {
+    let remaining = registration_link(&a, &digest(field(&v, "token")))
+        .await?
+        .filter(|(kind, _, _)| kind == field(&v, "kind"))
+        .map_or(0, |(_, _, seconds)| seconds);
+    Ok(Json(json!({"remaining": remaining})))
+}
+
 pub async fn start(
     State(a): State<App>,
     h: HeaderMap,
@@ -144,7 +167,9 @@ pub async fn start(
             name = u.name;
             (u.id, "add".to_string(), u.session)
         } else {
-            let (kind,target):(String,String)=sqlx::query_as("SELECT kind,target FROM tickets WHERE id=? AND expires>unixepoch() AND kind IN ('invite','bootstrap','recover')").bind(&ticket).fetch_optional(&a.db).await?.ok_or(Error::Bad("This link has expired or was used."))?;
+            let (kind, target, _) = registration_link(&a, &ticket)
+                .await?
+                .ok_or(Error::Bad("This link has expired or was used."))?;
             let uid = if kind == "recover" {
                 name = sqlx::query_scalar("SELECT name FROM users WHERE id=? AND suspended=0")
                     .bind(&target)

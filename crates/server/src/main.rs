@@ -251,6 +251,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let router = Router::new()
         .route("/api/session", get(auth::session))
+        .route("/api/link", post(auth::check_link))
         .route("/api/start", post(auth::start))
         .route("/api/finish", post(auth::finish))
         .route("/api/account", post(auth::account))

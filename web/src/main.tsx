@@ -54,7 +54,28 @@ function signInMessage(e: unknown) {
 }
 function SignIn({ route, done }: { route: string; done: () => void }) {
   const [action, token] = route.split('/')
-  const join = Boolean(token && ['invite', 'bootstrap', 'recover'].includes(action))
+  const join = ['invite', 'bootstrap', 'recover'].includes(action)
+  const [link, setLink] = useState<'pending' | 'valid' | 'expired' | 'offline'>('pending')
+  const [check, recheck] = useState(0)
+  useEffect(() => {
+    if (!join) return
+    let alive = true
+    let timer: number
+    api<{ remaining: number }>('link', { kind: action, token })
+      .then(({ remaining }) => {
+        if (!alive) return
+        if (!remaining) return setLink('expired')
+        setLink('valid')
+        timer = window.setTimeout(() => setLink('expired'), remaining * 1000)
+      })
+      .catch(() => {
+        if (alive) setLink('offline')
+      })
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [action, token, join, check])
   const [name, set] = useState(''),
     [busy, wait] = useState(false),
     [error, fail] = useState({ text: '', active: false })
@@ -67,6 +88,43 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
     const timer = window.setTimeout(() => fail((previous) => ({ ...previous, active: false })), 2000)
     return () => window.clearTimeout(timer)
   }, [feedback])
+  if (join && link === 'pending') return <LoadingScreen />
+  if (join && link !== 'valid')
+    return (
+      <main className="signin">
+        <section className="setup">
+          <Brand />
+          {link === 'offline' ? (
+            <>
+              <h1>Couldn’t check this link</h1>
+              <button
+                className="button primary"
+                onClick={() => {
+                  setLink('pending')
+                  recheck(check + 1)
+                }}
+              >
+                <RefreshCw size={18} /> Try again
+              </button>
+            </>
+          ) : (
+            <>
+              <h1>Link expired or already used</h1>
+              <p>
+                {action === 'bootstrap'
+                  ? 'If setup is unfinished, generate a new administrator link.'
+                  : recover
+                    ? 'Ask your administrator for a new recovery link.'
+                    : 'Ask your administrator for a new invite.'}
+              </p>
+              <a className="button primary" href="#home">
+                <ArrowLeft size={18} /> Back to Kino
+              </a>
+            </>
+          )}
+        </section>
+      </main>
+    )
   return (
     <main className="signin">
       <form
@@ -80,6 +138,7 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
             history.replaceState(null, '', '#home')
             done()
           } catch (e) {
+            if (join) recheck(check + 1)
             fail({ text: join ? message(e) : signInMessage(e), active: true })
           } finally {
             wait(false)
@@ -536,8 +595,9 @@ function App() {
   }
   const title = items.find((m) => m.id === id)
   if (acc === undefined) return <LoadingScreen />
-  if (needsBootstrap && !(page === 'bootstrap' && id)) return <Setup refresh={refresh} />
-  if (!acc || ['invite', 'bootstrap', 'recover'].includes(page))
+  const registration = ['invite', 'bootstrap', 'recover'].includes(page)
+  if (needsBootstrap && !registration) return <Setup refresh={refresh} />
+  if (!acc || registration)
     return (
       <SignIn
         key={route}
