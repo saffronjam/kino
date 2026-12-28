@@ -357,6 +357,15 @@ try {
   await query.press('Enter')
   await expect(modal).toHaveCount(0)
   await expect(page.locator('.feature h1')).toHaveText('Summer')
+  await expect(page.locator('header')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  assert(
+    await page.locator('header').evaluate((header) => {
+      const shade = getComputedStyle(header, '::before')
+      return (
+        shade.backgroundImage.includes('linear-gradient') && parseFloat(shade.height) > header.clientHeight
+      )
+    }),
+  )
   await expect(page.locator('.feature .meta')).not.toContainText('720p')
   const facts = page.locator('.movie-data')
   await expect(facts).toContainText('1280 × 720 · H.264 · MP4')

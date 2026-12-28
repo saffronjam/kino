@@ -1,3 +1,14 @@
+header.over-art {
+  background: transparent;
+}
+header.over-art::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -95%;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #0c0d0fd9, #0c0d0fa6 28%, #0c0d0f42 62%, transparent);
+}
 .hero {
   isolation: isolate;
   display: flex;
@@ -44,7 +55,7 @@
       rgba(12, 13, 15, 0.28) 55%,
       transparent 70%
     ),
-    linear-gradient(to bottom, #0a090c99, transparent 35%);
+    linear-gradient(to bottom, #0a090c40, transparent 35%);
 }
 .hero.dune {
   --art-width: 69%;
@@ -245,7 +256,7 @@
   .hero .backdrop::after {
     background: linear-gradient(
       to bottom,
-      #07070a8a,
+      #07070a40,
       transparent 30%,
       transparent 45%,
       #0c0d0f55 56%,

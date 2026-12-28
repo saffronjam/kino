@@ -709,7 +709,7 @@ function App() {
     )
   return (
     <div className="library-view">
-      <header className="solid">
+      <header className={page === 'title' && title?.art ? 'over-art' : 'solid'}>
         <Brand />
         <nav className="library-tabs" data-current={page}>
           {[
