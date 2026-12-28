@@ -111,3 +111,36 @@ dialog[open]::backdrop {
 .kino-dialog small[role='alert'] {
   color: #ffac98;
 }
+.match-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+  gap: 12px;
+}
+.match-fields input {
+  width: 100%;
+}
+.match-results {
+  max-height: 36dvh;
+  overflow: auto;
+}
+.match-results button {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  padding: 8px;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  border-radius: 12px;
+}
+.match-results button:hover {
+  background: #ffffff0d;
+}
+.match-results button svg {
+  justify-self: center;
+  color: var(--muted);
+}
+.match-results img {
+  border-radius: 5px;
+  width: 38px;
+  aspect-ratio: 2/3;
+}

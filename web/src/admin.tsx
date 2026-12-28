@@ -4,6 +4,7 @@ import {
   Ban,
   CirclePause,
   CirclePlay,
+  Clapperboard,
   Eraser,
   Info,
   KeyRound,
@@ -1091,36 +1092,131 @@ function Resources({
     </>
   )
 }
-function Review({ row, run }: { row: Data['review'][number]; run: Run }) {
+type Match = { id: number; title: string; year: number | null; poster: string | null; runtime: number | null }
+function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmdb: boolean }) {
   const [id, path, info, available] = row,
     m: Media = JSON.parse(info)
   const [edit, show] = useState(false)
+  const [title, setTitle] = useState(m.title)
+  const [year, setYear] = useState(m.year?.toString() ?? '')
+  const [query, search] = useState({ title: m.title, year: m.year })
+  const [matches, list] = useState<Match[]>()
+  const [saving, save] = useState(false)
+  const [error, fail] = useState('')
+  useEffect(() => {
+    if (!edit || !tmdb) return
+    let alive = true
+    list(undefined)
+    fail('')
+    api<Match[]>('admin', { action: 'matches', id, ...query })
+      .then((results) => {
+        if (alive) list(results)
+      })
+      .catch((e) => {
+        if (alive) fail(message(e))
+      })
+    return () => {
+      alive = false
+    }
+  }, [edit, tmdb, id, query])
+  async function identify(match?: Match) {
+    save(true)
+    fail('')
+    const data = match
+      ? { title: match.title, year: match.year, tmdb: match.id }
+      : { title, year: Number(year) || null }
+    if (await run('resolve', id, data)) show(false)
+    else fail('Could not save this match. Check the title and try again.')
+    save(false)
+  }
   return (
     <>
       <Line title={path} detail={available ? m.issue : 'Media file unavailable'}>
         {available && m.duration > 0 && (
-          <Btn click={() => show(!edit)}>
+          <Btn click={() => show(true)}>
             <Pencil size={16} />
             Identify
           </Btn>
         )}
       </Line>
       {edit && (
-        <form
-          className="line"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const d = new FormData(e.currentTarget)
-            run('resolve', id, { title: d.get('title'), year: Number(d.get('year')) || null })
-          }}
-        >
-          <input name="title" defaultValue={m.title} required />
-          <input name="year" type="number" defaultValue={m.year ?? ''} placeholder="Year" />
-          <button className="admin-button">
-            <Save size={16} />
-            Save
-          </button>
-        </form>
+        <Dialog title={m.episode === null ? 'Identify movie' : 'Identify series'} close={() => show(false)}>
+          <small>
+            {path} · {Math.round(m.duration / 60)} min
+          </small>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (tmdb) search({ title, year: Number(year) || null })
+              else void identify()
+            }}
+          >
+            <div className="match-fields">
+              <label>
+                Title
+                <input
+                  name="title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  required
+                  maxLength={299}
+                />
+              </label>
+              <label>
+                Year
+                <input
+                  type="number"
+                  value={year}
+                  onChange={(e) => setYear(e.target.value)}
+                  min={1800}
+                  max={9999}
+                />
+              </label>
+            </div>
+            {tmdb && (
+              <button
+                className="button primary"
+                disabled={saving || !title.trim()}
+                aria-busy={!matches && !error}
+              >
+                <BusyIcon icon={ScanSearch} size={17} />
+                Search TMDB
+              </button>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {tmdb && matches && (
+              <div className="match-results">
+                {!matches.length && (
+                  <small>No matches found. Try another title or leave the year blank.</small>
+                )}
+                {matches.map((match) => (
+                  <button key={match.id} disabled={saving} type="button" onClick={() => identify(match)}>
+                    {match.poster ? <img src={match.poster} alt="" /> : <Clapperboard size={24} />}
+                    <span>
+                      {match.title}
+                      <small>
+                        {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type={tmdb ? 'button' : 'submit'}
+              className={tmdb ? 'button glass' : 'button primary'}
+              disabled={saving || !title.trim()}
+              onClick={tmdb ? () => identify() : undefined}
+              aria-busy={saving}
+            >
+              <BusyIcon icon={Save} size={16} />
+              {tmdb ? 'Save without TMDB' : 'Save'}
+            </button>
+          </form>
+        </Dialog>
       )}
     </>
   )
@@ -1287,7 +1383,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
               {page === 'review' && (
                 <div className="admin-box">
                   {data.review.map((row) => (
-                    <Review key={row[0]} row={row} run={run} />
+                    <Review key={row[0]} row={row} run={run} tmdb={data.integrations.TMDB_TOKEN.set} />
                   ))}
                   {!data.review.length && <Line title="No files need review" />}
                 </div>

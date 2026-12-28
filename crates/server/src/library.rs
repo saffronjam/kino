@@ -173,6 +173,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     let mut work = Vec::new();
     let cfg = a.settings.read().await.clone();
     let mut previews = Vec::new();
+    let mut resolver = providers::tmdb::Resolver::default();
     for (i, p) in paths.iter().enumerate() {
         stage(a, "Scan library", i, p).await;
         let path = stream::source(a, p).await?;
@@ -198,12 +199,33 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             .unwrap_or_else(|| (id(), String::new(), String::new()));
         let dir = a.dir.join("assets").join(&uid);
         fs::create_dir_all(&dir).await?;
-        let current: Option<Media> = serde_json::from_str(&info).ok();
-        if let Some(m) = &current
+        let mut current: Option<Media> = serde_json::from_str(&info).ok();
+        if let Some(m) = &mut current
             && version == last
             && !refresh
             && assets_present(&dir, m).await?
         {
+            // Upgrade old episode records and ambiguous matches without rebuilding
+            // subtitle files and seek previews for the entire library.
+            if m.duration > 0.
+                && (m.episode.is_some() || m.issue == "Several TMDB matches")
+                && serde_json::from_str::<Value>(&info)?
+                    .get("episode_title")
+                    .is_none()
+            {
+                stage(a, "Match metadata", i, p).await;
+                m.episode_title = naming(&path).episode_title;
+                let issue = m.issue.clone();
+                if resolver.metadata(a, m, &dir).await.is_err() {
+                    m.issue = "Metadata lookup failed".into();
+                } else if m.issue.is_empty()
+                    && !issue.contains("TMDB")
+                    && issue != "Metadata lookup failed"
+                {
+                    m.issue = issue;
+                }
+                update(a, &uid, m).await?;
+            }
             sqlx::query("UPDATE media SET available=1 WHERE id=? AND available=0")
                 .bind(&uid)
                 .execute(&a.db)
@@ -225,6 +247,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
         if let Some(previous) = current.filter(|old| old.identified && m.duration > 0.0) {
             m.title = previous.title;
             m.year = previous.year;
+            m.tmdb = previous.tmdb;
             m.identified = true;
             m.issue.clear();
         }
@@ -272,7 +295,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     for (i, (uid, path, dir, mut m, version)) in work.into_iter().enumerate() {
         let label = path.strip_prefix(&a.media)?.display().to_string();
         stage(a, "Match metadata", i, &label).await;
-        if providers::metadata(a, &mut m, &dir).await.is_err() {
+        if resolver.metadata(a, &mut m, &dir).await.is_err() {
             m.issue = "Metadata lookup failed".into();
         }
         if !m.art {
@@ -409,7 +432,7 @@ async fn save(
 pub async fn update(a: &App, uid: &str, m: &Media) -> anyhow::Result<()> {
     sqlx::query("UPDATE media SET info=CASE
         WHEN json_extract(info,'$.identified')=1 AND json_extract(?1,'$.identified')=0
-        THEN json_set(?1,'$.title',json_extract(info,'$.title'),'$.year',json_extract(info,'$.year'),'$.identified',json('true'),'$.issue','')
+        THEN json_set(info,'$.sheets',json_extract(?1,'$.sheets'),'$.subtitles',json_extract(?1,'$.subtitles'))
         ELSE ?1 END WHERE id=?2")
         .bind(serde_json::to_string(m)?)
         .bind(uid)
@@ -472,7 +495,11 @@ pub async fn asset(
                     .and_then(|x| x.strip_suffix(e))
                     .is_some_and(|n| n.parse::<u32>().is_ok())
             }));
-    require(valid, "Unknown asset")?;
+    let series = uid == "series"
+        && file
+            .strip_suffix(".jpg")
+            .is_some_and(|id| id.parse::<u64>().is_ok());
+    require(valid || series, "Unknown asset")?;
     let Ok(bytes) = fs::read(a.dir.join("assets").join(uid).join(&file)).await else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };

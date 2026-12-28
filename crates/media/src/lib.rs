@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, ensure};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::LazyLock, time::Duration};
 use tokio::process::Command;
 pub mod probe;
 pub fn ffmpeg() -> Command {
@@ -61,6 +62,8 @@ pub struct Media {
     pub year: Option<u32>,
     pub season: Option<u32>,
     pub episode: Option<u32>,
+    pub episode_title: String,
+    pub series_art: bool,
     pub overview: String,
     pub genres: Vec<String>,
     pub tmdb: Option<u64>,
@@ -90,16 +93,42 @@ pub fn naming(path: &Path) -> Media {
         .unwrap_or_default()
         .to_string_lossy()
         .replace(['.', '_'], " ");
-    let re = regex::Regex::new(r"(?i)\bS(\d{1,3})[ .-]*E(\d{1,4})\b").unwrap();
-    let date = regex::Regex::new(r"\b(19\d\d|20\d\d)\b").unwrap();
+    static EPISODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bS(\d{1,3})[ .-]*E(\d{1,4})\b").unwrap());
+    static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(19\d\d|20\d\d)\b").unwrap());
+    static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)\b(?:
+        \d{3,4}[pi]|4k|uhd|web[\s-]?(?:rip|dl)|blu[\s-]?ray|b[dr]rip|hdtv|remux|hdr10?|dv|
+        [xh][\s-]?26[45]|hevc|av1|aac|ddp?\d*|dts|atmos|10bit|proper|repack|amzn|nf
+    )\b",
+        )
+        .unwrap()
+    });
     let mut m = Media::default();
     let mut title = stem.as_str();
-    if let Some(cap) = re.captures(title) {
+    if let Some(cap) = EPISODE.captures(title) {
         m.season = cap[1].parse().ok();
         m.episode = cap[2].parse().ok();
-        title = &title[..cap.get(0).unwrap().start()];
+        let tag = cap.get(0).unwrap();
+        let suffix = &title[tag.end()..];
+        m.episode_title = TECHNICAL
+            .split(suffix)
+            .next()
+            .unwrap_or_default()
+            .trim_matches([' ', '-', '[', '('])
+            .to_owned();
+        title = title[..tag.start()].trim_matches([' ', '-']);
+        if title.is_empty() {
+            title = path
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::file_name)
+                .and_then(|p| p.to_str())
+                .unwrap_or_default();
+        }
     }
-    if let Some(cap) = date
+    if let Some(cap) = DATE
         .captures_iter(title)
         .filter(|c| c.get(0).unwrap().start() > 0)
         .last()
@@ -108,14 +137,6 @@ pub fn naming(path: &Path) -> Media {
         title = &title[..cap.get(0).unwrap().start()];
     }
     title = title.trim_matches([' ', '-', '(', '[']);
-    if title.is_empty() && m.episode.is_some() {
-        title = path
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .and_then(|p| p.to_str())
-            .unwrap_or_default();
-    }
     m.title = title.into();
     if m.title.is_empty() || (m.year.is_none() && m.episode.is_none()) {
         m.issue = "Check title and year".into();
@@ -196,6 +217,35 @@ pub async fn inspect(path: &Path) -> Result<Media> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn episode_filenames() {
+        for (path, show, year, title) in [
+            (
+                "Chernobyl.2019.S01E04.The.Happiness.of.All.Mankind.1080p.WEB-DL.mkv",
+                "Chernobyl",
+                Some(2019),
+                "The Happiness of All Mankind",
+            ),
+            ("Island.S01E03.1080p.WEBRip.x264.mkv", "Island", None, ""),
+            (
+                "Chernobyl - S01E04 - The Happiness of All Mankind.mkv",
+                "Chernobyl",
+                None,
+                "The Happiness of All Mankind",
+            ),
+            (
+                "Series/Island (2024)/Season 01/S01E02 - Cold Water.mkv",
+                "Island",
+                Some(2024),
+                "Cold Water",
+            ),
+        ] {
+            let m = naming(Path::new(path));
+            assert_eq!(m.title, show);
+            assert_eq!(m.year, year);
+            assert_eq!(m.episode_title, title);
+        }
+    }
     #[test]
     fn titles() {
         let m = naming(Path::new("Movies/2001 A Space Odyssey (1968).mkv"));

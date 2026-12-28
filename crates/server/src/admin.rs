@@ -176,7 +176,7 @@ pub async fn action(
                 .ok_or(Error::Bad("Expected pause state"))?;
             a.library.set_paused(paused).await?;
         }
-        "resolve" => {
+        "matches" | "resolve" => {
             let info: String = sqlx::query_scalar("SELECT info FROM media WHERE id=?")
                 .bind(key)
                 .fetch_one(&a.db)
@@ -186,10 +186,36 @@ pub async fn action(
             let title = field(&v, "title").trim();
             require(!title.is_empty() && title.len() < 300, "Invalid title")?;
             m.title = title.into();
-            m.identified = true;
             m.year = v["year"].as_u64().map(|y| y as u32);
+            if op == "matches" {
+                let results = providers::tmdb::candidates(&a, &m)
+                    .await
+                    .map_err(|_| Error::Bad("Could not load TMDB matches"))?;
+                return Ok(Json(json!(results)));
+            }
+            m.identified = true;
+            m.tmdb = v["tmdb"].as_u64();
             m.issue.clear();
-            library::update(&a, key, &m).await?;
+            if m.tmdb.is_some() {
+                require(
+                    providers::status(&a).await["TMDB_TOKEN"]["set"] == true,
+                    "TMDB is not configured",
+                )?;
+                providers::tmdb::Resolver::default()
+                    .metadata(&a, &mut m, &a.dir.join("assets").join(key))
+                    .await
+                    .map_err(|_| Error::Bad("Could not load this title from TMDB"))?;
+            }
+            let saved = sqlx::query("UPDATE media SET info=? WHERE id=? AND info=?")
+                .bind(serde_json::to_string(&m)?)
+                .bind(key)
+                .bind(info)
+                .execute(&a.db)
+                .await?;
+            require(
+                saved.rows_affected() == 1,
+                "The library changed. Try again.",
+            )?;
         }
         "credential" => {
             providers::set(&a, key, field(&v, "value")).await?;

@@ -41,12 +41,16 @@ Include the year in movie names and the season and episode in series names. Plac
 ```text
 Movies/Summer (2026)/Summer (2026).mp4
 Movies/Summer (2026)/Summer (2026).sv.srt
-Series/Island (2024)/Season 01/Island (2024) S01E03.mkv
+Series/Island (2024)/Season 01/Island (2024) S01E03 - Cold Water.mkv
 ```
 
 Under **Administration**, check **Library jobs** for scan progress and **Review queue** for unmatched files. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
 
 Local artwork and seek previews work without provider accounts. For optional TMDB and OpenSubtitles credentials, supply a persistent 32-byte hex `KINO_SECRET_KEY` to the server before editing secrets in **Integrations**. Back up the key separately. [Environment settings](../AGENTS.md#separate-hosts-and-secrets) lock individual fields.
+
+Kino uses the name after the episode number when TMDB has no episode title. With TMDB configured, Kino looks up episode names, summaries and stills by season and episode. A filename with an episode name can also distinguish shows with the same title.
+
+If several movies share a title and year, Kino compares the file duration with the listed runtimes. For uncertain matches, open **Review queue → Identify** and select a result by poster, year and runtime. Kino remembers the selected TMDB ID on future scans.
 
 ## Workers
 

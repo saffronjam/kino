@@ -66,12 +66,24 @@ async function privateLinks() {
   const data = await admin()
   const link = origin + '/#invite/example'
   const token = 'example-worker-token'
+  let selected: number | undefined
   const sessionGate = Promise.withResolvers<void>()
   await page.route(origin + '/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
     if (path === '/api/admin') {
       const { action } = req.postDataJSON()
+      if (action === 'matches')
+        return route.fulfill({
+          json: [
+            { id: 11, title: 'Summer', year: 2026, runtime: 7 },
+            { id: 22, title: 'Summer', year: 2026, runtime: 110 },
+          ],
+        })
+      if (action === 'resolve') {
+        selected = req.postDataJSON().tmdb
+        data.review = []
+      }
       return route.fulfill({
         json: action === 'invite' ? { link } : action === 'worker' ? { link: token } : data,
       })
@@ -149,6 +161,16 @@ async function privateLinks() {
   if (process.env.KINO_SCREENSHOT)
     await page.screenshot({ path: work + '/../kino-preview.jpg', animations: 'disabled' })
   await btn('Cancel').click()
+  data.integrations.TMDB_TOKEN.set = true
+  const info = { title: 'Summer', year: 2026, episode: null, duration: 6600, issue: 'Several TMDB matches' }
+  data.review = [['example', 'Summer.2026.mp4', JSON.stringify(info), true]]
+  await page.goto(origin + '/#admin/review')
+  await btn('Identify').click()
+  await expect(modal).toHaveAccessibleName('Identify movie')
+  await expect(modal.locator('.match-results button')).toHaveCount(2)
+  await modal.getByRole('button', { name: /110 min/ }).click()
+  await expect(page.getByText('No files need review')).toBeVisible()
+  assert.equal(selected, 22)
   await page.goto(url)
   await page.unroute(origin + '/**')
   console.log('HTTPS invite and token copy, missing clipboard and denied writes passed')
@@ -462,6 +484,7 @@ try {
     assert((await (await asset(m, 'sub0.vtt')).text()).includes('My test subtitle'))
     assert((await (await asset(m, 'sheet1.jpg')).body()).length > 1000)
   }
+  assert.deepEqual(await request('admin', { action: 'matches', id: episode.id, title: episode.title }), [])
   await request('admin', { action: 'resolve', id: episode.id, title: 'The Island', year: 2020 })
   const assets = work + '/server/assets/' + episode.id
   unlinkSync(assets + '/sheet1.jpg')
