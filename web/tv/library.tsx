@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Play, RotateCcw, ArrowLeft, ArrowDownAZ, SlidersHorizontal, CircleMinus } from 'lucide-react'
 import { duration, episode, type Media } from '../src/api'
 import { cover, episodeName, type Title, type Series } from '../src/catalog'
@@ -7,48 +7,38 @@ import type { TVClient } from './client'
 
 export function Photo({ item, client }: { item: Title; client: TVClient }) {
   const ref = useRef<HTMLImageElement>(null)
+  const [src, setSrc] = useState<string>()
   const path = cover(item)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const image = ref.current
     if (!image || !path) return
-    // Release decoded artwork as it scrolls off a TV's limited memory.
-    let src = '',
-      generation = 0,
-      visible = false
-    const release = () => {
-      ++generation
-      image.removeAttribute('src')
-      if (src) URL.revokeObjectURL(src)
-      src = ''
+    let release: (() => void) | undefined
+    const attach = () => {
+      release ??= client.artwork.acquire(path, setSrc)
     }
+    const detach = () => {
+      setSrc(undefined)
+      release?.()
+      release = undefined
+    }
+    // A cached cover can be attached before the first paint. Cold requests
+    // wait for visibility, even when a library contains thousands of titles.
+    if (client.artwork.has(path)) attach()
     const observer = new IntersectionObserver(
       (entries) => {
-        const next = entries[entries.length - 1].isIntersecting
-        if (visible === next) return
-        visible = next
-        if (!visible) {
-          release()
-          return
-        }
-        const current = ++generation
-        client
-          .asset(path)
-          .then((blob) => {
-            if (current !== generation) return
-            src = URL.createObjectURL(blob)
-            image.src = src
-          })
-          .catch(() => {})
+        if (entries[entries.length - 1].isIntersecting) attach()
+        else detach()
       },
       { rootMargin: '500px' },
     )
     observer.observe(image)
     return () => {
+      observer.takeRecords()
       observer.disconnect()
-      release()
+      detach()
     }
   }, [client, path])
-  return <img alt="" ref={ref} />
+  return <img alt="" src={src} ref={ref} onError={() => setSrc(undefined)} />
 }
 
 type GridProps = { client: TVClient; items: Title[]; select: (m: Title) => void }

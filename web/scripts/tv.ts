@@ -25,7 +25,7 @@ await build({
   minify: true,
   jsx: 'automatic',
   outfile: out + '/app.js',
-  loader: { '.woff2': 'file' },
+  loader: { '.woff2': 'file', '.jpg': 'file' },
   legalComments: 'external',
   define: {
     'process.env.NODE_ENV': '"production"',

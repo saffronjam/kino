@@ -52,6 +52,8 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
   }, [])
   const host = useRef<HTMLDivElement>(null)
   const controls = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const wakeTimeline = useRef(false)
   const session = useRef<ReturnType<typeof begin>>(undefined)
   const wasPaused = useRef(false)
   const suspended = useRef(false)
@@ -141,7 +143,17 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
   const displayed = visible || paused || !!panel || seek !== undefined
   useLayoutEffect(() => {
     if (!displayed && !error) return
-    const root = controls.current
+    if (wakeTimeline.current) {
+      wakeTimeline.current = false
+      const timeline = controls.current?.querySelector<HTMLElement>('[data-remote]')
+      if (timeline) return timeline.focus()
+    }
+    if (!panel && !error && opener.current?.isConnected) {
+      opener.current.focus()
+      opener.current = null
+      return
+    }
+    const root = panel ? controls.current?.querySelector('aside') : controls.current
     const first =
       root?.querySelector<HTMLElement>('[aria-pressed=true],[data-start]') || root?.querySelector('button')
     first?.focus()
@@ -154,6 +166,11 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     pause(next)
     wake()
   }
+  function goBack() {
+    if (!panel) return back()
+    set('')
+    wake()
+  }
   useEffect(() =>
     platform.subscribe((key) => {
       if (key === 'stop') {
@@ -161,10 +178,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         return
       }
       if (key === 'back') {
-        if (panel) {
-          set('')
-          wake()
-        } else back()
+        goBack()
         return
       }
       const root = controls.current
@@ -173,13 +187,26 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         move(key, root)
         return
       }
+      if (!displayed) wakeTimeline.current = ['up', 'left', 'right', 'rewind', 'forward'].includes(key)
       wake()
       if (key === 'play' || key === 'pause' || key === 'toggle') {
         toggle(key === 'toggle' ? !paused : key === 'pause')
         return
       }
+      const returnButton = root.querySelector<HTMLElement>('.playback-back')
+      const timeline = root.querySelector<HTMLElement>('[data-remote]')
+      if (returnButton && document.activeElement === returnButton) {
+        if (key === 'select') goBack()
+        if (key === 'down') {
+          const target = root.querySelector<HTMLElement>('aside button') || timeline
+          target?.focus()
+        }
+        return
+      }
       if (panel) {
-        move(key, root)
+        const menu = root.querySelector('aside')
+        if (key === 'up' && document.activeElement === menu?.querySelector('button')) returnButton?.focus()
+        else if (menu) move(key, menu)
         return
       }
       const transport =
@@ -193,13 +220,20 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         session.current?.pause(true)
         skip((prev) => Math.max(0, Math.min(m.duration - 1, (prev ?? position) + delta)))
       } else if (key === 'select' && transport) toggle(!paused)
-      else if (key === 'up') root.querySelector<HTMLElement>('[data-remote]')?.focus()
-      else if (key === 'down') root.querySelector<HTMLElement>('[data-start]')?.focus()
+      else if (key === 'up') {
+        const target = document.activeElement === timeline ? returnButton : timeline
+        target?.focus()
+      } else if (key === 'down') root.querySelector<HTMLElement>('[data-start]')?.focus()
       else if (displayed) move(key, root)
     }),
   )
   const pos = seek ?? position,
     s = info?.plan.stream
+  const panels = [
+    { label: 'Subtitles', Icon: ClosedCaption, enabled: sub >= 0 && !subError },
+    { label: 'Quality', Icon: SlidersHorizontal },
+    { label: 'Info', Icon: Activity },
+  ]
   const chooser = (label: string, active: boolean, action: () => void) => (
     <button
       key={label}
@@ -246,64 +280,68 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
           </div>
         ) : (
           displayed && (
-            <div className="controls">
-              {panel ? (
-                <aside>
-                  {panel === 'Captions' ? (
-                    <>
-                      <h2>Subtitles</h2>
-                      {chooser('Off', sub === -1, () => choose(-1))}
-                      {m.subtitles.map((name, i) =>
-                        chooser(i + 1 + ' · ' + subtitleLabel(name), sub === i, () => choose(i)),
-                      )}
-                    </>
-                  ) : panel === 'Quality' ? (
-                    <>
-                      <h2>Playback quality</h2>
-                      {['Auto', ...(info?.plan.options || [])].map((q) =>
-                        chooser(labels[q] || q, q === info?.quality, () =>
-                          open({ ...request, position, quality: q }),
-                        ),
-                      )}
-                      {m.audio.length > 1 && (
-                        <>
-                          <h2>Audio</h2>
-                          {m.audio.map((track, i) =>
-                            chooser(i + 1 + ' · ' + audioLabel(track), request.audio === i, () =>
-                              open({ ...request, position, audio: i }),
-                            ),
-                          )}
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <h2>Playback info</h2>
-                      <p>
-                        {info?.engine} · {s?.mode}
-                      </p>
-                      <p>
-                        {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
-                      </p>
-                      {s?.worker && (
+            <>
+              <button className="playback-back" onClick={goBack}>
+                <ArrowLeft /> Back
+              </button>
+              <div className="controls">
+                {panel && (
+                  <aside aria-label={panel}>
+                    {panel === 'Subtitles' ? (
+                      <>
+                        <h2>Subtitles</h2>
+                        {chooser('Off', sub === -1, () => choose(-1))}
+                        {m.subtitles.map((name, i) =>
+                          chooser(i + 1 + ' · ' + subtitleLabel(name), sub === i, () => choose(i)),
+                        )}
+                      </>
+                    ) : panel === 'Quality' ? (
+                      <>
+                        <h2>Playback quality</h2>
+                        {['Auto', ...(info?.plan.options || [])].map((q) =>
+                          chooser(labels[q] || q, q === info?.quality, () =>
+                            open({ ...request, position, quality: q }),
+                          ),
+                        )}
+                        {m.audio.length > 1 && (
+                          <>
+                            <h2>Audio</h2>
+                            {m.audio.map((track, i) =>
+                              chooser(i + 1 + ' · ' + audioLabel(track), request.audio === i, () =>
+                                open({ ...request, position, audio: i }),
+                              ),
+                            )}
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <h2>Playback info</h2>
                         <p>
-                          {s.pipeline.encoder} · {s.speed.toFixed(1)}× · {Math.round(s.buffer)} s ahead
+                          {info?.engine} · {s?.mode}
                         </p>
-                      )}
-                      <button
-                        onClick={() => {
-                          set('')
-                          wake()
-                        }}
-                      >
-                        <ArrowLeft />
-                        Back
-                      </button>
-                    </>
-                  )}
-                </aside>
-              ) : (
-                <>
+                        <p>
+                          {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
+                        </p>
+                        {s?.worker && (
+                          <p>
+                            {s.pipeline.encoder} · {s.speed.toFixed(1)}× · {Math.round(s.buffer)} s ahead
+                          </p>
+                        )}
+                        <button
+                          onClick={() => {
+                            set('')
+                            wake()
+                          }}
+                        >
+                          <ArrowLeft />
+                          Back
+                        </button>
+                      </>
+                    )}
+                  </aside>
+                )}
+                <div className="transport">
                   <h2>
                     {m.title} {episode(m)}
                     {m.episode != null && ' · ' + episodeName(m)}
@@ -322,29 +360,31 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
                     <span style={{ width: (100 * pos) / m.duration + '%' }} />
                   </span>
                   <div className="tools">
-                    <button data-start onClick={() => toggle(!paused)}>
-                      {paused ? <Play /> : <Pause />}
-                      {paused ? 'Play' : 'Pause'}
+                    <button data-start aria-label={paused ? 'Play' : 'Pause'} onClick={() => toggle(!paused)}>
+                      {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
                     </button>
                     <small>
                       {clock(pos)} / {clock(m.duration)}
                     </small>
-                    <button onClick={() => set('Captions')}>
-                      <ClosedCaption />
-                      Subtitles
-                    </button>
-                    <button onClick={() => set('Quality')}>
-                      <SlidersHorizontal />
-                      Quality
-                    </button>
-                    <button onClick={() => set('Info')}>
-                      <Activity />
-                      Info
-                    </button>
+                    {panels.map(({ label, Icon, enabled }) => (
+                      <button
+                        key={label}
+                        aria-label={label}
+                        aria-expanded={panel === label}
+                        data-enabled={enabled}
+                        onClick={(event) => {
+                          opener.current = event.currentTarget
+                          set(panel === label ? '' : label)
+                          wake()
+                        }}
+                      >
+                        <Icon />
+                      </button>
+                    ))}
                   </div>
-                </>
-              )}
-            </div>
+                </div>
+              </div>
+            </>
           )
         )}
       </div>

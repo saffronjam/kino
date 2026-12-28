@@ -1,0 +1,280 @@
+.tv-prefs {
+  --field: #222226;
+  --line: #ffffff1a;
+}
+.tv-prefs .pref-title,
+.tv-prefs .pref-actions,
+.tv-prefs .preview-heading,
+.tv-prefs .switcher {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.tv-prefs .pref-title {
+  margin: -35px 0 26px;
+}
+.tv-prefs h1 {
+  margin: 0 auto 0 0;
+  font-size: 62px;
+  font-weight: 650;
+}
+.tv-prefs .avatar {
+  display: grid;
+  place-items: center;
+  height: 70px;
+  width: 70px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: #31291f;
+  border: 1px solid #ffc26155;
+  font-weight: 700;
+  font-size: 32px;
+}
+.pref-title > div {
+  max-width: 560px;
+}
+.pref-title strong,
+.pref-title small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-prefs small {
+  font-size: 22px;
+}
+.tv-prefs .pref-title button {
+  margin-left: 18px;
+  font-size: 23px;
+}
+.tv-prefs .pref-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44vw;
+  gap: 5vw;
+  min-height: 668px;
+}
+.tv-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 13px 26px;
+}
+.tv-prefs h2,
+.tv-prefs h3 {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+.tv-fields h2 {
+  grid-column: 1/-1;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  margin-top: 7px;
+}
+.tv-field > span {
+  display: block;
+  color: #cacacf;
+  font-size: 23px;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.tv-field button,
+.pref-picker button:not(.back) {
+  background: var(--field);
+  color: #f7f7f9;
+  width: 100%;
+  border: 1px solid var(--line);
+  font-size: 25px;
+  height: 55px;
+  justify-content: flex-start;
+  padding: 0 24px;
+}
+.tv-field button:focus,
+.pref-picker button:not(.back):focus {
+  background: #f5f5f8;
+  color: #17171a;
+}
+.tv-field button svg,
+.pref-picker button .selected {
+  margin-left: auto;
+  opacity: 0.75;
+}
+.tv-field:last-child {
+  grid-column: 1/-1;
+  display: grid;
+  align-items: center;
+  grid-template-columns: inherit;
+  gap: 26px;
+}
+.tv-field:last-child > span {
+  margin: 0;
+}
+.tv-prefs i {
+  display: block;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  border: 1px solid #9999;
+  flex: none;
+}
+.tv-field i.track,
+.tv-prefs .adjust i {
+  position: relative;
+  background: #ffffff40;
+  height: 7px;
+  border: none;
+  border-radius: 7px;
+  flex: auto;
+}
+.tv-field button:focus i,
+.tv-prefs .adjust:focus i {
+  background-color: #0002;
+}
+.tv-prefs i span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.tv-prefs button:focus i span {
+  background: #af6400;
+}
+.tv-prefs .preview-side {
+  margin: 0;
+}
+.tv-prefs .preview-heading {
+  justify-content: space-between;
+  height: 54px;
+  margin-bottom: 18px;
+}
+.tv-prefs .switcher {
+  border-radius: 100px;
+  background: #18181c;
+  border: 1px solid var(--line);
+  padding: 5px;
+  gap: 4px;
+}
+.tv-prefs .switcher button {
+  color: var(--muted);
+  font-size: 22px;
+  background: transparent;
+  flex: 1;
+  padding: 11px 20px;
+  gap: 10px;
+}
+.tv-prefs .switcher button[aria-pressed='true'] {
+  background: #36363c;
+  color: #fff;
+}
+.tv-prefs .switcher button:focus {
+  background: #eeeef2;
+  color: #151518;
+}
+.tv-prefs .preview-still {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  aspect-ratio: 16/9;
+}
+.tv-prefs .preview-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #35485a url('../src/assets/lake.jpg') center bottom / cover;
+  filter: brightness(0.5);
+  transition: filter 240ms ease;
+}
+.tv-prefs .preview-backdrop[data-bright='true'] {
+  filter: brightness(1.35) contrast(0.82);
+}
+.preview-still .captions {
+  font-size: 1.2vw;
+}
+.preview-still .captions.small {
+  font-size: 0.96vw;
+}
+.preview-still .captions.large {
+  font-size: 1.47vw;
+}
+.preview-still .captions.extra {
+  font-size: 1.77vw;
+}
+.tv-prefs .preview-examples {
+  margin: 18px 0 13px;
+}
+.tv-prefs .pref-actions {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+.tv-prefs .pref-actions button:first-child {
+  margin-right: auto;
+}
+.tv-prefs .pref-actions button:first-child:not(:focus) {
+  background: transparent;
+  color: var(--muted);
+}
+.tv-prefs .pref-actions .primary {
+  width: 325px;
+  color: #181209;
+  background: var(--accent);
+}
+.tv-prefs .pref-actions .primary:focus {
+  background: #ffe3b5;
+  transform: scale(1.05);
+}
+.tv-prefs .primary[data-status='failed'] {
+  background: #4d2627;
+  color: #ffb0a4;
+}
+.tv-prefs .spinner {
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
+}
+.tv-prefs[data-editing='true'] .pref-actions,
+.tv-prefs[data-editing='true'] .pref-title button {
+  visibility: hidden;
+}
+.tv-prefs[data-editing='true'] .switcher {
+  pointer-events: none;
+}
+.pref-picker {
+  animation: appear 180ms ease-out;
+}
+.pref-picker h2 {
+  margin: 20px 0;
+  font-size: 42px;
+}
+.pref-picker button {
+  margin-bottom: 12px;
+}
+.pref-picker button[aria-pressed='true']:not(:focus) {
+  color: var(--accent);
+}
+.pref-picker button.primary {
+  margin-top: 25px;
+  width: auto;
+}
+.pref-picker .swatches {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 10px;
+  margin-bottom: 22px;
+}
+.pref-picker .swatches button {
+  font-size: 22px;
+  padding: 0 16px;
+  gap: 10px;
+}
+.pref-picker .adjust b {
+  width: 70px;
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pref-picker {
+    animation: none;
+  }
+}

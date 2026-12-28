@@ -39,6 +39,7 @@ fn limit(events: &mut VecDeque<i64>, max: usize) -> Result<()> {
 pub fn routes(app: &App) -> Router<App> {
     viewer_routes()
         .route("/profile", get(profile))
+        .route("/preferences", post(preferences))
         .route("/logout", post(logout))
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -226,8 +227,52 @@ async fn profile(
     .fetch_one(&a.db)
     .await?;
     Ok(Json(
-        json!({"name":viewer.user.name,"device":device,"prefs":serde_json::from_str::<Value>(&prefs)?,"version":1}),
+        json!({"name":viewer.user.name,"device":device,"prefs":serde_json::from_str::<Value>(&prefs)?,"version":1,"canSavePreferences":true}),
     ))
+}
+
+// This grant permits playback settings only. Account management, including
+// the choice of user, stays outside the paired-device API.
+async fn preferences(
+    State(a): State<App>,
+    Extension(viewer): Extension<auth::Viewer>,
+    Json(settings): Json<Value>,
+) -> Result<Json<Value>> {
+    let valid = settings.as_object().is_some_and(|fields| {
+        !fields.is_empty()
+            && fields.iter().all(|(key, value)| {
+                let text = value.as_str().unwrap_or_default();
+                match key.as_str() {
+                    "quality" => matches!(
+                        text,
+                        "Auto" | "Original" | "2160p" | "1080p" | "720p" | "480p"
+                    ),
+                    "subtitles" => matches!(text, "Off" | "English" | "Swedish"),
+                    "font" => matches!(text, "Sans serif" | "Serif" | "Monospace"),
+                    "size" => matches!(text, "Small" | "Medium" | "Large" | "Extra large"),
+                    "weight" => matches!(text, "Regular" | "Medium" | "Bold"),
+                    "edge" => matches!(text, "None" | "Shadow" | "Outline"),
+                    "overlap" => {
+                        matches!(text, "Stack both" | "Trim brief overlaps" | "Newest only")
+                    }
+                    "color" | "background" => {
+                        text.len() == 7
+                            && text.starts_with('#')
+                            && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                    }
+                    "position" => matches!(value.as_u64(), Some(5..=40)),
+                    "opacity" => matches!(value.as_u64(), Some(0..=100)),
+                    _ => false,
+                }
+            })
+    });
+    require(valid, "Invalid playback preferences")?;
+    sqlx::query("UPDATE users SET prefs=json_patch(prefs,?) WHERE id=?")
+        .bind(settings.to_string())
+        .bind(viewer.user.id)
+        .execute(&a.db)
+        .await?;
+    Ok(Json(json!({})))
 }
 
 async fn logout(

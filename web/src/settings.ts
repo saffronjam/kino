@@ -23,6 +23,26 @@ export function useSetting<T>(key: string, fallback: T, normalize?: (value: T) =
 }
 
 export const qualities = ['Auto', 'Original', '2160p', '1080p', '720p', '480p']
+export const preferenceChoices = {
+  quality: qualities,
+  subtitles: ['Off', 'English', 'Swedish'],
+  font: ['Sans serif', 'Serif', 'Monospace'],
+  size: ['Small', 'Medium', 'Large', 'Extra large'],
+  weight: ['Regular', 'Medium', 'Bold'],
+  edge: ['None', 'Shadow', 'Outline'],
+  overlap: ['Stack both', 'Trim brief overlaps', 'Newest only'],
+}
+export const colorPresets = {
+  White: '#ffffff',
+  Silver: '#c4c8d1',
+  Black: '#000000',
+  Gold: '#ffc261',
+  Coral: '#ff8984',
+  Mint: '#78dbb0',
+  Sky: '#88caff',
+  Lavender: '#c0aaff',
+}
+
 export const defaultPreferences = {
   subtitles: 'Swedish',
   quality: qualities[0],

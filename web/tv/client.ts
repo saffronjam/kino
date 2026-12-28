@@ -1,11 +1,20 @@
+import { Artwork } from './artwork'
 import type { Platform } from './platforms/platform'
 import type { Preferences } from '../src/settings'
 
 type Tokens = { access: string; refresh: string; expires: number; version: number }
 export type Pairing = { device: string; code: string; interval: number; expires: number; version: number }
-export type Profile = { name: string; device: string; prefs: Partial<Preferences>; version: number }
+export type Profile = {
+  name: string
+  device: string
+  prefs: Partial<Preferences>
+  version: number
+  canSavePreferences?: boolean
+  localPreferences?: boolean
+}
 
 export class TVClient {
+  readonly artwork = new Artwork((path) => this.asset(path))
   private access = ''
   private expiry = 0
   private rotating?: Promise<void>
@@ -27,7 +36,9 @@ export class TVClient {
     this.expiry = Date.now() + 1000 * (tokens.expires - 30)
   }
   private clear() {
+    this.artwork.clear()
     this.storage.removeItem(this.key)
+    this.storage.removeItem(this.key + '.prefs')
     this.access = ''
     this.expiry = 0
     this.signedOut()
@@ -70,6 +81,7 @@ export class TVClient {
       await this.request('pair/poll', { device }),
     )
     if ('access' in data) {
+      this.storage.removeItem(this.key + '.prefs')
       this.save(data)
       return 'approved'
     }
@@ -106,6 +118,29 @@ export class TVClient {
   }
   async api<T>(path: string, body?: unknown) {
     return this.result<T>(await this.authorized(path, body))
+  }
+  async profile() {
+    const profile = await this.api<Profile>('profile')
+    // Older servers only expose a read-only profile. Keep the paired TV's
+    // settings until the viewer explicitly saves them to an upgraded server.
+    const local = this.storage.getItem(this.key + '.prefs')
+    if (local) {
+      try {
+        const { name, prefs } = JSON.parse(local)
+        if (profile.name === name) return { ...profile, prefs, localPreferences: true }
+      } catch {
+        this.storage.removeItem(this.key + '.prefs')
+      }
+    }
+    return profile
+  }
+  async savePreferences(profile: Profile, prefs: Preferences) {
+    if (profile.canSavePreferences) {
+      await this.api('preferences', prefs)
+      this.storage.removeItem(this.key + '.prefs')
+    } else {
+      this.storage.setItem(this.key + '.prefs', JSON.stringify({ name: profile.name, prefs }))
+    }
   }
   async asset(path: string) {
     const r = await this.authorized(path.replace(/^\/api\//, ''))

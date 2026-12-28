@@ -171,7 +171,7 @@ if (mode === 'screenshot') {
   const headers = {
     'Cache-Control': 'no-store',
     'Content-Security-Policy':
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   }
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -180,6 +180,15 @@ if (mode === 'screenshot') {
     async fetch(request) {
       const url = new URL(request.url)
       if (request.headers.get('host') !== new URL(local).host) return new Response(null, { status: 403 })
+      if (request.method === 'GET' && url.pathname === '/dm-sans.woff2')
+        return new Response(
+          Bun.file(
+            join(
+              import.meta.dir,
+              '../node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2',
+            ),
+          ),
+        )
       if (request.method === 'GET' && url.pathname === '/')
         return new Response(html, {
           headers: {

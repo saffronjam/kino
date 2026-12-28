@@ -9,6 +9,10 @@ import type { Media } from '../src/api'
 export async function checkTV(viewer: Page, origin: string, movie: Media) {
   const browser = viewer.context().browser()!
   const tv = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
+  const covers: string[] = []
+  tv.on('request', (req) => {
+    if (req.url().endsWith('/cover.jpg')) covers.push(req.url())
+  })
   const errors: string[] = []
   tv.on('pageerror', (e) => errors.push(e.message))
   const api = origin + '/api/'
@@ -35,6 +39,16 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     assert.equal((await viewer.request.get(api + 'tv/profile')).status(), 401)
     assert.equal((await post('account', {}, access)).status(), 401)
     assert.equal((await post('admin', {}, access)).status(), 401)
+    assert.equal((await post('tv/preferences', { opacity: 60 })).status(), 401)
+    for (const invalid of [
+      { admin: true },
+      { name: 'other' },
+      { size: 42 },
+      { color: '#abc' },
+      { opacity: 101 },
+      { position: 4 },
+    ])
+      assert.equal((await post('tv/preferences', invalid, access)).status(), 400)
     const rotations = await Promise.all([post('tv/refresh', { refresh }), post('tv/refresh', { refresh })])
     assert.deepEqual(rotations.map((r) => r.status()).sort(), [200, 401])
     assert.equal((await post('tv/logout', {}, access)).status(), 401)
@@ -94,10 +108,62 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(current).toBeFocused()
     await key('ArrowRight')
     await expect(current).toHaveText('Movies')
-    await expect(tv.locator('.tile').first()).toContainText('Summer')
+    await expect(current).toHaveCSS('outline-style', 'none')
+    await expect(current).toHaveCSS('color', 'rgb(255, 255, 255)')
+    const movieTile = tv.locator('.tile').first()
+    await expect(movieTile).toContainText('Summer')
+    const art = movieTile.locator('img')
+    await expect(art).toHaveAttribute('src', /^blob:/)
+    const url = await art.getAttribute('src')
+    const requestsBefore = covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length
     await key('ArrowRight')
     await expect(current).toHaveText('Series')
     await expect(tv.locator('.tile').first()).toContainText('Island')
+    await key('ArrowRight')
+    await expect(current).toHaveAccessibleName('Search')
+    await expect(current).toHaveText('')
+    await expect(current).toHaveCSS('color', 'rgb(255, 194, 97)')
+    await key('ArrowRight')
+    await expect(current).toHaveAccessibleName('Account')
+    await expect(current).toHaveText('')
+    await expect(tv.getByRole('heading', { name: 'Preferences' })).toBeVisible()
+    await expect(tv.locator('[data-pref]')).toHaveCount(11)
+    assert(await tv.evaluate(() => document.documentElement.scrollHeight === innerHeight))
+    await key('ArrowDown', 'Enter', 'ArrowDown')
+    await expect(tv.locator('.pref-picker :focus')).toHaveText('Original')
+    await key('Escape')
+    const preference = (field: string) => tv.locator('[data-pref="' + field + '"]')
+    await expect(preference('quality')).toBeFocused()
+    await expect(preference('quality')).toHaveText('Auto')
+    await key('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowRight')
+    await expect(tv.getByRole('slider', { name: 'Background opacity' })).toHaveAttribute(
+      'aria-valuenow',
+      '61',
+    )
+    await key('Enter')
+    await expect(preference('opacity')).toBeFocused()
+    await key('ArrowUp', 'Enter')
+    await tv.getByRole('button', { name: 'Gold' }).click()
+    await expect(tv.locator('.captions')).toHaveCSS('color', 'rgb(255, 194, 97)')
+    await key('ArrowDown', 'ArrowDown', 'ArrowLeft')
+    await expect(tv.getByRole('slider', { name: 'Red' })).toHaveAttribute('aria-valuenow', '254')
+    await key('Escape')
+    await expect(preference('color')).toBeFocused()
+    await tv.getByRole('button', { name: 'Bright' }).click()
+    await expect(tv.locator('.preview-backdrop')).toHaveAttribute('data-bright', 'true')
+    await tv.getByRole('button', { name: 'Save preferences' }).click()
+    await expect(tv.locator('.pref-actions .primary')).toHaveText('Saved')
+    const { account } = await (await viewer.request.get(api + 'session')).json()
+    assert.equal(account.prefs.opacity, 61)
+    await tv.locator('nav [aria-label=Search]').click()
+    await key('ArrowRight')
+    await expect(preference('opacity')).toHaveText('61%')
+    await key('ArrowLeft', 'ArrowLeft', 'ArrowLeft')
+    console.log('TV preference preview, cancel, account sync and persistence passed')
+    await expect(current).toHaveText('Movies')
+    await expect(art).toHaveAttribute('src', url!)
+    assert.equal(covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length, requestsBefore)
+    await key('ArrowRight')
     await key('ArrowDown', 'Enter')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
     await key('Enter')
@@ -112,6 +178,14 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(current).toHaveText('Movies')
     await key('ArrowDown', 'Enter')
     await expect(tv.locator('.details [data-start]')).toBeFocused()
+    await expect(tv.locator('.details [data-start]')).toHaveCSS('outline-style', 'none')
+    assert.deepEqual(await tv.locator('.details > img').boundingBox(), {
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+    })
+    await expect(tv.locator('header')).toHaveCount(0)
     await key('Enter')
     const video = tv.locator('video')
     await expect
@@ -119,8 +193,25 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
       .toBe(true)
     await key('Space')
     await expect(video).toHaveJSProperty('paused', true)
+    const transport = tv.locator('.transport button')
+    await expect(transport).toHaveText(['', '', '', ''])
+    assert.deepEqual(await transport.evaluateAll((nodes) => nodes.map((b) => b.ariaLabel)), [
+      'Play',
+      'Subtitles',
+      'Quality',
+      'Info',
+    ])
+    await key('ArrowUp')
+    const seek = tv.getByRole('slider', { name: 'Seek' })
+    await expect(seek).toBeFocused()
+    await expect(seek).toHaveCSS('outline-style', 'none')
+    await key('ArrowUp')
+    await expect(tv.locator('.playback-back')).toBeFocused()
+    await expect(tv.locator('.playback-back')).toHaveText('Back')
+    await key('ArrowDown')
+    await expect(seek).toBeFocused()
     const from = await video.evaluate((v: HTMLVideoElement) => v.currentTime)
-    await key('ArrowUp', 'ArrowRight')
+    await key('ArrowRight')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(from + 10, 0)
     await expect(video).toHaveJSProperty('paused', true)
     await expect(tv.locator('.spinner')).toHaveCount(0)
@@ -128,6 +219,11 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(from, 0)
     await key('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter')
     await expect(tv.getByText('Playback quality')).toBeVisible()
+    const quality = tv.getByRole('button', { name: 'Quality', exact: true })
+    await expect(quality).toHaveAttribute('aria-expanded', 'true')
+    await key('Escape')
+    await expect(quality).toBeFocused()
+    await key('Enter')
     await tv.getByText('480p · 1.5 Mbps').click()
     await expect
       .poll(() => video.evaluate((v: HTMLVideoElement) => v.videoHeight), { timeout: 15000 })
@@ -135,6 +231,15 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(video).toHaveJSProperty('paused', true)
     await key('Space')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3)
+    await key('ArrowUp', 'ArrowUp', 'Enter')
+    await expect(tv.locator('.details [data-start]')).toBeFocused()
+    await key('Enter')
+    await expect(tv.locator('.player')).toBeVisible()
+    await expect(tv.locator('.playback-back')).toBeHidden({ timeout: 8000 })
+    await key('ArrowUp')
+    await expect(seek).toBeFocused()
+    await key('ArrowUp')
+    await expect(tv.locator('.playback-back')).toBeFocused()
     await viewer.goto(origin + '/#account')
     const deviceRow = viewer.locator('.line').filter({ hasText: 'Samsung TV' })
     await deviceRow.getByRole('button', { name: 'Rename' }).click()
@@ -145,6 +250,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await viewer.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click()
     await expect(renamed).toHaveCount(0)
     await expect(display).toBeVisible({ timeout: 10000 })
+    await checkRemote(tv)
     assert.deepEqual(errors, [])
     console.log(
       'TV QR approval page, saved pairing, remote navigation, playback, quality and disconnect passed',
@@ -152,4 +258,36 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
   } finally {
     await tv.close()
   }
+}
+
+// Exercise the developer remote without connecting to a physical TV.
+async function checkRemote(page: Page) {
+  const keys: string[] = []
+  const origin = 'http://remote.test'
+  await page.route(origin + '/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/') return route.fulfill({ path: resolve('web/scripts/tv-remote.html') })
+    if (path === '/frame') return route.fulfill({ path: resolve('web/src/assets/lake.jpg') })
+    if (path === '/key') keys.push(route.request().postData()!)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto(origin)
+  await expect(page.locator('output')).toHaveText('Live')
+  const commands = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'MediaPlayPause']
+  for (const name of commands) {
+    const button = page.locator('[data-key="' + name + '"]')
+    await button.click()
+    await expect(button).toHaveAttribute('data-lit', '')
+  }
+  for (const name of commands) await page.keyboard.press(name === 'MediaPlayPause' ? 'Space' : name)
+  await expect.poll(() => keys).toEqual([...commands, ...commands])
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 840 })
+    const screen = (await page.locator('#screen').boundingBox())!
+    const pad = (await page.locator('.pad').boundingBox())!
+    assert(Math.abs(screen.width / screen.height - 16 / 9) < 0.02)
+    assert(width > 1000 ? pad.x > screen.x + screen.width : pad.y > screen.y + screen.height)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+  }
+  console.log('Virtual remote clicks, keys, feedback and responsive layout passed')
 }

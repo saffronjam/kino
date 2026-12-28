@@ -4,7 +4,7 @@ import { useModalDialog } from './dialog'
 import { Dropdown } from './dropdown'
 import { CaptionPreview } from './captions'
 import { ColorPicker } from './color-picker'
-import { defaultPreferences, qualities, type Preferences } from './settings'
+import { defaultPreferences, preferenceChoices, type Preferences } from './settings'
 export function PreferenceDialog({
   value,
   cover,
@@ -18,14 +18,14 @@ export function PreferenceDialog({
 }) {
   const dialog = useModalDialog()
   const [draft, set] = useState(value)
-  function pick(key: keyof Preferences, label: string, options: string[]) {
+  function pick(key: keyof typeof preferenceChoices, label: string) {
     return (
       <div className="pref-field">
         {label}
         <Dropdown
           label={label}
           value={String(draft[key])}
-          options={options}
+          options={preferenceChoices[key]}
           onChange={(v) => set({ ...draft, [key]: v })}
         />
       </div>
@@ -67,15 +67,15 @@ export function PreferenceDialog({
         <div className="pref-layout">
           <div className="pref-form">
             <div className="pref-grid">
-              {pick('quality', 'Playback quality', qualities)}
-              {pick('subtitles', 'Preferred subtitles', ['Off', 'English', 'Swedish'])}
+              {pick('quality', 'Playback quality')}
+              {pick('subtitles', 'Preferred subtitles')}
             </div>
             <h3>Subtitle appearance</h3>
             <div className="pref-grid">
-              {pick('font', 'Font', ['Sans serif', 'Serif', 'Monospace'])}
-              {pick('size', 'Size', ['Small', 'Medium', 'Large', 'Extra large'])}
-              {pick('weight', 'Weight', ['Regular', 'Medium', 'Bold'])}
-              {pick('edge', 'Text effect', ['None', 'Shadow', 'Outline'])}
+              {pick('font', 'Font')}
+              {pick('size', 'Size')}
+              {pick('weight', 'Weight')}
+              {pick('edge', 'Text effect')}
               <ColorPicker
                 label="Text color"
                 value={draft.color}
@@ -89,9 +89,7 @@ export function PreferenceDialog({
             </div>
             {slider('opacity', 'Background opacity', 0, 100)}
             {slider('position', 'Bottom offset', 5, 40)}
-            <div className="overlap-picker">
-              {pick('overlap', 'Overlapping subtitles', ['Stack both', 'Trim brief overlaps', 'Newest only'])}
-            </div>
+            <div className="overlap-picker">{pick('overlap', 'Overlapping subtitles')}</div>
           </div>
           <CaptionPreview cover={cover} prefs={draft} />
         </div>

@@ -1,18 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { HexColorPicker } from 'react-colorful'
+import { colorPresets as presets } from './settings'
 import './color-picker.css'
-
-const presets = {
-  White: '#ffffff',
-  Silver: '#c4c8d1',
-  Black: '#000000',
-  Gold: '#ffc261',
-  Coral: '#ff8984',
-  Mint: '#78dbb0',
-  Sky: '#88caff',
-  Lavender: '#c0aaff',
-}
 
 type Props = { label: string; value: string; onChange: (value: string) => void }
 

@@ -75,22 +75,23 @@ input {
     550 26px/1.18 DM,
     sans-serif;
   transition:
-    background 0.15s,
-    outline 0.15s;
-  outline: 4px solid transparent;
-  outline-offset: 5px;
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms ease;
+  outline: none;
 }
 button svg {
   width: 1.1em;
   height: 1.1em;
   flex: none;
 }
-button:focus,
-input:focus {
-  outline-color: var(--accent);
-  background: #363639;
+button:focus {
+  color: #141416;
+  background-color: #f4f4f6;
 }
-.primary,
+input:focus {
+  background: #49494f;
+}
 .primary:focus,
 .check {
   background: var(--accent);
@@ -166,21 +167,67 @@ nav {
   flex: 1;
 }
 nav button,
+nav button:focus,
 .back {
-  background: none;
+  background: transparent;
   color: var(--muted);
 }
-.controls small {
+.sections {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 154px);
   margin-right: auto;
 }
-nav button:nth-last-child(3) {
-  margin-right: auto;
+.sections::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 33.333333%;
+  border-radius: 100px;
+  background: #303034;
+  pointer-events: none;
+  transition:
+    transform 210ms cubic-bezier(0.22, 0.85, 0.24, 1),
+    background-color 130ms ease,
+    opacity 130ms ease;
 }
-
-nav button[aria-current],
-.back:focus,
-button[aria-pressed='true'] {
+.sections:focus-within::before {
+  background: #606065;
+}
+.sections[data-current='Movies']::before {
+  transform: translateX(100%);
+}
+.sections[data-current='Series']::before,
+.sections[data-current='Search']::before,
+.sections[data-current='Account']::before {
+  transform: translateX(200%);
+}
+.sections[data-current='Search']::before,
+.sections[data-current='Account']::before {
+  opacity: 0;
+}
+.sections button {
+  position: relative;
+}
+.sections button[aria-current],
+.sections button:focus {
+  color: white;
+}
+nav > button {
+  width: 66px;
+  height: 66px;
+  padding: 0;
+}
+nav > button svg {
+  width: 35px;
+  height: 35px;
+}
+nav > button[aria-current],
+nav > button:focus {
   color: var(--accent);
+}
+nav > button:focus {
+  transform: scale(1.2);
 }
 section,
 .tiles {
@@ -208,6 +255,13 @@ input {
   border-radius: 22px;
   overflow: hidden;
   padding: 0;
+  transition:
+    opacity 160ms ease,
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 140ms ease;
+}
+.tiles:focus-within button:not(:focus) {
+  opacity: 0.63;
 }
 .tile,
 .still {
@@ -237,6 +291,21 @@ img:not([src]) {
   flex-direction: column;
   padding: 50px 27px 28px;
   background: linear-gradient(transparent 8%, #07070b40 40%, #07070bfa);
+  transition: background-color 150ms ease;
+}
+.tile:focus,
+.episodes button:focus {
+  transform: scale(1.035);
+  z-index: 1;
+}
+.tile:focus {
+  color: white;
+  background-color: #49494f;
+}
+.tile:focus .play-mark {
+  color: #151518;
+  background: white;
+  border-color: transparent;
 }
 .tile strong,
 .episodes strong {
@@ -298,6 +367,12 @@ h2 small {
   border-radius: 20px;
   padding-bottom: 10px;
 }
+.episodes button:focus {
+  background: #e8e8ec;
+}
+.episodes button:focus small {
+  color: #494950;
+}
 .still {
   position: relative;
   border-radius: 18px;
@@ -338,8 +413,14 @@ h2 small {
   height: 100%;
   background: var(--accent);
 }
+.library.hero {
+  padding: 0;
+}
 .details {
-  min-height: 90vh;
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  padding: 5vh 5vw;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -347,6 +428,14 @@ h2 small {
 .details > img {
   z-index: -2;
   object-position: center;
+}
+.details > img[src] {
+  animation: reveal-art 320ms ease-out;
+}
+@keyframes reveal-art {
+  from {
+    opacity: 0;
+  }
 }
 .details:before {
   content: '';
@@ -359,6 +448,7 @@ h2 small {
 }
 .details > div {
   max-width: 65vw;
+  animation: appear 270ms cubic-bezier(0.22, 0.75, 0.22, 1);
 }
 .details p {
   color: #eee;
@@ -376,7 +466,7 @@ h2 small {
   top: 5vh;
   left: 5vw;
 }
-.view {
+.library:not(.hero) .view.nested {
   animation: appear 0.24s ease;
 }
 @keyframes appear {
@@ -397,6 +487,16 @@ h2 small {
 .error {
   background: #101012;
 }
+.playback-back {
+  position: absolute;
+  top: 5vh;
+  left: 5vw;
+  background-color: #0c0c0f66;
+  text-shadow: 0 1px 5px #000b;
+}
+.playback-back:focus {
+  text-shadow: none;
+}
 .controls {
   position: absolute;
   bottom: 0;
@@ -407,18 +507,73 @@ h2 small {
   animation: appear 0.18s ease;
 }
 .controls .tools {
-  margin: 32px 0 0;
+  margin: 26px -14px 0;
+  gap: 18px;
 }
 .controls small {
   font-variant-numeric: tabular-nums;
+  margin-right: auto;
+  color: #eeeeef;
+}
+.transport button {
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  background: transparent;
+  color: #d3d3d7;
+  filter: drop-shadow(0 2px 6px #000b);
+}
+.transport button svg {
+  width: 36px;
+  height: 36px;
+}
+.transport button[data-enabled='true'] {
+  color: var(--accent);
+}
+.transport button:focus,
+.transport button[aria-expanded='true'] {
+  color: #ffcd7d;
+  transform: scale(1.24);
+}
+.controls .progress {
+  position: relative;
+  overflow: visible;
+  border-radius: 6px;
+  outline: none;
+  transition: background-color 140ms ease;
+}
+.controls .progress span {
+  position: relative;
+  border-radius: inherit;
+}
+.controls .progress span::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(50%, -50%) scale(0);
+  transition: transform 160ms ease;
+}
+.controls .progress:focus {
+  background: #ffffffa6;
+}
+.controls .progress:focus span::after {
+  transform: translate(50%, -50%) scale(1);
 }
 .controls aside {
-  margin-left: auto;
+  position: absolute;
+  bottom: calc(6vh + 178px);
+  right: 5vw;
+  z-index: 1;
   background: #18181b;
   padding: 36px;
   border-radius: 26px;
   width: 565px;
-  max-height: 70vh;
+  max-height: calc(90vh - 178px);
   overflow: auto;
   scroll-padding: 20px;
 }
@@ -427,6 +582,9 @@ h2 small {
   width: 100%;
   justify-content: space-between;
   margin: 16px 0;
+}
+.controls aside button[aria-pressed='true']:not(:focus) {
+  color: var(--accent);
 }
 .captions {
   position: absolute;
@@ -441,6 +599,9 @@ h2 small {
 }
 .captions.large {
   font-size: 64px;
+}
+.captions.extra {
+  font-size: 77px;
 }
 .captions span {
   display: table;
@@ -461,34 +622,16 @@ h2 small {
     transform: rotate(360deg);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .view,
-  .controls {
-    animation: none;
-  }
-  * {
-    transition: none;
-  }
-}
-
-.controls .progress:focus {
-  outline: 3px solid var(--accent);
-  outline-offset: 7px;
-  border-radius: 12px;
-}
-
 .tv-retry {
   display: flex;
   width: 310px;
   height: 68px;
   transition:
     background-color 0.22s,
-    outline-color 0.22s,
     color 0.22s;
 }
 .tv-retry[data-error='true'] {
   background: #4d2627;
-  outline-color: #ff8f80;
   color: #ffb0a4;
 }
 .retry-icon,
@@ -514,7 +657,16 @@ h2 small {
   animation: spin 1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
+  .library:not(.hero) .view.nested,
+  .details > img[src],
+  .details > div,
+  .controls,
   .tv-retry[aria-busy='true'] svg:first-child {
     animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
   }
 }

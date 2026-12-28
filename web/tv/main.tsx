@@ -5,6 +5,7 @@ import { Brand } from '../src/brand'
 import { message, type Media } from '../src/api'
 import { titles, type Title } from '../src/catalog'
 import { defaultPreferences } from '../src/settings'
+import { Account, handlePicker } from './preferences'
 import { TVClient, type Profile } from './client'
 import { Gallery, Browse, Details, Episodes } from './library'
 import { RetryButton } from './retry'
@@ -18,7 +19,9 @@ import './tv.css'
 declare const KINO_ORIGIN: string
 declare const KINO_SAMSUNG: boolean
 const platform = KINO_SAMSUNG ? samsung(window as unknown as SamsungWindow) : browser
-const nav = ['Home', 'Movies', 'Series', 'Search', 'Account'] as const
+const sections = ['Home', 'Movies', 'Series'] as const
+const utilities = ['Search', 'Account'] as const
+const nav = [...sections, ...utilities] as const
 type Section = (typeof nav)[number]
 type Entry = { page: Section | 'Details' | 'Episodes' | 'Confirm'; id?: string; focus?: string }
 function App() {
@@ -50,7 +53,7 @@ function Library({ client }: { client: TVClient }) {
     const n = ++generation.current
     try {
       const [profile, library] = await Promise.all([
-        client.api<Profile>('profile'),
+        client.profile(),
         client.api<{ items: Media[] }>('library'),
       ])
       if (profile.version !== 1) throw Error('Update Kino TV to connect to this server.')
@@ -109,13 +112,14 @@ function Library({ client }: { client: TVClient }) {
   useEffect(() => {
     if (playing) return
     return platform.subscribe((key) => {
+      if (current.page === 'Account' && handlePicker(key)) return
       const header = document.activeElement?.closest('nav')
       if (header && (key === 'left' || key === 'right')) {
         const index = nav.findIndex((page) => page === section)
         const page = nav[index + (key === 'right' ? 1 : -1)]
         if (page) setHistory([{ page }])
       } else if (header && (key === 'down' || key === 'select')) {
-        document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-id="disconnect"]')?.focus()
+        document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-pref="quality"]')?.focus()
       } else if (key === 'back') back()
       else if (key === 'play' || key === 'toggle') {
         const focused = document.activeElement as HTMLElement
@@ -169,40 +173,40 @@ function Library({ client }: { client: TVClient }) {
       />
     )
   return (
-    <main className="library">
+    <main className={current.page === 'Details' && selected ? 'library hero' : 'library'}>
       {history.length === 1 && (
         <header>
           <Brand />
-          <nav>
-            {nav.map((page) => (
+          <nav aria-label="Library">
+            <div className="sections" data-current={section}>
+              {sections.map((page) => (
+                <button
+                  key={page}
+                  aria-current={page === section ? 'page' : undefined}
+                  onClick={() => setHistory([{ page }])}
+                >
+                  {page}
+                </button>
+              ))}
+            </div>
+            {utilities.map((page) => (
               <button
                 key={page}
+                aria-label={page}
                 aria-current={page === section ? 'page' : undefined}
                 onClick={() => {
                   if (page === 'Search') search('')
                   setHistory([{ page }])
                 }}
               >
-                {page === 'Account' ? (
-                  <>
-                    <UserRound />
-                    {profile.name}
-                  </>
-                ) : page === 'Search' ? (
-                  <>
-                    <Search />
-                    Search
-                  </>
-                ) : (
-                  page
-                )}
+                {page === 'Account' ? <UserRound /> : <Search />}
               </button>
             ))}
           </nav>
         </header>
       )}
       {error && <p role="alert">{error}</p>}
-      <div key={current.page} className="view">
+      <div key={current.page} className={history.length > 1 ? 'view nested' : 'view'}>
         {current.page === 'Home' ? (
           <>
             <Gallery {...common} items={watching} watching title="Continue watching" />
@@ -225,21 +229,27 @@ function Library({ client }: { client: TVClient }) {
             {!results.length && <p>No titles found</p>}
           </>
         ) : current.page === 'Account' ? (
-          <>
-            <h1>{profile.name}</h1>
-            <p>
-              {profile.device} · {new URL(client.origin).host}
-            </p>
-            <p>
-              Playback quality · {prefs.quality}
-              <br />
-              Subtitles · {prefs.subtitles}
-            </p>
-            <button data-id="disconnect" onClick={() => push({ page: 'Confirm' })}>
-              <LogOut />
-              Disconnect TV
-            </button>
-          </>
+          <Account
+            profile={profile}
+            host={new URL(client.origin).host}
+            prefs={prefs}
+            disconnect={() => push({ page: 'Confirm' })}
+            save={async (next) => {
+              await client.savePreferences(profile, next)
+              invalidate()
+              load(
+                (previous) =>
+                  previous && {
+                    ...previous,
+                    profile: {
+                      ...previous.profile,
+                      prefs: next,
+                      localPreferences: !profile.canSavePreferences,
+                    },
+                  },
+              )
+            }}
+          />
         ) : current.page === 'Confirm' ? (
           <div className="center">
             <h2>Disconnect this TV?</h2>

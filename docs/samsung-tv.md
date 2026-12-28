@@ -26,6 +26,12 @@ Scan the QR code with your phone or open **Account → Connect a TV** in Kino. S
 
 The TV shares your library, playback history and subtitle preferences. It has viewer access even when an administrator pairs it. Use **Account → Connected TVs** in the browser to rename a TV or disconnect it and stop playback. You can also disconnect from the TV’s account page.
 
+## Preferences
+
+Select the person icon, then press Down. Choose playback quality, preferred subtitles or any subtitle appearance setting with OK. The preview shows the selected style on a dark or bright scene. Use Left and Right on sliders, including the red, green and blue controls for custom colors. OK applies a choice to the preview and Back cancels the current edit.
+
+**Save preferences** saves to the paired viewer’s profile. On servers that only support reading preferences, including v0.0.4, **Save on this TV** keeps changes on the TV until you disconnect. After upgrading the server, choose **Save preferences** to share those changes with the viewer’s other devices.
+
 ## Remote controls
 
 | Control | Action |
@@ -35,6 +41,7 @@ The TV shares your library, playback history and subtitle preferences. It has vi
 | Arrows, then OK | Focus a tile and open it |
 | Play/Pause | Play a focused movie or episode, then pause or resume |
 | Up during playback | Focus the timeline |
+| Up from the timeline, then OK | Select the on-screen Back button and leave playback |
 | Left / Right on the timeline or with controls hidden | Skip ten seconds. Repeated presses combine into a single seek |
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
 | Back | Close the open menu, leave playback or go back a page. Back at Home exits Kino |
@@ -47,7 +54,7 @@ With Developer Mode enabled, run this from the computer registered on the TV
 just tv-remote --host 192.168.1.11
 ```
 
-Open [the local remote](http://127.0.0.1:3974) on that computer. Click the picture to operate the actual app, or use the arrow keys, Enter, Escape and Space. **Save screenshot** downloads the displayed frame. The view refreshes a few times a second and only covers Kino. Samsung menus and native video may be absent.
+Open [the local remote](http://127.0.0.1:3974) on that computer. Use the directional pad, Enter, Back and Play/Pause to operate Kino. You can also click the picture or use the arrow keys, Enter, Escape and Space. **Save screenshot** downloads the displayed frame. The view refreshes a few times a second and only covers Kino. Samsung menus and native video may be absent.
 
 To save a JPEG to your Pictures folder from the terminal, use `just tv-screenshot --host 192.168.1.11`.
 
