@@ -1,3 +1,4 @@
+@import '../shared/library.css';
 @import './mosaic.css';
 @import './browse.css';
 @import './player.css';
@@ -144,14 +145,15 @@ nav,
   display: flex;
   align-items: center;
 }
-nav {
-  gap: clamp(22px, 2.4vw, 60px);
-  height: 100%;
+nav.library-tabs {
+  --tab-gap: clamp(22px, 2.4vw, 60px);
+  --tab-width: calc(3.1em + var(--tab-gap));
+  margin-inline: calc(var(--tab-gap) / -2);
+  font-size: clamp(15px, 1.07vw, 20px);
 }
 .nav-link {
-  position: relative;
+  justify-content: center;
   gap: 9px;
-  font-size: clamp(15px, 1.07vw, 20px);
   font-weight: 550;
   padding: 10px 0;
   color: #ffffffbf;
@@ -160,16 +162,6 @@ nav {
 .nav-link:hover,
 .nav-link[aria-current] {
   color: white;
-}
-nav .nav-link[aria-current]::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  border-radius: 10px;
-  background: var(--accent);
 }
 nav .nav-link svg {
   display: none;
@@ -396,10 +388,8 @@ nav .nav-link svg {
   header {
     gap: 24px;
   }
-  nav {
-    gap: 18px;
-  }
-  .nav-link {
+  nav.library-tabs {
+    --tab-gap: 18px;
     font-size: 14px;
   }
   .tools {
@@ -423,7 +413,9 @@ nav .nav-link svg {
   .brand {
     font-size: 27px;
   }
-  nav {
+  nav.library-tabs {
+    display: flex;
+    margin-inline: 0;
     position: fixed;
     inset: auto 0 0;
     background: #121316f7;
@@ -451,7 +443,7 @@ nav .nav-link svg {
   nav .nav-link[aria-current] {
     color: var(--accent);
   }
-  nav .nav-link[aria-current]::after,
+  nav.library-tabs::before,
   .profile::before,
   .avatar svg {
     display: none;

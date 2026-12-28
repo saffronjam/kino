@@ -178,7 +178,7 @@ function Library({ client }: { client: TVClient }) {
         <header>
           <Brand />
           <nav aria-label="Library">
-            <div className="sections" data-current={section}>
+            <div className="library-tabs" data-current={section}>
               {sections.map((page) => (
                 <button
                   key={page}
@@ -194,10 +194,7 @@ function Library({ client }: { client: TVClient }) {
                 key={page}
                 aria-label={page}
                 aria-current={page === section ? 'page' : undefined}
-                onClick={() => {
-                  if (page === 'Search') search('')
-                  setHistory([{ page }])
-                }}
+                onClick={() => setHistory([{ page, focus: page === 'Search' ? 'query' : undefined }])}
               >
                 {page === 'Account' ? <UserRound /> : <Search />}
               </button>
@@ -206,7 +203,7 @@ function Library({ client }: { client: TVClient }) {
         </header>
       )}
       {error && <p role="alert">{error}</p>}
-      <div key={current.page} className={history.length > 1 ? 'view nested' : 'view'}>
+      <div key={current.page} className={history.length > 1 ? 'view nested' : 'view library-content'}>
         {current.page === 'Home' ? (
           <>
             <Gallery {...common} items={watching} watching title="Continue watching" />
@@ -220,6 +217,7 @@ function Library({ client }: { client: TVClient }) {
           <>
             <input
               type="search"
+              data-id="query"
               aria-label="Search your library"
               placeholder="Search your library"
               value={query}

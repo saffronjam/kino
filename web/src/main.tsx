@@ -463,7 +463,7 @@ function Browse({
           : b.added - a.added,
     )
   return (
-    <main className="view-body">
+    <main className="view-body library-content">
       {home ? (
         <Mosaic heading="Continue watching" items={active} dismiss={dismiss} />
       ) : (
@@ -711,7 +711,7 @@ function App() {
     <div className="library-view">
       <header className="solid">
         <Brand />
-        <nav>
+        <nav className="library-tabs" data-current={page}>
           {[
             ['home', 'Home', House],
             ['movies', 'Movies', Film],

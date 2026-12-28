@@ -38,10 +38,11 @@ Select the person icon, then press Down. Choose playback quality, preferred subt
 | --- | --- |
 | Left / Right in the top bar | Switch sections immediately |
 | Down or OK in the top bar | Enter the current section |
+| Click Search or press OK on it | Start typing in the search field |
 | Arrows, then OK | Focus a tile and open it |
 | Play/Pause | Play a focused movie or episode, then pause or resume |
 | Up during playback | Focus the timeline |
-| Up from the timeline, then OK | Select the on-screen Back button and leave playback |
+| Up from the timeline | Hide the controls, even while paused |
 | Left / Right on the timeline or with controls hidden | Skip ten seconds. Repeated presses combine into a single seek |
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
 | Back | Close the open menu, leave playback or go back a page. Back at Home exits Kino |

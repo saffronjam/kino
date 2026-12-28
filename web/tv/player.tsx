@@ -64,13 +64,16 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
   function wake() {
     reveal(true)
     clearTimeout(hide.current)
-    hide.current = window.setTimeout(() => reveal(false), 4500)
+    if (!wasPaused.current) hide.current = window.setTimeout(() => reveal(false), 4500)
   }
+  useEffect(() => {
+    wake()
+    return () => clearTimeout(hide.current)
+  }, [])
   useEffect(() => {
     wait(true)
     time(request.position)
     show(undefined)
-    wake()
     const active = begin(
       client,
       platform,
@@ -106,11 +109,11 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         skip(undefined)
         wait(false)
         pause(true)
+        wake()
       }
     })
     return () => {
       unsubscribe()
-      clearTimeout(hide.current)
       active.close()
     }
   }, [request, client, platform, m])
@@ -140,7 +143,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     }, 380)
     return () => clearTimeout(timer)
   }, [seek])
-  const displayed = visible || paused || !!panel || seek !== undefined
+  const displayed = visible || !!panel
   useLayoutEffect(() => {
     if (!displayed && !error) return
     if (wakeTimeline.current) {
@@ -153,6 +156,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       opener.current = null
       return
     }
+    if (!panel && controls.current?.contains(document.activeElement)) return
     const root = panel ? controls.current?.querySelector('aside') : controls.current
     const first =
       root?.querySelector<HTMLElement>('[aria-pressed=true],[data-start]') || root?.querySelector('button')
@@ -193,22 +197,16 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         toggle(key === 'toggle' ? !paused : key === 'pause')
         return
       }
-      const returnButton = root.querySelector<HTMLElement>('.playback-back')
-      const timeline = root.querySelector<HTMLElement>('[data-remote]')
-      if (returnButton && document.activeElement === returnButton) {
-        if (key === 'select') goBack()
-        if (key === 'down') {
-          const target = root.querySelector<HTMLElement>('aside button') || timeline
-          target?.focus()
-        }
-        return
-      }
-      if (panel) {
+      if (panel === 'Info') {
+        if (key === 'select') return goBack()
+        opener.current = null
+        set('')
+      } else if (panel) {
         const menu = root.querySelector('aside')
-        if (key === 'up' && document.activeElement === menu?.querySelector('button')) returnButton?.focus()
-        else if (menu) move(key, menu)
+        if (menu) move(key, menu)
         return
       }
+      const timeline = root.querySelector<HTMLElement>('[data-remote]')
       const transport =
         document.activeElement?.hasAttribute('data-remote') || !displayed || seek !== undefined
       if (key === 'rewind' || key === 'forward' || (transport && (key === 'left' || key === 'right'))) {
@@ -221,8 +219,8 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
         skip((prev) => Math.max(0, Math.min(m.duration - 1, (prev ?? position) + delta)))
       } else if (key === 'select' && transport) toggle(!paused)
       else if (key === 'up') {
-        const target = document.activeElement === timeline ? returnButton : timeline
-        target?.focus()
+        if (timeline && document.activeElement === timeline) reveal(false)
+        else timeline?.focus()
       } else if (key === 'down') root.querySelector<HTMLElement>('[data-start]')?.focus()
       else if (displayed) move(key, root)
     }),
@@ -270,7 +268,10 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
               <RetryButton
                 busy={loading}
                 error={error}
-                retry={() => open({ ...request, position, quality: 'Auto' })}
+                retry={() => {
+                  wake()
+                  open({ ...request, position, quality: 'Auto' })
+                }}
               />
               <button onClick={back}>
                 <ArrowLeft />
@@ -280,111 +281,97 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
           </div>
         ) : (
           displayed && (
-            <>
-              <button className="playback-back" onClick={goBack}>
-                <ArrowLeft /> Back
-              </button>
-              <div className="controls">
-                {panel && (
-                  <aside aria-label={panel}>
-                    {panel === 'Subtitles' ? (
-                      <>
-                        <h2>Subtitles</h2>
-                        {chooser('Off', sub === -1, () => choose(-1))}
-                        {m.subtitles.map((name, i) =>
-                          chooser(i + 1 + ' · ' + subtitleLabel(name), sub === i, () => choose(i)),
-                        )}
-                      </>
-                    ) : panel === 'Quality' ? (
-                      <>
-                        <h2>Playback quality</h2>
-                        {['Auto', ...(info?.plan.options || [])].map((q) =>
-                          chooser(labels[q] || q, q === info?.quality, () =>
-                            open({ ...request, position, quality: q }),
-                          ),
-                        )}
-                        {m.audio.length > 1 && (
-                          <>
-                            <h2>Audio</h2>
-                            {m.audio.map((track, i) =>
-                              chooser(i + 1 + ' · ' + audioLabel(track), request.audio === i, () =>
-                                open({ ...request, position, audio: i }),
-                              ),
-                            )}
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <h2>Playback info</h2>
+            <div className="controls">
+              {panel && (
+                <aside aria-label={panel}>
+                  {panel === 'Subtitles' ? (
+                    <>
+                      <h2>Subtitles</h2>
+                      {chooser('Off', sub === -1, () => choose(-1))}
+                      {m.subtitles.map((name, i) =>
+                        chooser(i + 1 + ' · ' + subtitleLabel(name), sub === i, () => choose(i)),
+                      )}
+                    </>
+                  ) : panel === 'Quality' ? (
+                    <>
+                      <h2>Playback quality</h2>
+                      {['Auto', ...(info?.plan.options || [])].map((q) =>
+                        chooser(labels[q] || q, q === info?.quality, () =>
+                          open({ ...request, position, quality: q }),
+                        ),
+                      )}
+                      {m.audio.length > 1 && (
+                        <>
+                          <h2>Audio</h2>
+                          {m.audio.map((track, i) =>
+                            chooser(i + 1 + ' · ' + audioLabel(track), request.audio === i, () =>
+                              open({ ...request, position, audio: i }),
+                            ),
+                          )}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <h2>Playback info</h2>
+                      <p>
+                        {info?.engine} · {s?.mode}
+                      </p>
+                      <p>
+                        {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
+                      </p>
+                      {s?.worker && (
                         <p>
-                          {info?.engine} · {s?.mode}
+                          {s.pipeline.encoder} · {s.speed.toFixed(1)}× · {Math.round(s.buffer)} s ahead
                         </p>
-                        <p>
-                          {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
-                        </p>
-                        {s?.worker && (
-                          <p>
-                            {s.pipeline.encoder} · {s.speed.toFixed(1)}× · {Math.round(s.buffer)} s ahead
-                          </p>
-                        )}
-                        <button
-                          onClick={() => {
-                            set('')
-                            wake()
-                          }}
-                        >
-                          <ArrowLeft />
-                          Back
-                        </button>
-                      </>
-                    )}
-                  </aside>
-                )}
-                <div className="transport">
-                  <h2>
-                    {m.title} {episode(m)}
-                    {m.episode != null && ' · ' + episodeName(m)}
-                  </h2>
-                  {subError && <p role="alert">Subtitles unavailable</p>}
-                  <span
-                    className="progress"
-                    data-remote
-                    tabIndex={0}
-                    role="slider"
-                    aria-label="Seek"
-                    aria-valuemin={0}
-                    aria-valuemax={m.duration}
-                    aria-valuenow={Math.floor(pos)}
-                  >
-                    <span style={{ width: (100 * pos) / m.duration + '%' }} />
-                  </span>
-                  <div className="tools">
-                    <button data-start aria-label={paused ? 'Play' : 'Pause'} onClick={() => toggle(!paused)}>
-                      {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
+                      )}
+                    </>
+                  )}
+                </aside>
+              )}
+              <div className="transport">
+                <h2>
+                  {m.title} {episode(m)}
+                  {m.episode != null && ' · ' + episodeName(m)}
+                </h2>
+                {subError && <p role="alert">Subtitles unavailable</p>}
+                <span
+                  className="progress"
+                  data-remote
+                  tabIndex={0}
+                  role="slider"
+                  aria-label="Seek"
+                  aria-valuemin={0}
+                  aria-valuemax={m.duration}
+                  aria-valuenow={Math.floor(pos)}
+                >
+                  <span style={{ width: (100 * pos) / m.duration + '%' }} />
+                </span>
+                <div className="tools">
+                  <button data-start aria-label={paused ? 'Play' : 'Pause'} onClick={() => toggle(!paused)}>
+                    {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
+                  </button>
+                  <small>
+                    {clock(pos)} / {clock(m.duration)}
+                  </small>
+                  {panels.map(({ label, Icon, enabled }) => (
+                    <button
+                      key={label}
+                      aria-label={label}
+                      aria-expanded={panel === label}
+                      data-enabled={enabled}
+                      onClick={(event) => {
+                        opener.current = event.currentTarget
+                        set(panel === label ? '' : label)
+                        wake()
+                      }}
+                    >
+                      <Icon />
                     </button>
-                    <small>
-                      {clock(pos)} / {clock(m.duration)}
-                    </small>
-                    {panels.map(({ label, Icon, enabled }) => (
-                      <button
-                        key={label}
-                        aria-label={label}
-                        aria-expanded={panel === label}
-                        data-enabled={enabled}
-                        onClick={(event) => {
-                          opener.current = event.currentTarget
-                          set(panel === label ? '' : label)
-                          wake()
-                        }}
-                      >
-                        <Icon />
-                      </button>
-                    ))}
-                  </div>
+                  ))}
                 </div>
               </div>
-            </>
+            </div>
           )
         )}
       </div>

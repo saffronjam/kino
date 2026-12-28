@@ -1,3 +1,5 @@
+@import '../shared/library.css';
+
 @font-face {
   font-family: DM;
   src: url('../node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2')
@@ -172,45 +174,17 @@ nav button:focus,
   background: transparent;
   color: var(--muted);
 }
-.sections {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, 154px);
+.library-tabs {
+  --tab-width: 154px;
+  --line-height: 4px;
+  --line-scale: 0.4;
   margin-right: auto;
 }
-.sections::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 33.333333%;
-  border-radius: 100px;
-  background: #303034;
-  pointer-events: none;
-  transition:
-    transform 210ms cubic-bezier(0.22, 0.85, 0.24, 1),
-    background-color 130ms ease,
-    opacity 130ms ease;
+.library-tabs:focus-within {
+  --line-scale: 0.63;
 }
-.sections:focus-within::before {
-  background: #606065;
-}
-.sections[data-current='Movies']::before {
-  transform: translateX(100%);
-}
-.sections[data-current='Series']::before,
-.sections[data-current='Search']::before,
-.sections[data-current='Account']::before {
-  transform: translateX(200%);
-}
-.sections[data-current='Search']::before,
-.sections[data-current='Account']::before {
-  opacity: 0;
-}
-.sections button {
-  position: relative;
-}
-.sections button[aria-current],
-.sections button:focus {
+.library-tabs button[aria-current],
+.library-tabs button:focus {
   color: white;
 }
 nav > button {
@@ -486,16 +460,6 @@ h2 small {
 }
 .error {
   background: #101012;
-}
-.playback-back {
-  position: absolute;
-  top: 5vh;
-  left: 5vw;
-  background-color: #0c0c0f66;
-  text-shadow: 0 1px 5px #000b;
-}
-.playback-back:focus {
-  text-shadow: none;
 }
 .controls {
   position: absolute;
