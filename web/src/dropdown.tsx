@@ -15,9 +15,10 @@ type Props = {
   options: string[]
   onChange: (value: string) => void
   icon?: ReactNode
+  openOnArrow?: boolean
 }
 
-export function Dropdown({ label, value, options, onChange, icon }: Props) {
+export function Dropdown({ label, value, options, onChange, icon, openOnArrow = true }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -71,7 +72,7 @@ export function Dropdown({ label, value, options, onChange, icon }: Props) {
   function key(e: KeyboardEvent) {
     const n = options.length
     if (e.key === 'Escape' && open) setOpen(false)
-    else if (!open && ['ArrowDown', 'ArrowUp'].includes(e.key)) toggle()
+    else if (!open && openOnArrow && ['ArrowDown', 'ArrowUp'].includes(e.key)) toggle()
     else if (!open) return
     else if (e.key === 'ArrowDown') highlight((index + 1) % n)
     else if (e.key === 'ArrowUp') highlight((index + n - 1) % n)

@@ -249,6 +249,59 @@ input {
   width: 62%;
   padding: 22px 30px;
 }
+.dropdown {
+  position: relative;
+  white-space: nowrap;
+}
+.choice {
+  width: 100%;
+}
+.choice span {
+  overflow: hidden;
+}
+.choice svg:last-child {
+  width: 22px;
+  transition: transform 160ms ease;
+}
+.choice[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.choices {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 12px);
+  min-width: max(100%, 310px);
+  width: max-content;
+  max-height: 55vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 9px;
+  background: #202126;
+  border: 1px solid #ffffff1b;
+  border-radius: 20px;
+  box-shadow: 0 16px 48px #0009;
+  font-size: 26px;
+  font-weight: 510;
+}
+.choices [role='option'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 36px;
+  padding: 14px 20px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.choices svg {
+  width: 26px;
+  height: 26px;
+}
+.choices [aria-selected='true'] {
+  color: var(--accent);
+}
+.choices .highlighted {
+  background: #ffffff21;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -371,16 +424,12 @@ h2 small {
   letter-spacing: 0;
   font-weight: 400;
 }
-.episodes button {
+.episodes button,
+.episodes button:focus {
   background: transparent;
+  color: inherit;
   border-radius: 20px;
   padding-bottom: 10px;
-}
-.episodes button:focus {
-  background: #e8e8ec;
-}
-.episodes button:focus small {
-  color: #494950;
 }
 .still {
   position: relative;

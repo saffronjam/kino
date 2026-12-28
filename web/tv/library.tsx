@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Play, RotateCcw, ArrowLeft, ArrowDownAZ, SlidersHorizontal, CircleMinus } from 'lucide-react'
 import { duration, episode, type Media } from '../src/api'
 import { cover, episodeName, type Title, type Series } from '../src/catalog'
+import { Dropdown } from '../src/dropdown'
 import { WatchProgress } from '../src/watch-progress'
 import type { TVClient } from './client'
 
@@ -132,29 +133,38 @@ export function Gallery({
 }
 
 export function Browse({ items, client, select, restore }: GridProps) {
-  const [sort, order] = useState(0),
-    [filter, set] = useState('')
+  const [order, sort] = useState('Recently added')
+  const [genre, filter] = useState('All genres')
   const genres = Array.from(new Set(items.flatMap((m) => m.genres || []))).sort()
-  const list = filter ? items.filter((m) => m.genres?.includes(filter)) : [...items]
+  const active = genres.includes(genre) ? genre : 'All genres'
+  const list = active === 'All genres' ? [...items] : items.filter((m) => m.genres?.includes(active))
   list.sort((a, b) =>
-    sort === 1
+    order === 'A–Z'
       ? a.title.localeCompare(b.title)
-      : sort === 2
+      : order === 'Release year'
         ? (b.year || 0) - (a.year || 0)
         : b.added - a.added,
   )
   return (
     <>
       <div className="tools">
-        <button onClick={() => order((sort + 1) % 3)}>
-          <ArrowDownAZ />
-          {['Recently added', 'A–Z', 'Release year'][sort]}
-        </button>
+        <Dropdown
+          label="Sort by"
+          value={order}
+          options={['Recently added', 'A–Z', 'Release year']}
+          icon={<ArrowDownAZ />}
+          openOnArrow={false}
+          onChange={sort}
+        />
         {genres.length > 0 && (
-          <button onClick={() => set(genres[genres.indexOf(filter) + 1] || '')}>
-            <SlidersHorizontal />
-            {filter || 'All genres'}
-          </button>
+          <Dropdown
+            label="Genre"
+            value={active}
+            options={['All genres', ...genres]}
+            icon={<SlidersHorizontal />}
+            openOnArrow={false}
+            onChange={filter}
+          />
         )}
       </div>
       {list.length ? (

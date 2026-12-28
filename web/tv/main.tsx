@@ -124,7 +124,14 @@ function Library({ client }: { client: TVClient }) {
     if (playing) return
     return platform.subscribe((key) => {
       if (current.page === 'Account' && handlePicker(key)) return
-      const header = document.activeElement?.closest('nav')
+      // The listbox handles standard keys. Samsung's Return key arrives as
+      // platform Back, and must dismiss only the open menu.
+      const active = document.activeElement
+      if (active instanceof HTMLButtonElement && active.matches('[role=combobox][aria-expanded=true]')) {
+        if (key === 'back') active.click()
+        return
+      }
+      const header = active?.closest('nav')
       if (header && (key === 'left' || key === 'right')) {
         const index = nav.findIndex((page) => page === section)
         const page = nav[index + (key === 'right' ? 1 : -1)]
@@ -154,10 +161,11 @@ function Library({ client }: { client: TVClient }) {
       }
     })
   })
-  // Keep the three grids and their images mounted while moving across the top bar.
-  // Switching tabs only updates the header and the layers' visibility.
+  // Keep the library grids mounted, including Search. A query change only
+  // needs to reconcile the search results, not the other tabs.
+  const restore = current.focus === 'query' ? undefined : current.focus
   const pages = useMemo(() => {
-    const common = { client, select, restore: current.focus }
+    const common = { client, select, restore }
     const watching = (items || [])
       .filter((m) => m.position > 0 && !m.dismissed)
       .sort((a, b) => b.updated - a.updated)
@@ -175,7 +183,25 @@ function Library({ client }: { client: TVClient }) {
       Movies: <Browse {...common} items={movies} />,
       Series: <Browse {...common} items={series} />,
     }
-  }, [items, catalog, client, select, current.focus])
+  }, [items, catalog, client, select, restore])
+  const searchPage = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    const results = term ? catalog.filter((m) => m.title.toLowerCase().includes(term)) : catalog
+    return (
+      <>
+        <input
+          type="search"
+          data-id="query"
+          aria-label="Search your library"
+          placeholder="Search your library"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <Gallery client={client} select={select} restore={restore} items={results} />
+        {!results.length && <p>No titles found</p>}
+      </>
+    )
+  }, [query, catalog, client, select, restore])
   if (!data)
     return (
       <main className="center">
@@ -195,10 +221,6 @@ function Library({ client }: { client: TVClient }) {
     )
   const { profile } = data
   const prefs = { ...defaultPreferences, ...profile.prefs }
-  const common = { client, select, restore: current.focus }
-  const term = query.trim().toLowerCase()
-  const results =
-    current.page === 'Search' && term ? catalog.filter((m) => m.title.toLowerCase().includes(term)) : catalog
   if (playing && selected && !('episodes' in selected))
     return (
       <Player
@@ -210,6 +232,33 @@ function Library({ client }: { client: TVClient }) {
         back={() => play(undefined)}
       />
     )
+  const panels = {
+    ...pages,
+    Search: searchPage,
+    Account: current.page === 'Account' && (
+      <Account
+        profile={profile}
+        host={new URL(client.origin).host}
+        prefs={prefs}
+        disconnect={() => push({ page: 'Confirm' })}
+        save={async (next) => {
+          await client.savePreferences(profile, next)
+          invalidate()
+          load(
+            (previous) =>
+              previous && {
+                ...previous,
+                profile: {
+                  ...previous.profile,
+                  prefs: next,
+                  localPreferences: !profile.canSavePreferences,
+                },
+              },
+          )
+        }}
+      />
+    ),
+  }
   return (
     <main className={current.page === 'Details' && selected ? 'library hero' : 'library'}>
       {history.length === 1 && (
@@ -241,57 +290,22 @@ function Library({ client }: { client: TVClient }) {
         </header>
       )}
       {error && <p role="alert">{error}</p>}
-      {current.page === 'Home' || current.page === 'Movies' || current.page === 'Series' ? (
+      {history.length === 1 ? (
         <div className="tab-stack">
-          {sections.map((page) => (
+          {nav.map((page) => (
             <div
               key={page}
               className={page === current.page ? 'view' : undefined}
               inert={page !== current.page}
               aria-hidden={page !== current.page}
             >
-              {pages[page]}
+              {panels[page]}
             </div>
           ))}
         </div>
       ) : (
-        <div key={current.page} className={history.length > 1 ? 'view nested' : 'view library-content'}>
-          {current.page === 'Search' ? (
-            <>
-              <input
-                type="search"
-                data-id="query"
-                aria-label="Search your library"
-                placeholder="Search your library"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-              <Gallery {...common} items={results} />
-              {!results.length && <p>No titles found</p>}
-            </>
-          ) : current.page === 'Account' ? (
-            <Account
-              profile={profile}
-              host={new URL(client.origin).host}
-              prefs={prefs}
-              disconnect={() => push({ page: 'Confirm' })}
-              save={async (next) => {
-                await client.savePreferences(profile, next)
-                invalidate()
-                load(
-                  (previous) =>
-                    previous && {
-                      ...previous,
-                      profile: {
-                        ...previous.profile,
-                        prefs: next,
-                        localPreferences: !profile.canSavePreferences,
-                      },
-                    },
-                )
-              }}
-            />
-          ) : current.page === 'Confirm' ? (
+        <div key={current.page} className="view nested">
+          {current.page === 'Confirm' ? (
             <div className="center">
               <h2>Disconnect this TV?</h2>
               <p>You’ll need to pair again to watch as {profile.name}.</p>
@@ -312,7 +326,7 @@ function Library({ client }: { client: TVClient }) {
               This title is unavailable
             </button>
           ) : 'episodes' in selected ? (
-            <Episodes {...common} back={back} show={selected} />
+            <Episodes client={client} select={select} back={back} show={selected} />
           ) : (
             <Details
               client={client}

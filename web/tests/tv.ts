@@ -137,6 +137,10 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(current).toBeFocused()
     await expect(current).toHaveText('')
     await expect(current).toHaveCSS('color', 'rgb(255, 194, 97)')
+    const searchCover = await art.elementHandle()
+    await key('ArrowLeft', 'ArrowRight')
+    assert(await art.evaluate((el, prev) => el === prev, searchCover))
+    assert(await movieCover.evaluate((el) => el.isConnected))
     await key('ArrowRight')
     await expect(current).toHaveAccessibleName('Account')
     await expect(current).toHaveText('')
@@ -190,6 +194,8 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await key('ArrowRight')
     await key('ArrowDown', 'Enter')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
+    await expect(tv.locator('.episodes button').first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(tv.locator('.episodes button').first()).toHaveCSS('color', 'rgb(250, 250, 250)')
     await key('Enter')
     await expect(tv.locator('.details h1')).toBeVisible()
     await key('Escape')
@@ -308,6 +314,8 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
     id: 'movie-' + i,
     title: 'Movie ' + i,
     added: 300 - i,
+    genres: [i % 2 ? 'Action' : 'Drama'],
+    year: 2000 + (i % 20),
     position: 0,
     art: false,
   }))
@@ -321,6 +329,31 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   const tiles = tv.locator('.view .tile')
   await expect(tiles.first()).toContainText('Movie 0')
   assert((await tiles.count()) < 40)
+  const sort = tv.getByRole('combobox', { name: 'Sort by' })
+  const genre = tv.getByRole('combobox', { name: 'Genre' })
+  const key = async (...keys: string[]) => {
+    for (const k of keys) await tv.keyboard.press(k)
+  }
+  await key('ArrowDown', 'ArrowUp')
+  await expect(sort).toBeFocused()
+  await key('Enter', 'ArrowUp')
+  await expect(tv.getByRole('option', { selected: true })).toHaveText('Recently added')
+  await expect(tiles.first()).toContainText('Movie 0')
+  await key('Enter')
+  await expect(sort).toHaveText('Release year')
+  await expect(tiles.first()).toContainText('Movie 19')
+  await key('ArrowRight', 'Enter', 'ArrowDown', 'Escape')
+  await expect(genre).toBeFocused()
+  await expect(genre).toHaveText('All genres')
+  await expect(tv.getByRole('listbox')).toHaveCount(0)
+  await key('Enter', 'ArrowUp', 'Enter')
+  await expect(genre).toHaveText('Drama')
+  await expect(tiles.first()).toContainText('Movie 18')
+  await genre.click()
+  await tv.getByRole('option', { name: 'All genres' }).click()
+  await sort.click()
+  await tv.getByRole('option', { name: 'Recently added' }).click()
+  await expect(tiles.first()).toContainText('Movie 0')
   await tiles.last().scrollIntoViewIfNeeded()
   await tiles.nth(38).click()
   await expect(tv.locator('.details h1')).toHaveText('Movie 38')
