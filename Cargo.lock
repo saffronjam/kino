@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "kino-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "kino-media"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "kino-core",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "kino-protocol"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "kino-server"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "kino-worker"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "axum",

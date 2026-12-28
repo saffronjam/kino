@@ -12,7 +12,7 @@ docker run -d --name kino-server \
   -p 127.0.0.1:8080:8080 \
   --mount type=bind,src="$MEDIA",dst=/media,readonly \
   --volume kino-server-state:/state \
-  ghcr.io/saffronjam/kino-server:v0.0.1
+  ghcr.io/saffronjam/kino-server:v0.0.2
 ```
 
 Open [localhost:8080](http://localhost:8080). When the page says **Bootstrap required**, run this once in a private terminal.
@@ -64,10 +64,12 @@ docker run -it --name kino-worker \
   --volume kino-worker-state:/state \
   -e KINO_SERVER=http://localhost:8080 \
   -e KINO_WORKER_NAME=local \
-  ghcr.io/saffronjam/kino-worker:v0.0.1
+  ghcr.io/saffronjam/kino-worker:v0.0.2
 ```
 
 Detach with Ctrl-P then Ctrl-Q. Under **Workers**, enable the devices Kino may use. The example uses software encoding. Hardware encoding requires passing the device to the worker and making the matching drivers available. Check **Compatibility** for probe results and **Activity** for the playback path of each stream.
+
+For Intel Quick Sync, pass the render device to the worker. For example, add `--device /dev/dri/renderD128 --group-add "$(stat -c %g /dev/dri/renderD128)"` to the worker command on a host with that render node. The image includes both the Intel Media SDK runtime for older GPUs and the newer Intel VPL runtime.
 
 For unattended enrollment, point `KINO_JOIN_FILE` at a mounted file containing a fresh token. Remove the token after registration. Give each worker a distinct name and a private persistent volume writable by UID 10001.
 
