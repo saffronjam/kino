@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kino TV remote</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0f0f11;
+        color: #f8f8fa;
+        font:
+          15px system-ui,
+          sans-serif;
+      }
+      main {
+        width: min(94vw, calc((100dvh - 178px) * 16 / 9));
+        min-width: min(94vw, 580px);
+        margin: auto;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 20px 0;
+      }
+      h1 {
+        font-size: 23px;
+        letter-spacing: -0.05em;
+        margin: 0;
+      }
+      output,
+      p {
+        color: #b0b0ba;
+        font-size: 14px;
+        margin: 0;
+      }
+      output:before {
+        content: '';
+        display: inline-block;
+        background: #b0b0ba;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin: 0 7px 2px 0;
+      }
+      output.live:before {
+        background: #7ce6b6;
+      }
+      #screen {
+        width: 100%;
+        aspect-ratio: 16/9;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #080809;
+      }
+      img {
+        display: block;
+        width: 100%;
+        cursor: pointer;
+      }
+      button {
+        font: inherit;
+        font-weight: 550;
+        padding: 10px 18px;
+        border: 1px solid #37373b;
+        background: #1b1c20;
+        border-radius: 40px;
+        color: inherit;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #303136;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid #ffc261;
+        outline-offset: 3px;
+      }
+      #save {
+        margin-left: auto;
+        background: #ffc261;
+        color: #17110a;
+        border: 0;
+      }
+      #save:hover {
+        background: #ffd388;
+      }
+      footer p {
+        margin-left: auto;
+      }
+      @media (max-width: 780px) {
+        footer p {
+          width: 100%;
+        }
+        header,
+        footer {
+          gap: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Kino TV</h1>
+        <output>Connecting</output>
+        <button id="save" disabled>↓ &nbsp;Save screenshot</button>
+      </header>
+      <div id="screen"></div>
+      <footer>
+        <button data-key="Escape">↶ &nbsp;Back</button>
+        <button data-key="MediaPlayPause">▶ &nbsp;Play / Pause</button>
+        <p>Click the screen or use the arrow keys and Enter. Esc goes back.</p>
+      </footer>
+    </main>
+    <script>
+      const image = new Image()
+      image.alt = 'Kino on your Samsung TV'
+      image.draggable = false
+      const statusText = document.querySelector('output')
+      const save = document.querySelector('#save')
+      let connected = false
+      async function post(path, body) {
+        const result = await fetch(path, { method: 'POST', body })
+        if (!result.ok) throw Error('TV unavailable')
+        return result
+      }
+      function status(live) {
+        connected = live
+        statusText.textContent = live ? 'Live' : 'Disconnected'
+        statusText.classList.toggle('live', live)
+        for (const b of document.querySelectorAll('[data-key]')) b.disabled = !live
+      }
+      async function refresh() {
+        if (!document.hidden) {
+          try {
+            const frame = await post('/frame')
+            const old = image.src
+            image.src = URL.createObjectURL(await frame.blob())
+            await image.decode()
+            if (!image.isConnected) document.querySelector('#screen').append(image)
+            URL.revokeObjectURL(old)
+            save.disabled = false
+            if (!connected) status(true)
+          } catch {
+            status(false)
+          }
+        }
+        setTimeout(refresh, connected ? 300 : 1500)
+      }
+      refresh()
+      save.onclick = () => {
+        const link = document.createElement('a')
+        link.href = image.src
+        link.download = 'kino-' + new Date().toISOString().replaceAll(':', '-') + '.jpg'
+        link.click()
+      }
+      function input(path, body) {
+        if (connected) post(path, body).catch(() => status(false))
+      }
+      // Keep Enter routed to the TV after mouse clicks on the toolbar.
+      for (const button of document.querySelectorAll('button')) {
+        button.onmousedown = (e) => e.preventDefault()
+      }
+      image.onclick = (e) => {
+        const r = image.getBoundingClientRect()
+        input(
+          '/click',
+          JSON.stringify({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }),
+        )
+      }
+      for (const button of document.querySelectorAll('[data-key]')) {
+        button.onclick = () => input('/key', button.dataset.key)
+      }
+      window.onkeydown = (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+        if (
+          e.target instanceof HTMLButtonElement &&
+          (e.key === ' ' || e.key === 'Enter') &&
+          e.target.matches(':focus-visible')
+        )
+          return
+        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', ' '].includes(e.key))
+          return
+        e.preventDefault()
+        if (!e.repeat || e.key.startsWith('Arrow')) input('/key', e.key === ' ' ? 'MediaPlayPause' : e.key)
+      }
+    </script>
+  </body>
+</html>

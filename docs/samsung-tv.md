@@ -39,6 +39,20 @@ The TV shares your library, playback history and subtitle preferences. It has vi
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
 | Back | Close the open menu, leave playback or go back a page. Back at Home exits Kino |
 
+## View the TV from your computer
+
+With Developer Mode enabled, close Kino on the TV first. From the computer registered on the TV, run
+
+```sh
+just tv-remote --host 192.168.1.11
+```
+
+Open [the local remote](http://127.0.0.1:3974) on that computer. Click the picture to operate the actual app, or use the arrow keys, Enter, Escape and Space. **Save screenshot** downloads the displayed frame. The view refreshes a few times a second and only covers Kino. Samsung menus and native video may be absent.
+
+To save a JPEG to your Pictures folder from the terminal, use `just tv-screenshot --host 192.168.1.11`. Both commands start Kino in debug mode. To reuse an open debug session, append `--port` and the inspector port printed by the first command.
+
+Keep pairing codes and QR screenshots private. Stop the local remote with Ctrl+C and exit Kino on the TV to end the debug session.
+
 ## Development
 
 Run `just dev` and `just tv-preview`, then open `web/dist-tv-preview/index.html` in Chromium on that computer. The preview uses a separate device session. Use the arrow keys, Enter, Escape and Space. The preview accepts loopback HTTP. Installable builds require HTTPS.

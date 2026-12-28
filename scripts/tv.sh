@@ -5,6 +5,9 @@ export PATH="$sdk/tools:$sdk/tools/ide/bin:$PATH"
 mode=$1
 profile=$2
 host=${3:-}
+if [[ $mode == remote || $mode == screenshot ]]; then
+  exec bun web/scripts/tv-remote.ts "$mode" "$host" "${4:-}"
+fi
 for tool in tizen sdb; do
   command -v "$tool" >/dev/null || { echo "Install the Tizen CLI and set TIZEN_SDK_PATH" >&2; exit 1; }
 done

@@ -136,3 +136,17 @@ tv-package server=env('KINO_TV_SERVER','') profile='kino':
 tv-deploy host server=env('KINO_TV_SERVER','') profile='kino':
     just tv-build --server "$2"
     bash scripts/tv.sh deploy "$3" "$1"
+
+# Control Kino on a Samsung TV from a loopback-only browser view.
+[group('tv')]
+[arg('host',long)]
+[arg('port',long)]
+tv-remote host port='':
+    bash scripts/tv.sh remote '' "$1" "$2"
+
+# Save a JPEG of the TV app under Pictures/Kino.
+[group('tv')]
+[arg('host',long)]
+[arg('port',long)]
+tv-screenshot host port='':
+    bash scripts/tv.sh screenshot '' "$1" "$2"
