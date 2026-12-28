@@ -233,10 +233,18 @@ button[aria-busy='true'] .busy-icon .spin {
   left: 50%;
   translate: -50% -50%;
   width: min(90vw, 520px);
-  border: 1px solid var(--hair);
-  border-radius: 16px;
-  padding: 28px;
-  background: #141518ee;
+  color: var(--ink);
+  font-size: clamp(17px, 1.25vw, 21px);
+  text-wrap: balance;
+  line-height: 1.5;
+}
+.player-error .button {
+  font-size: 16px;
+  height: 48px;
+}
+.player-error .button:disabled {
+  cursor: progress;
+  opacity: 1;
 }
 .toast {
   position: fixed;

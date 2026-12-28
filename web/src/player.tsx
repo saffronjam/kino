@@ -20,6 +20,7 @@ import { type Media, type Stream, api, episode, message } from './api'
 import { CaptionsLayer, type Cue } from './captions'
 import { average, clock, Facts, formats } from './playback'
 import { audioLabel, subtitleLabel } from './media-labels'
+import { BusyIcon } from './busy-icon'
 import type { Preferences } from './settings'
 
 type Plan = { stream: Stream; url: string; offset: number; options: string[]; height: number; kbps: number }
@@ -55,7 +56,7 @@ export function vtt(text: string): Cue[] {
     })
     .sort((a, b) => a.start - b.start)
 }
-async function capabilities(m: Media, video: HTMLVideoElement) {
+export async function capabilities(m: Media, video: HTMLVideoElement) {
   const codecs: Record<string, string> = {
     h264: 'avc1.640028',
     hevc: 'hvc1.1.6.L120.B0',
@@ -101,17 +102,21 @@ async function capabilities(m: Media, video: HTMLVideoElement) {
           )
         ).supported
       let supported = 0
-      for (const [h, w] of [
-        [2160, 3840],
-        [1080, 1920],
-        [720, 1280],
-        [480, 854],
-      ]) {
-        if (h > Math.max(480, m.height)) continue
+      // Cropped H.264 (e.g. 1920×960) can be copied into HLS without scaling.
+      // A preset one step down says nothing about support for the source.
+      const source = m.video === 'h264' && !m.hdr
+      const probes = [
+        [2160, 3840, 25000000],
+        [1080, 1920, 10000000],
+        [720, 1280, 4000000],
+        [480, 854, 1500000],
+      ].filter(([h]) => (source ? h < m.height : h <= Math.max(480, m.height)))
+      if (source) probes.unshift([m.height, m.width, m.bitrate])
+      for (const [h, w, bitrate] of probes) {
         if (
           (
             await navigator.mediaCapabilities.decodingInfo(
-              config(h, w, 'video/mp4; codecs="avc1.640028"', h * 9000),
+              config(h, w, 'video/mp4; codecs="avc1.640028"', bitrate),
             )
           ).supported
         ) {
@@ -148,11 +153,13 @@ export default function Player({
   const pos = useRef(restart ? 0 : m.position),
     fallback = useRef(false),
     generation = useRef(0),
+    attached = useRef(0),
     idle = useRef(0),
     offset = useRef<number | null>(null)
   const [plan, show] = useState<Plan>(),
     [time, setTime] = useState(pos.current),
     [error, fail] = useState(''),
+    [retrying, retry] = useState(false),
     [warning, warn] = useState(''),
     [loading, load] = useState(true),
     [paused, pause] = useState(true),
@@ -204,6 +211,7 @@ export default function Player({
     offset.current = null
     engine.current?.destroy()
     engine.current = null
+    attached.current = version
     current.current = p
     show(p)
     const direct = p.stream.mode === 'Direct play'
@@ -224,6 +232,7 @@ export default function Player({
           start = next.offset
         } catch (e) {
           if (active()) {
+            retry(false)
             fail(message(e))
             load(false)
           }
@@ -235,6 +244,8 @@ export default function Player({
       void el.play().catch(() => {
         if (!active()) return
         pause(true)
+        retry(false)
+        fail('')
         load(false)
       })
     }
@@ -252,6 +263,7 @@ export default function Player({
       hls.attachMedia(el)
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal && active() && engine.current === hls) {
+          retry(false)
           fail('Stream interrupted. Retry from your current position.')
           load(false)
         }
@@ -261,15 +273,17 @@ export default function Player({
       el.load()
     }
   }
-  async function start(q: string, a = audio, skip = false) {
+  async function start(q: string, a = audio, skip = false, isRetry = false) {
     const version = ++generation.current
     const position = pos.current
     offset.current = null
     open('')
     load(true)
-    fail('')
+    if (isRetry) retry(true)
+    else if (!retrying) fail('')
     warn('')
     video.current?.pause()
+    const feedback = isRetry ? new Promise((resolve) => setTimeout(resolve, 600)) : undefined
     try {
       const caps = await capabilities(m, video.current!)
       if (skip || fallback.current) caps.direct = false
@@ -300,20 +314,23 @@ export default function Player({
       selectAudio(a)
       attach(p)
     } catch (e) {
+      await feedback
       if (version === generation.current) {
+        retry(false)
         load(false)
         fail(message(e))
       }
     }
   }
   function badMedia() {
-    if (!current.current || !video.current?.error) return
+    if (!current.current || attached.current !== generation.current || !video.current?.error) return
     if (!fallback.current && current.current.stream.mode !== 'Transcode') {
       fallback.current = true
       void start('Auto', audio, true)
       return
     }
     load(false)
+    retry(false)
     fail('This browser could not decode the stream.')
   }
   function seek(to: number) {
@@ -324,6 +341,7 @@ export default function Player({
     else void start(quality)
   }
   function toggle() {
+    if (error) return
     const el = video.current!
     if (el.paused) void el.play().catch(badMedia)
     else el.pause()
@@ -352,11 +370,13 @@ export default function Player({
     }
     const timer = setInterval(async () => {
       const p = current.current
-      if (!p) return
+      const version = generation.current
+      if (!p || attached.current !== version) return
       try {
         const next = await api<Plan>('heartbeat', { id: p.stream.id, position: pos.current })
-        if (current.current !== p) return
+        if (current.current !== p || version !== generation.current) return
         if (next.stream.state === 'error') {
+          retry(false)
           load(false)
           fail(next.stream.error || 'Worker unavailable')
           return
@@ -367,7 +387,10 @@ export default function Player({
           attach(next)
         } else show(next)
       } catch (e) {
-        if (current.current === p) fail(message(e))
+        if (current.current === p && version === generation.current) {
+          retry(false)
+          fail(message(e))
+        }
       }
     }, 3000)
     window.addEventListener('pagehide', end)
@@ -385,6 +408,7 @@ export default function Player({
         if (panel) open('')
         else if (!document.fullscreenElement) back()
       }
+      if (error) return
       if (e.code === 'Space') {
         e.preventDefault()
         toggle()
@@ -430,6 +454,9 @@ export default function Player({
         className="frame"
         playsInline
         onPlaying={() => {
+          if (offset.current === null) return
+          fail('')
+          retry(false)
           load(false)
           pause(false)
         }}
@@ -447,7 +474,10 @@ export default function Player({
         }}
         onError={badMedia}
       />
-      <div className="screen" onClick={() => (panel ? open('') : toggle())} />
+      <div
+        className={'screen' + (error ? ' interrupted' : '')}
+        onClick={() => (panel ? open('') : toggle())}
+      />
       <CaptionsLayer prefs={prefs} language={m.subtitles[sub] || 'Off'} cues={cues} time={time} />
       <div className="play-header">
         <button className="icon-btn" aria-label="Exit player" onClick={back}>
@@ -460,14 +490,19 @@ export default function Player({
       </div>
       {error ? (
         <div className="player-error" role="alert">
-          {error}
-          <button className="small-btn" onClick={() => start('Auto')}>
-            <RotateCw size={16} /> Retry with Auto
+          <p>{error}</p>
+          <button
+            className="button primary"
+            aria-busy={retrying}
+            disabled={retrying}
+            onClick={() => start('Auto', audio, false, true)}
+          >
+            <BusyIcon icon={RotateCw} size={18} /> Retry with Auto
           </button>
         </div>
       ) : loading ? (
-        <div className="seek-hint">
-          <LoaderCircle className="spin" />
+        <div className="seek-hint" role="status" aria-label="Buffering">
+          <LoaderCircle className="spin" size={36} />
         </div>
       ) : (
         paused && (
@@ -482,7 +517,7 @@ export default function Player({
           <X size={15} />
         </button>
       )}
-      <div className="transport">
+      <div className="transport" hidden={!!error}>
         <div className="timeline">
           {hover !== undefined && (
             <div
@@ -597,6 +632,7 @@ export default function Player({
             rows={{
               Mode: s.mode,
               ...formats(s),
+              'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
               'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
               Subtitles: m.subtitles[sub] ? subtitleLabel(m.subtitles[sub]) : 'Off',
             }}

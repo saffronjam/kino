@@ -25,7 +25,13 @@ export function Facts({ rows }: { rows: Record<string, string> }) {
     </dl>
   )
 }
-export function formats({ pipeline: p }: Stream) {
+function transcodeSpeed(s: Stream) {
+  if (s.mode !== 'Transcode' && s.mode !== 'Audio transcode') return ''
+  if (s.state === 'done') return 'Complete'
+  return s.speed > 0 ? s.speed.toFixed(1) + '×' : 'Measuring…'
+}
+export function formats(s: Stream) {
+  const p = s.pipeline
   const source = p.height + 'p · ' + codecLabel(p.video) + (p.hdr ? ' HDR' : '')
   const audio = p.audio ? codecLabel(p.audio) + ' ' + p.channels + ' ch' : 'None'
   return {
@@ -35,6 +41,7 @@ export function formats({ pipeline: p }: Stream) {
       : p.output_height + 'p · H.264 · ' + p.video_kbps / 1000 + ' Mbps',
     Audio: p.copy_audio ? audio : audio + ' → AAC stereo',
     Encoder: p.encoder,
+    'Transcode speed': transcodeSpeed(s),
     'Decode & scale': p.filters,
     'Tone mapping': p.hdr && !p.copy_video ? 'HDR → SDR' : '',
   }
@@ -128,7 +135,8 @@ export function SessionRow({
                 'Sent to worker': s.worker ? mb(s.source_bytes) : '',
                 'From worker': s.worker ? mb(s.upload_bytes) : '',
                 'Ready ahead': s.worker ? Math.round(s.buffer) + ' s' : '',
-                'Processing speed': working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
+                'Processing speed':
+                  s.mode === 'Remux' && working(s) && s.speed ? s.speed.toFixed(1) + '×' : '',
               }}
             />
           </div>

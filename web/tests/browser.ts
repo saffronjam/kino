@@ -667,6 +667,8 @@ try {
   await btn('Playback info').click()
   await expect(page.getByText('480p · H.264 · 1.5 Mbps', { exact: true })).toBeVisible()
   await expect(page.getByText('libx264', { exact: true })).toBeVisible()
+  await expect(page.getByText('Transcode speed', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ready ahead', { exact: true })).toBeVisible()
   assert(
     await page
       .locator('.stats-panel')

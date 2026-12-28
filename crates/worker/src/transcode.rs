@@ -270,9 +270,12 @@ pub async fn run(
                     );
                 }
                 stopped = pause;
-                tick = time::Instant::now();
+                if !pause {
+                    tick = time::Instant::now();
+                }
             }
             if index != last {
+                let produced = time::Instant::now();
                 if count == 0 {
                     upload(&mut client, dir, &cmd.job, "init.mp4").await?;
                 }
@@ -285,9 +288,9 @@ pub async fn run(
                 }
                 fs::write(dir.join("published.m3u8"), &index).await?;
                 upload(&mut client, dir, &cmd.job, "published.m3u8").await?;
-                let speed = (seconds - prev) / tick.elapsed().as_secs_f64().max(0.01);
+                let speed = (seconds - prev) / (produced - tick).as_secs_f64().max(0.01);
                 prev = seconds;
-                tick = time::Instant::now();
+                tick = produced;
                 out.send(Report {
                     job: cmd.job.clone(),
                     state: "running".into(),
