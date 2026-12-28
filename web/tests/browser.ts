@@ -685,7 +685,26 @@ try {
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-workers.jpg' })
   await page.goto(url + '/#admin/performance')
   await expect(page.getByText('CPU utilization', { exact: true })).toBeVisible({ timeout: 15000 })
-  await page.getByRole('combobox', { name: 'Time range' }).click()
+  const timeRange = page.getByRole('combobox', { name: 'Time range' })
+  const widthChanges = () =>
+    timeRange.evaluate((button) =>
+      button
+        .parentElement!.getAnimations()
+        .some((a) => (a.effect as KeyframeEffect).getKeyframes().some((frame) => 'width' in frame)),
+    )
+  const initialWidth = (await timeRange.boundingBox())!.width
+  await timeRange.click()
+  await page.getByRole('option', { name: '24 hours' }).click()
+  assert(await widthChanges())
+  await expect.poll(widthChanges).toBe(false)
+  assert((await timeRange.boundingBox())!.width > initialWidth)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await timeRange.click()
+  await page.getByRole('option', { name: '5 min', exact: true }).click()
+  assert(!(await widthChanges()))
+  assert.equal((await timeRange.boundingBox())!.width, initialWidth)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await timeRange.click()
   await page.getByRole('option', { name: 'Custom range' }).click()
   await expect(modal).toHaveAccessibleName('Custom time range')
   await btn('Cancel').click()

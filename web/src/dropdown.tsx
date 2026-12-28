@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
 type Props = {
@@ -17,6 +25,29 @@ export function Dropdown({ label, value, options, onChange, icon }: Props) {
   const [open, setOpen] = useState(false)
   const [index, highlight] = useState(0)
   const typed = useRef({ word: '', time: 0 })
+  const width = useRef(0)
+  useLayoutEffect(() => {
+    const node = box.current!
+    // Measure the last painted width, including any interrupted transition.
+    // Leave sizing to CSS on mount, resize and in fixed-width form fields.
+    const from = width.current
+    const to = node.getBoundingClientRect().width
+    const animation =
+      from && to && Math.abs(from - to) >= 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? node.animate([{ width: from + 'px' }, { width: to + 'px' }], {
+            duration: 230,
+            easing: 'cubic-bezier(0.22, 0.8, 0.25, 1)',
+          })
+        : undefined
+    const observer = new ResizeObserver(([entry]) => {
+      width.current = entry.contentRect.width
+    })
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      animation?.cancel()
+    }
+  }, [value])
   useEffect(() => {
     if (!open) return
     const dismiss = (e: PointerEvent) => {

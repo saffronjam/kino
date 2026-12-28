@@ -529,6 +529,9 @@ nav .nav-link svg {
 .choice > svg {
   color: #bfc1c8;
 }
+.choice > span {
+  overflow: hidden;
+}
 .choice > svg:last-child {
   margin-left: auto;
   transition: transform 0.15s;
