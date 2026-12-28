@@ -31,6 +31,7 @@ import { type Account, type Media, api, art, duration, episode, passkey, message
 import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
 import { ActionDialog, Dialog } from './dialog'
+import { PairTV } from './pair'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton } from './skeleton'
@@ -137,7 +138,7 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
           fail({ text: '', active: false })
           try {
             await passkey(join ? { name, token } : { login: true })
-            history.replaceState(null, '', '#home')
+            if (action !== 'pair') history.replaceState(null, '', '#home')
             done()
           } catch (e) {
             if (join) recheck(check + 1)
@@ -205,8 +206,13 @@ function SignIn({ route, done }: { route: string; done: () => void }) {
   )
 }
 function AccountView({ data, refresh }: { data: Account; refresh: () => void }) {
+  useEffect(refresh, [refresh])
   const [err, fail] = useState('')
-  const [edit, show] = useState<{ action: 'rename' | 'label' | 'remove'; id: string; value: string }>()
+  const [edit, show] = useState<{
+    action: 'rename' | 'label' | 'remove' | 'device' | 'disconnect'
+    id: string
+    value: string
+  }>()
   async function change(action: string, id?: string) {
     fail('')
     try {
@@ -230,23 +236,39 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
               ? 'Rename account'
               : edit.action === 'label'
                 ? 'Rename passkey'
-                : 'Remove passkey?'
+                : edit.action === 'device'
+                  ? 'Rename TV'
+                  : edit.action === 'disconnect'
+                    ? 'Disconnect TV?'
+                    : 'Remove passkey?'
           }
-          action={edit.action === 'remove' ? 'Remove' : 'Save'}
-          icon={edit.action === 'remove' ? Trash2 : Save}
+          action={edit.action === 'remove' ? 'Remove' : edit.action === 'disconnect' ? 'Disconnect' : 'Save'}
+          icon={edit.action === 'remove' ? Trash2 : edit.action === 'disconnect' ? LogOut : Save}
           field={
-            edit.action === 'remove'
+            edit.action === 'remove' || edit.action === 'disconnect'
               ? undefined
               : edit.action === 'rename'
                 ? { label: 'Username', value: edit.value, min: 2, max: 40 }
-                : { label: 'Passkey name', value: edit.value, min: 1, max: 79 }
+                : {
+                    label: edit.action === 'device' ? 'TV name' : 'Passkey name',
+                    value: edit.value,
+                    min: 1,
+                    max: 79,
+                  }
           }
           close={() => show(undefined)}
           submit={async (name) => {
-            await api('account', { action: edit.action, id: edit.id, name })
+            await api('account', {
+              action: edit.action === 'disconnect' ? 'revoke' : edit.action,
+              id: edit.id,
+              name,
+            })
             refresh()
           }}
         >
+          {edit.action === 'disconnect' && (
+            <p>Playback on “{edit.value}” will stop. You can pair it again later.</p>
+          )}
           {edit.action === 'remove' && <p>You won’t be able to sign in with “{edit.value}” anymore.</p>}
         </ActionDialog>
       )}
@@ -282,6 +304,24 @@ function AccountView({ data, refresh }: { data: Account; refresh: () => void }) 
       <button className="small-btn" onClick={() => change('add')}>
         <KeyRound size={16} /> Add passkey
       </button>
+      <h3>Connected TVs</h3>
+      {data.devices?.map(([id, label, expiry]) => (
+        <div className="line" key={id}>
+          <div>
+            {label}
+            <small>Expires {date(expiry)}</small>
+          </div>
+          <button className="small-btn" onClick={() => show({ action: 'device', id, value: label })}>
+            <Pencil size={16} /> Rename
+          </button>
+          <button className="small-btn" onClick={() => show({ action: 'disconnect', id, value: label })}>
+            <LogOut size={16} /> Disconnect
+          </button>
+        </div>
+      ))}
+      <a className="small-btn" href="#pair">
+        <Tv size={16} /> Connect a TV
+      </a>
       <h3>Signed-in devices</h3>
       {data.sessions.map(([id, label, expiry]) => (
         <div className="line" key={id}>
@@ -656,11 +696,12 @@ function App() {
         route={route}
         done={() => {
           account(undefined)
-          navigate('home')
+          navigate(location.hash.slice(1) || 'home')
           refresh()
         }}
       />
     )
+  if (page === 'pair') return <PairTV name={acc.user.name} initial={id} key={route} />
   if (page === 'admin' && acc.user.admin) return <Admin page={id || 'activity'} user={acc.user.id} />
   if (page === 'play' && title)
     return (

@@ -57,14 +57,14 @@ worker server=env('KINO_SERVER', 'http://localhost:3000'):
 [group('quality')]
 fmt:
     cargo fmt --all
-    cd web && bun fmt --single-quote --no-semi --print-width=110 src tests scripts dev.ts index.html package.json tsconfig.json
+    cd web && bun fmt --single-quote --no-semi --print-width=110 src shared tv tests scripts dev.ts index.html package.json tsconfig.json
 
 # Check Rust and TypeScript formatting, types and lints.
 [group('quality')]
 check:
     cargo fmt --all --check
     cargo clippy --locked --workspace --all-targets -- -D warnings
-    cd web && bun check && bun lint src tests scripts dev.ts && bun fmt --check --single-quote --no-semi --print-width=110 src tests scripts dev.ts index.html package.json tsconfig.json
+    cd web && bun check && bun lint src shared tv tests scripts dev.ts && bun fmt --check --single-quote --no-semi --print-width=110 src shared tv tests scripts dev.ts index.html package.json tsconfig.json
 
 # Run unit tests. Include Chromium, WebAuthn and two workers with --integration.
 [group('quality')]
@@ -76,6 +76,7 @@ test integration='no':
 
 [private]
 _integration: _web
+    just tv-preview --server http://localhost:3088
     cargo build --locked --workspace
     cd web && PLAYWRIGHT_SKIP_BROWSER_GC=1 bun --bun x playwright install chromium --only-shell
     bash scripts/integration.sh
@@ -101,3 +102,37 @@ container: build
 readme: _web
     cd web && PLAYWRIGHT_SKIP_BROWSER_GC=1 bun --bun x playwright install chromium --only-shell
     cd web && bun scripts/capture-readme.ts
+
+# List signing profiles and connected Samsung TVs.
+[group('tv')]
+tv-doctor:
+    bash scripts/tv.sh doctor ''
+
+# Bundle a TV preview with keyboard controls for a local Kino server.
+[group('tv')]
+[arg('server',long)]
+tv-preview server='http://localhost:3000':
+    cd web && bun scripts/tv.ts preview "$1"
+
+# Build a Samsung TV app bound to the given HTTPS origin.
+[group('tv')]
+[arg('server',long)]
+tv-build server=env('KINO_TV_SERVER',''):
+    cd web && bun scripts/tv.ts samsung "$1"
+
+# Sign a Samsung widget with a local Tizen security profile.
+[group('tv')]
+[arg('server',long)]
+[arg('profile',long)]
+tv-package server=env('KINO_TV_SERVER','') profile='kino':
+    just tv-build --server "$1"
+    bash scripts/tv.sh package "$2"
+
+# Build, sign, install and launch Kino on a TV in Developer Mode.
+[group('tv')]
+[arg('host',long)]
+[arg('server',long)]
+[arg('profile',long)]
+tv-deploy host server=env('KINO_TV_SERVER','') profile='kino':
+    just tv-build --server "$2"
+    bash scripts/tv.sh deploy "$3" "$1"

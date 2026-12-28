@@ -1,0 +1,49 @@
+# Kino on Samsung TV
+
+This is a locally signed Tizen web app. It requires a Kino server built with the TV pairing API. The v0.0.3 server image predates that API. The app targets Tizen 7 and later. Physical testing used a 65-inch Samsung S90D running Tizen 9.
+
+## Install from source
+
+1. Set up Kino using [the source instructions](self-hosting.md#from-source). Use one HTTPS origin reachable by both your phone and TV. The TV needs to trust its certificate. Deploy the server with the updated web app and database migration before pairing.
+2. Install the Tizen CLI, SDB and Samsung TV tooling. Put the commands on your PATH or set `TIZEN_SDK_PATH` to the SDK root. Follow [Samsung’s TV setup](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html) to enable Developer Mode, enter the development computer’s LAN address and restart the TV.
+3. Create a [Samsung TV signing profile](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) named `kino`. Include the TV’s DUID in its distributor certificate. Back up the author certificate and password privately so you can sign updates. The Samsung account is used for signing. Each viewer signs in to Kino separately.
+4. Run these commands from the repository root, replacing the example origin and TV address.
+
+```sh
+just tv-doctor
+just tv-deploy --server https://kino.example.org --host 192.168.1.11
+```
+
+The deploy command bundles the selected server origin into the app, signs it with the local profile, connects over SDB, requests installation permission and launches Kino. To use another signing profile, pass `--profile NAME`. You can also supply the origin in `KINO_TV_SERVER`.
+
+- `just tv-build --server https://kino.example.org` creates the unsigned app under `web/dist-tv/`.
+- `just tv-package --server https://kino.example.org` builds and signs `web/dist-tv-package/Kino.wgt` without installing it. Keep the signed package private.
+- Repeat the deploy command with the same author certificate to update the app.
+
+## Pair a viewer
+
+Scan the QR code with your phone or open **Account → Connect a TV** in Kino. Sign in with a passkey, check that the eight characters match your TV, then select **Approve TV**. The code expires after five minutes. Select **Try again** on the TV for a fresh code.
+
+The TV shares your library, playback history and subtitle preferences. It has viewer access even when an administrator pairs it. Use **Account → Connected TVs** in the browser to rename a TV or disconnect it and stop playback. You can also disconnect from the TV’s account page.
+
+## Remote controls
+
+| Control | Action |
+| --- | --- |
+| Left / Right in the top bar | Switch sections immediately |
+| Down or OK in the top bar | Enter the current section |
+| Arrows, then OK | Focus a tile and open it |
+| Play/Pause | Play a focused movie or episode, then pause or resume |
+| Up during playback | Focus the timeline |
+| Left / Right on the timeline or with controls hidden | Skip ten seconds. Repeated presses combine into a single seek |
+| Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
+| Back | Close the open menu, leave playback or go back a page. Back at Home exits Kino |
+
+## Development
+
+Run `just dev` and `just tv-preview`, then open `web/dist-tv-preview/index.html` in Chromium on that computer. The preview uses a separate device session. Use the arrow keys, Enter, Escape and Space. The preview accepts loopback HTTP. Installable builds require HTTPS.
+
+- `web/tv/platforms/platform.ts` defines the remote, storage, lifecycle and playback interfaces. Samsung-specific keys, display capabilities and AVPlay calls live under `web/tv/platforms/samsung/`.
+- `web/tv/session.ts` requests streams, handles playback changes, reports progress and follows worker failover. AVPlay handles native playback. For precise seeks inside direct H.264 MP4 and MKV files the Samsung adapter tries HTML video first. The server can remux or transcode when the TV cannot open a direct stream.
+- `crates/server/src/tv.rs` limits cross-origin requests to the TV API. The QR code contains the short approval code. A separate device secret redeems approval. The app keeps its 15-minute bearer token in memory and stores a rotating refresh token locally. Sessions expire after 90 days without refresh. Media URLs grant access to one active stream. Exclude these URLs from proxy access logs.
+- `just test --integration` runs the browser preview against a temporary server and workers, including access checks, navigation, playback, seeking and disconnection. To verify a physical TV, deploy, pair, switch sections with the remote, resume a title, try 480p with a worker enabled, check subtitles, and disconnect the TV from the browser.

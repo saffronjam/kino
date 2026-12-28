@@ -8,3 +8,7 @@
 *.pem
 /playwright-report/
 /test-results/
+
+/web/dist-tv*/
+*.wgt
+*.p12

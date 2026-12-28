@@ -54,6 +54,20 @@ impl Auth {
         })
     }
 }
+#[derive(Clone)]
+pub struct Viewer {
+    pub user: User,
+    pub tv: bool,
+}
+pub async fn browser(
+    State(a): State<App>,
+    mut req: Request,
+    next: axum::middleware::Next,
+) -> Result<Response> {
+    let user = user(&a, req.headers()).await?;
+    req.extensions_mut().insert(Viewer { user, tv: false });
+    Ok(next.run(req).await)
+}
 pub async fn user(a: &App, h: &HeaderMap) -> Result<User> {
     let cookie = if a.origin.starts_with("https:") {
         "__Host-kino="
@@ -65,7 +79,7 @@ pub async fn user(a: &App, h: &HeaderMap) -> Result<User> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').find_map(|s| s.trim().strip_prefix(cookie)))
         .ok_or(Error::Login)?;
-    sqlx::query_as("SELECT users.id,name,admin,sessions.id session FROM users JOIN sessions ON users.id=sessions.user WHERE sessions.id=? AND expires>unixepoch() AND suspended=0").bind(digest(token)).fetch_optional(&a.db).await?.ok_or(Error::Login)
+    sqlx::query_as("SELECT users.id,name,admin,sessions.id session FROM users JOIN sessions ON users.id=sessions.user WHERE sessions.id=? AND expires>unixepoch() AND suspended=0 AND NOT EXISTS (SELECT 1 FROM tv_devices WHERE session=sessions.id)").bind(digest(token)).fetch_optional(&a.db).await?.ok_or(Error::Login)
 }
 pub async fn ticket(
     db: &SqlitePool,
@@ -388,6 +402,11 @@ pub async fn account(
         "remove" => {
             require(sqlx::query("DELETE FROM credentials WHERE user=? AND id=? AND (SELECT count(*) FROM credentials WHERE user=?)>1").bind(&u.id).bind(key).bind(&u.id).execute(&a.db).await?.rows_affected()==1,"Keep one passkey")?;
         }
+        "device" => {
+            require(!label.is_empty() && label.len() < 80, "Invalid device name")?;
+            sqlx::query("UPDATE sessions SET agent=? WHERE id=? AND user=? AND id IN (SELECT session FROM tv_devices)")
+                .bind(label).bind(key).bind(&u.id).execute(&a.db).await?;
+        }
         "logout" | "revoke" => {
             let login = if v["action"] == "logout" {
                 &u.session
@@ -419,16 +438,19 @@ async fn account_info(a: &App, u: &User) -> Result<Value> {
             .fetch_all(&a.db)
             .await?;
     let sessions: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT id,agent,expires FROM sessions WHERE user=? AND expires>unixepoch()",
+        "SELECT id,agent,expires FROM sessions WHERE user=? AND expires>unixepoch() AND id NOT IN (SELECT session FROM tv_devices)",
     )
     .bind(&u.id)
     .fetch_all(&a.db)
     .await?;
+    let devices: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT id,agent,expires FROM sessions JOIN tv_devices ON id=session WHERE user=? AND expires>unixepoch()",
+    ).bind(&u.id).fetch_all(&a.db).await?;
     let prefs: String = sqlx::query_scalar("SELECT prefs FROM users WHERE id=?")
         .bind(&u.id)
         .fetch_one(&a.db)
         .await?;
     Ok(
-        json!({"user":u,"keys":keys,"sessions":sessions,"current":u.session,"prefs":serde_json::from_str::<Value>(&prefs)?}),
+        json!({"user":u,"keys":keys,"sessions":sessions,"devices":devices,"current":u.session,"prefs":serde_json::from_str::<Value>(&prefs)?}),
     )
 }

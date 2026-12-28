@@ -4,9 +4,10 @@ mod library;
 mod pki;
 mod providers;
 mod stream;
+mod tv;
 use anyhow::Context;
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path as Param, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -104,6 +105,7 @@ struct Server {
     media: PathBuf,
     origin: String,
     auth: auth::Auth,
+    pairing: tokio::sync::Mutex<tv::Pairings>,
     pki: pki::Pki,
     pool: tokio::sync::Mutex<stream::Pool>,
     settings: RwLock<Settings>,
@@ -134,11 +136,23 @@ async fn assets(uri: axum::http::Uri) -> Response {
     }
     StatusCode::NOT_FOUND.into_response()
 }
+// Only these viewer operations are shared with paired TVs.
+fn viewer_routes() -> Router<App> {
+    Router::new()
+        .route("/library", get(library::list))
+        .route("/library/dismiss", post(library::dismiss))
+        .route("/assets/{id}/{file}", get(library::asset))
+        .route("/play", post(stream::play))
+        .route("/heartbeat", post(stream::heartbeat))
+}
+
 async fn security(State(a): State<App>, req: Request, next: axum::middleware::Next) -> Response {
-    if !matches!(
-        *req.method(),
-        axum::http::Method::GET | axum::http::Method::HEAD
-    ) && !(req.uri().path() == "/api/enroll" && !req.headers().contains_key("origin"))
+    if !req.uri().path().starts_with("/api/tv/")
+        && !matches!(
+            *req.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        )
+        && !(req.uri().path() == "/api/enroll" && !req.headers().contains_key("origin"))
         && req.headers().get("origin").and_then(|v| v.to_str().ok()) != Some(&a.origin)
     {
         return Error::Denied.into_response();
@@ -238,6 +252,7 @@ async fn main() -> anyhow::Result<()> {
         dir,
         media,
         auth,
+        pairing: Default::default(),
         pki,
         origin: args.origin,
         pool: Default::default(),
@@ -256,14 +271,18 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/finish", post(auth::finish))
         .route("/api/account", post(auth::account))
         .route("/api/enroll", post(stream::enroll))
-        .route("/api/library", get(library::list))
-        .route("/api/library/dismiss", post(library::dismiss))
-        .route("/api/assets/{id}/{file}", get(library::asset))
-        .route("/api/play", post(stream::play))
-        .route("/api/heartbeat", post(stream::heartbeat))
+        .route("/api/pair", post(tv::approve))
+        .nest(
+            "/api",
+            viewer_routes().route_layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                auth::browser,
+            )),
+        )
         .route("/api/stream/{sid}/{job}/{file}", get(stream::serve))
         .route("/api/admin", post(admin::action))
         .route("/api/events", get(admin::events))
+        .nest("/api/tv", tv::routes(&app))
         .fallback(get(assets))
         .layer(axum::extract::DefaultBodyLimit::max(128 * 1024))
         .layer(axum::middleware::from_fn_with_state(app.clone(), security))

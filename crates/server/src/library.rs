@@ -442,10 +442,10 @@ pub async fn update(a: &App, uid: &str, m: &Media) -> anyhow::Result<()> {
 }
 pub async fn dismiss(
     State(a): State<App>,
-    h: HeaderMap,
+    Extension(viewer): Extension<auth::Viewer>,
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
-    let u = auth::user(&a, &h).await?;
+    let u = viewer.user;
     let media = field(&v, "media");
     require(!media.is_empty(), "Missing media ID")?;
     sqlx::query("UPDATE progress SET dismissed=1 WHERE user=? AND media=?")
@@ -455,8 +455,11 @@ pub async fn dismiss(
         .await?;
     Ok(Json(json!({})))
 }
-pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
-    let u = auth::user(&a, &h).await?;
+pub async fn list(
+    State(a): State<App>,
+    Extension(viewer): Extension<auth::Viewer>,
+) -> Result<Json<Value>> {
+    let u = viewer.user;
     let rows: Vec<(String, String, i64, f64, i64, bool, bool)> = sqlx::query_as(
         "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0),coalesce(dismissed,0),coalesce(watched,0)
          FROM media LEFT JOIN progress ON media.id=progress.media AND progress.user=?
@@ -486,9 +489,8 @@ pub async fn list(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
 pub async fn asset(
     State(a): State<App>,
     Param((uid, file)): Param<(String, String)>,
-    h: HeaderMap,
+    _: Extension<auth::Viewer>,
 ) -> Result<Response> {
-    auth::user(&a, &h).await?;
     let valid = uuid::Uuid::parse_str(&uid).is_ok()
         && (file == "cover.jpg"
             || [("sheet", ".jpg"), ("sub", ".vtt")].iter().any(|(s, e)| {

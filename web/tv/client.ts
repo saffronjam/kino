@@ -1,0 +1,119 @@
+import type { Platform } from './platforms/platform'
+import type { Preferences } from '../src/settings'
+
+type Tokens = { access: string; refresh: string; expires: number; version: number }
+export type Pairing = { device: string; code: string; interval: number; expires: number; version: number }
+export type Profile = { name: string; device: string; prefs: Partial<Preferences>; version: number }
+
+export class TVClient {
+  private access = ''
+  private expiry = 0
+  private rotating?: Promise<void>
+  private readonly key: string
+  constructor(
+    readonly origin: string,
+    private storage: Platform['storage'],
+    private signedOut: () => void,
+  ) {
+    this.key = 'kino.tv.' + origin
+  }
+  get paired() {
+    return Boolean(this.storage.getItem(this.key))
+  }
+  private save(tokens: Tokens) {
+    if (tokens.version !== 1) throw Error('Update Kino TV to connect to this server.')
+    this.storage.setItem(this.key, tokens.refresh)
+    this.access = tokens.access
+    this.expiry = Date.now() + 1000 * (tokens.expires - 30)
+  }
+  private clear() {
+    this.storage.removeItem(this.key)
+    this.access = ''
+    this.expiry = 0
+    this.signedOut()
+  }
+  private async request(path: string, body?: unknown, access?: string) {
+    const headers = new Headers()
+    if (access) headers.set('Authorization', 'Bearer ' + access)
+    if (body !== undefined) headers.set('Content-Type', 'application/json')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 12000)
+    try {
+      return await fetch(this.origin + '/api/tv/' + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        body: JSON.stringify(body),
+        headers,
+        signal: controller.signal,
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        keepalive: path === 'heartbeat',
+      })
+    } catch {
+      throw Error('Cannot reach Kino. Check the TV’s network connection.')
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  private async result<T>(r: Response): Promise<T> {
+    if (r.status === 404 || r.status === 405) throw Error('This server needs an update to support Kino TV.')
+    if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || 'Request failed. Please try again.')
+    return r.json()
+  }
+  async start() {
+    const pair = await this.result<Pairing>(await this.request('pair/start', {}))
+    if (pair.version !== 1) throw Error('Update Kino TV to connect to this server.')
+    return pair
+  }
+  async poll(device: string) {
+    const data = await this.result<Tokens | { expired: true } | { pending: true; interval: number }>(
+      await this.request('pair/poll', { device }),
+    )
+    if ('access' in data) {
+      this.save(data)
+      return 'approved'
+    }
+    return 'expired' in data ? 'expired' : data.interval
+  }
+  private renew() {
+    if (!this.rotating) {
+      this.rotating = this.rotate().finally(() => {
+        this.rotating = undefined
+      })
+    }
+    return this.rotating
+  }
+  private async rotate() {
+    const refresh = this.storage.getItem(this.key)
+    if (!refresh) throw Error('Pair this TV again.')
+    const res = await this.request('refresh', { refresh })
+    if (res.status === 401) {
+      this.clear()
+      throw Error('Pair this TV again.')
+    }
+    const tokens = await this.result<Tokens>(res)
+    if (this.storage.getItem(this.key) === refresh) this.save(tokens)
+  }
+  private async authorized(path: string, body?: unknown) {
+    if (Date.now() >= this.expiry) await this.renew()
+    const token = this.access
+    let r = await this.request(path, body, token)
+    if (r.status === 401 && this.paired) {
+      if (this.access === token) await this.renew()
+      r = await this.request(path, body, this.access)
+    }
+    return r
+  }
+  async api<T>(path: string, body?: unknown) {
+    return this.result<T>(await this.authorized(path, body))
+  }
+  async asset(path: string) {
+    const r = await this.authorized(path.replace(/^\/api\//, ''))
+    if (!r.ok) throw Error('Asset unavailable')
+    return r.blob()
+  }
+  async logout() {
+    await this.api('logout', {})
+    this.clear()
+  }
+}

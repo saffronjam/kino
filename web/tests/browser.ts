@@ -1,3 +1,4 @@
+import { checkTV } from './tv'
 import { checkSeries } from './series'
 import { checkLoading } from './loading'
 import { chromium, expect, type Page } from '@playwright/test'
@@ -642,6 +643,7 @@ try {
   await request('heartbeat', { id: copied.stream.id, position: 5, stop: true })
   await admin('policy', two.id, { ...policy, priority: 201 })
   await transcode('Original', 'CPU', episode, true)
+  await checkTV(page, url, movie)
   await page.goto(url + '/#admin/workers')
   await expect(page.getByRole('heading', { name: 'Workers', exact: true })).toBeVisible()
   await expect(page.locator('.live-status')).toHaveCSS('cursor', 'default')

@@ -14,4 +14,4 @@
 
 <p align="center"><img src="docs/images/mobile.webp" width="620" alt="Kino on mobile with the home library and a movie ready to resume"></p>
 
-[Add a worker](docs/self-hosting.md#workers) · [Upgrade Kino](docs/self-hosting.md#upgrades) · [Development and testing](AGENTS.md#checks-and-packaging)
+[Samsung TV](docs/samsung-tv.md) · [Add a worker](docs/self-hosting.md#workers) · [Upgrade Kino](docs/self-hosting.md#upgrades) · [Development and testing](AGENTS.md#checks-and-packaging)

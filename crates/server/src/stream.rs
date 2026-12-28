@@ -134,6 +134,8 @@ pub struct Session {
     #[serde(skip)]
     login: String,
     #[serde(skip)]
+    media_grant: Option<String>,
+    #[serde(skip)]
     cmd: Command,
     #[serde(skip)]
     attempts: Vec<(String, String)>,
@@ -147,7 +149,11 @@ impl Session {
         } else {
             "index.m3u8"
         };
-        json!({"stream":self,"url":format!("/api/stream/{}/{}/{file}",self.id,self.job),"offset":self.cmd.offset,"height":self.cmd.height,"kbps":self.cmd.kbps})
+        let base = self.media_grant.as_ref().map_or_else(
+            || "/api/stream".to_owned(),
+            |grant| format!("/api/tv/media/{grant}"),
+        );
+        json!({"stream":self,"url":format!("{base}/{}/{}/{file}",self.id,self.job),"offset":self.cmd.offset,"height":self.cmd.height,"kbps":self.cmd.kbps})
     }
     pub(super) fn working(&self) -> bool {
         matches!(self.state.as_str(), "starting" | "running") && !self.worker.is_empty()
@@ -267,8 +273,12 @@ impl Pool {
         }
     }
 }
-pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Json<Value>> {
-    let user = auth::user(&a, &h).await?;
+pub async fn play(
+    State(a): State<App>,
+    Extension(viewer): Extension<auth::Viewer>,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = viewer.user;
     let media = field(&v, "media");
     let (path, size, info): (String, i64, String) =
         sqlx::query_as("SELECT path,size,info FROM media WHERE id=? AND available=1")
@@ -312,6 +322,7 @@ pub async fn play(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> R
         title: m.title.clone(),
         user: user.id,
         login: user.session,
+        media_grant: viewer.tv.then(secret),
         mode: String::new(),
         pipeline: Pipeline::default(),
         quality: String::new(),
@@ -444,10 +455,10 @@ pub async fn end_access(a: &App, user: &str, login: Option<&str>) {
 }
 pub async fn heartbeat(
     State(a): State<App>,
-    h: HeaderMap,
+    Extension(viewer): Extension<auth::Viewer>,
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
-    let u = auth::user(&a, &h).await?;
+    let u = viewer.user;
     let sid = field(&v, "id");
     let mut pool = a.pool.lock().await;
     let s = pool
@@ -522,6 +533,30 @@ pub async fn serve(
         .filter(|s| s.login == u.session && s.job == job)
         .cloned()
         .ok_or(Error::Denied)?;
+    send_media(a, s, file, req).await
+}
+// A native video element cannot attach API authorization headers. Its random
+// URL grants only this live stream and its relative HLS segments. It dies on
+// stop, replacement, logout, or the normal missed-heartbeat timeout.
+pub async fn tv_serve(
+    State(a): State<App>,
+    Param((grant, sid, job, file)): Param<(String, String, String, String)>,
+    req: Request,
+) -> Result<Response> {
+    let s = a
+        .pool
+        .lock()
+        .await
+        .sessions
+        .get(&sid)
+        .filter(|s| s.job == job && s.media_grant.as_ref() == Some(&grant))
+        .cloned()
+        .ok_or(Error::Denied)?;
+    send_media(a, s, file, req).await
+}
+async fn send_media(a: App, s: Session, file: String, req: Request) -> Result<Response> {
+    let sid = s.id.clone();
+    let job = s.job.clone();
     let path = if s.worker.is_empty() {
         require(file == "original", "Invalid stream")?;
         source(&a, &s.cmd.source).await?

@@ -11,5 +11,5 @@
     "types": ["bun"],
     "lib": ["DOM", "DOM.Iterable", "ESNext"]
   },
-  "include": ["src", "dev.ts", "scripts", "tests"]
+  "include": ["src", "shared", "tv", "dev.ts", "scripts", "tests"]
 }

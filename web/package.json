@@ -12,14 +12,16 @@
     "@simplewebauthn/browser": "^13.2.2",
     "hls.js": "^1.6.15",
     "lucide-react": "0.562.0",
+    "qrcode.react": "^4.2.0",
     "react": "19.2.3",
     "react-colorful": "5.9.0",
     "react-dom": "19.2.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.0",
     "@types/bun": "^1.5.0",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "@playwright/test": "^1.58.0"
+    "esbuild": "^0.28.2"
   }
 }

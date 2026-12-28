@@ -2,6 +2,7 @@ import { startRegistration, startAuthentication } from '@simplewebauthn/browser'
 import type { Preferences } from './settings'
 export type Account = {
   user: { id: string; name: string; admin: boolean }
+  devices?: [string, string, number][]
   current: string
   keys: [string, string, number][]
   sessions: [string, string, number][]

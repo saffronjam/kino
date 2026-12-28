@@ -1,0 +1,283 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ArrowLeft, LogOut, Search, UserRound } from 'lucide-react'
+import { Brand } from '../src/brand'
+import { message, type Media } from '../src/api'
+import { titles, type Title } from '../src/catalog'
+import { defaultPreferences } from '../src/settings'
+import { TVClient, type Profile } from './client'
+import { Gallery, Browse, Details, Episodes } from './library'
+import { RetryButton } from './retry'
+import { PairScreen } from './pair'
+import { Player } from './player'
+import { move, focusable } from './navigation'
+import { browser } from './platforms/browser'
+import { samsung, type SamsungWindow } from './platforms/samsung'
+import './tv.css'
+
+declare const KINO_ORIGIN: string
+declare const KINO_SAMSUNG: boolean
+const platform = KINO_SAMSUNG ? samsung(window as unknown as SamsungWindow) : browser
+const nav = ['Home', 'Movies', 'Series', 'Search', 'Account'] as const
+type Section = (typeof nav)[number]
+type Entry = { page: Section | 'Details' | 'Episodes' | 'Confirm'; id?: string; focus?: string }
+function App() {
+  const [connected, setConnected] = useState<boolean>()
+  const [client] = useState(() => new TVClient(KINO_ORIGIN, platform.storage, () => setConnected(false)))
+  const paired = useCallback(() => setConnected(true), [])
+  if (!(connected ?? client.paired)) return <PairScreen client={client} platform={platform} paired={paired} />
+  return <Library client={client} />
+}
+
+function Library({ client }: { client: TVClient }) {
+  const [history, setHistory] = useState<Entry[]>([{ page: 'Home' }])
+  const [query, search] = useState('')
+  const [data, load] = useState<{ profile: Profile; items: Media[] }>()
+  const [error, fail] = useState('')
+  const [retrying, retry] = useState(false)
+  const [start, play] = useState<number>()
+  const generation = useRef(0)
+  const invalidate = useCallback(() => {
+    generation.current += 1
+  }, [])
+  const current = history[history.length - 1]
+  const section = history[0].page
+  const items = data?.items
+  const catalog = useMemo(() => titles(items || []), [items])
+  const selected = items?.find((m) => m.id === current.id) || catalog.find((m) => m.id === current.id)
+  const playing = start !== undefined
+  const refresh = useCallback(async () => {
+    const n = ++generation.current
+    try {
+      const [profile, library] = await Promise.all([
+        client.api<Profile>('profile'),
+        client.api<{ items: Media[] }>('library'),
+      ])
+      if (profile.version !== 1) throw Error('Update Kino TV to connect to this server.')
+      if (generation.current === n) {
+        load({ profile, items: library.items })
+        fail('')
+      }
+    } catch (e) {
+      if (generation.current === n) fail(message(e))
+    }
+  }, [client])
+  useEffect(() => {
+    if (playing) return
+    void refresh()
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh()
+    }, 30000)
+    const unsubscribe = platform.lifecycle((active) => {
+      if (active) void refresh()
+    })
+    return () => {
+      invalidate()
+      clearInterval(timer)
+      unsubscribe()
+    }
+  }, [playing, refresh, invalidate])
+  function push(entry: Entry) {
+    const focus = (document.activeElement as HTMLElement)?.dataset.id
+    setHistory([...history.slice(0, -1), { ...current, focus }, entry])
+  }
+  function select(m: Title) {
+    push({ page: 'episodes' in m ? 'Episodes' : 'Details', id: m.id })
+  }
+  function back() {
+    if (history.length > 1) setHistory(history.slice(0, -1))
+    else if (section !== 'Home') setHistory([{ page: 'Home' }])
+    else platform.exit()
+  }
+  const ready = !!data
+  useLayoutEffect(() => {
+    if (playing) return
+    const target =
+      current.focus &&
+      Array.from(document.querySelectorAll<HTMLElement>('[data-id]')).find(
+        (el) => el.dataset.id === current.focus,
+      )
+    const node =
+      target ||
+      document.querySelector<HTMLElement>('[data-start],.episodes button') ||
+      document.querySelector<HTMLElement>('[aria-current="page"]') ||
+      document.querySelector<HTMLElement>(focusable)
+    window.scrollTo(0, 0)
+    node?.focus({ preventScroll: true })
+    node?.scrollIntoView({ block: 'nearest' })
+  }, [current, playing, ready])
+  useEffect(() => {
+    if (playing) return
+    return platform.subscribe((key) => {
+      const header = document.activeElement?.closest('nav')
+      if (header && (key === 'left' || key === 'right')) {
+        const index = nav.findIndex((page) => page === section)
+        const page = nav[index + (key === 'right' ? 1 : -1)]
+        if (page) setHistory([{ page }])
+      } else if (header && (key === 'down' || key === 'select')) {
+        document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-id="disconnect"]')?.focus()
+      } else if (key === 'back') back()
+      else if (key === 'play' || key === 'toggle') {
+        const focused = document.activeElement as HTMLElement
+        const item = items?.find((m) => focused.dataset.id?.endsWith(m.id))
+        if (item) {
+          select(item)
+          play(item.position)
+        } else if (selected && !('episodes' in selected)) play(selected.position)
+      } else {
+        move(key, document.body)
+        if (key === 'up' && document.activeElement?.closest('nav'))
+          document.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
+      }
+    })
+  })
+  if (!data)
+    return (
+      <main className="center">
+        {error ? (
+          <RetryButton
+            busy={retrying}
+            error={error}
+            retry={() => {
+              retry(true)
+              void refresh().finally(() => retry(false))
+            }}
+          />
+        ) : (
+          <span role="status" className="spinner" />
+        )}
+      </main>
+    )
+  const { profile } = data
+  const prefs = { ...defaultPreferences, ...profile.prefs }
+  const watching = data.items
+    .filter((m) => m.position > 0 && !m.dismissed)
+    .sort((a, b) => b.updated - a.updated)
+  const common = { client, select }
+  const movies = catalog.filter((m) => !('episodes' in m)),
+    series = catalog.filter((m) => 'episodes' in m)
+  const results = catalog.filter((m) => m.title.toLowerCase().includes(query.trim().toLowerCase()))
+  if (playing && selected && !('episodes' in selected))
+    return (
+      <Player
+        platform={platform}
+        client={client}
+        media={selected}
+        start={start}
+        prefs={prefs}
+        back={() => play(undefined)}
+      />
+    )
+  return (
+    <main className="library">
+      {history.length === 1 && (
+        <header>
+          <Brand />
+          <nav>
+            {nav.map((page) => (
+              <button
+                key={page}
+                aria-current={page === section ? 'page' : undefined}
+                onClick={() => {
+                  if (page === 'Search') search('')
+                  setHistory([{ page }])
+                }}
+              >
+                {page === 'Account' ? (
+                  <>
+                    <UserRound />
+                    {profile.name}
+                  </>
+                ) : page === 'Search' ? (
+                  <>
+                    <Search />
+                    Search
+                  </>
+                ) : (
+                  page
+                )}
+              </button>
+            ))}
+          </nav>
+        </header>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div key={current.page} className="view">
+        {current.page === 'Home' ? (
+          <>
+            <Gallery {...common} items={watching} watching title="Continue watching" />
+            <Gallery {...common} items={catalog.slice(0, 12)} title="Recently added" />
+            <Gallery {...common} items={series.slice(0, 8)} title="Series" />
+            {!catalog.length && <p>Your library is empty.</p>}
+          </>
+        ) : current.page === 'Movies' || current.page === 'Series' ? (
+          <Browse {...common} items={section === 'Movies' ? movies : series} />
+        ) : current.page === 'Search' ? (
+          <>
+            <input
+              type="search"
+              aria-label="Search your library"
+              placeholder="Search your library"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <Gallery {...common} items={results} />
+            {!results.length && <p>No titles found</p>}
+          </>
+        ) : current.page === 'Account' ? (
+          <>
+            <h1>{profile.name}</h1>
+            <p>
+              {profile.device} · {new URL(client.origin).host}
+            </p>
+            <p>
+              Playback quality · {prefs.quality}
+              <br />
+              Subtitles · {prefs.subtitles}
+            </p>
+            <button data-id="disconnect" onClick={() => push({ page: 'Confirm' })}>
+              <LogOut />
+              Disconnect TV
+            </button>
+          </>
+        ) : current.page === 'Confirm' ? (
+          <div className="center">
+            <h2>Disconnect this TV?</h2>
+            <p>You’ll need to pair again to watch as {profile.name}.</p>
+            <div className="tools">
+              <button onClick={back}>
+                <ArrowLeft />
+                Cancel
+              </button>
+              <button onClick={() => client.logout().catch((e) => fail(message(e)))}>
+                <LogOut />
+                Disconnect
+              </button>
+            </div>
+          </div>
+        ) : !selected ? (
+          <button onClick={back}>
+            <ArrowLeft />
+            This title is unavailable
+          </button>
+        ) : 'episodes' in selected ? (
+          <Episodes {...common} back={back} show={selected} />
+        ) : (
+          <Details
+            client={client}
+            back={back}
+            play={play}
+            media={selected}
+            dismiss={() =>
+              client
+                .api('library/dismiss', { media: selected.id })
+                .then(refresh)
+                .catch((e) => fail(message(e)))
+            }
+          />
+        )}
+      </div>
+    </main>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)
