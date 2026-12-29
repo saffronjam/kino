@@ -205,6 +205,12 @@
 .folder-children svg:last-child {
   margin-left: auto;
 }
+@media (min-width: 761px) {
+  .source-health {
+    width: 1%;
+    text-align: center;
+  }
+}
 .source-health .icon-btn {
   margin: -4px -6px;
   width: 36px;

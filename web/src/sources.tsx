@@ -350,11 +350,12 @@ export function LibrarySources({
             <Plus size={16} /> Add folder
           </button>
         }
-        columns={['Folder', 'Type', 'Health', 'Actions']}
+        columns={['Health', 'Folder', 'Type', 'Actions']}
         empty={!saved.length ? 'No folders added' : undefined}
       >
         {saved.map(({ path, kind }) => (
           <tr key={path}>
+            <SourceHealth path={path} issues={reports?.[path]?.issues} failed={failed} />
             <td>
               <strong>/{path}</strong>
             </td>
@@ -364,7 +365,6 @@ export function LibrarySources({
                 {kinds[kind]}
               </span>
             </td>
-            <SourceHealth path={path} issues={reports?.[path]?.issues} failed={failed} />
             <td>
               <div className="cell-actions">
                 {scan(path, busy)}

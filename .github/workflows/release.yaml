@@ -40,7 +40,7 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           rustup override set 1.99.1
           just setup
-          just build
+          KINO_VERSION="$GITHUB_REF_NAME" just build
 
       - name: Build and verify both images before publishing
         run: |

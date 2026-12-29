@@ -2,7 +2,6 @@
 .admin {
   --rail: clamp(222px,17vw,270px);
   --inset: clamp(28px,3.8vw,88px);
-  --bar: 72px;
   --line: #292b30;
   --surface: #141518;
   --row-hover: #1a1b1f;
@@ -38,7 +37,8 @@
   font-weight: 420;
 }
 .admin .brand {
-  height: var(--bar);
+  height: 72px;
+  flex-shrink: 0;
   padding: 0 28px;
   font-size: 30px;
 }
@@ -55,7 +55,7 @@
   background: var(--surface);
 }
 .side-links {
-  padding: 8px 14px 40px;
+  padding: 0 14px 28px;
 }
 .side-links small {
   color: var(--quiet);
@@ -66,8 +66,7 @@
 .side-links small:first-child {
   margin-top: 19px;
 }
-.side-links a,
-.return-link {
+.side-links a {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -78,11 +77,12 @@
   color: var(--soft);
   font-weight: 490;
 }
-.return-link {
-  margin: auto 14px 0;
+.admin .build-version {
+  margin: auto auto 0;
+  color: var(--quiet);
+  font-size: 13px;
 }
-.side-links a:hover,
-.return-link:hover {
+.side-links a:hover {
   color: white;
   background: #ffffff08;
 }
@@ -103,22 +103,6 @@
 .admin-workspace {
   margin-left: var(--rail);
 }
-.admin-bar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  min-height: var(--bar);
-  padding: 0 var(--inset);
-  padding-inline-start: min(28px, var(--inset));
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-bottom: 1px solid var(--line);
-  background: #101113;
-}
-.admin-path,
-.admin-tools,
-.live-status,
 .admin-button,
 .text-link,
 .admin-section-heading,
@@ -128,45 +112,6 @@
 .task-name {
   display: flex;
   align-items: center;
-}
-.admin-path {
-  gap: 10px;
-  font:
-    14px/1.5 ui-monospace,
-    'SFMono-Regular',
-    Consolas,
-    monospace;
-  color: var(--muted);
-  -webkit-user-select: none;
-  user-select: none;
-  cursor: pointer;
-}
-.admin-path a {
-  padding-block: 10px;
-  transition: color var(--motion-fade);
-}
-.admin-path a:hover,
-.admin-path a:focus-visible {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.admin-path [aria-hidden] {
-  color: #777881;
-}
-.admin-path [aria-current] {
-  color: #c7c7ce;
-  animation: admin-crumb var(--motion-panel);
-}
-@keyframes admin-crumb {
-  from {
-    opacity: 0;
-    transform: translateX(6px);
-  }
-}
-.admin-tools {
-  margin-left: auto;
-  gap: 24px;
 }
 .admin .choice,
 .admin-button {
@@ -190,15 +135,10 @@
   background: #27292d;
   border-color: #4e5056;
 }
-.live-status {
+.update-warning {
   font-size: 0.9em;
-  gap: 9px;
-  color: var(--muted);
-  padding: 8px 0;
-  cursor: default;
-  user-select: none;
+  margin-bottom: 16px;
 }
-.live-status i,
 .method i {
   width: 7px;
   height: 7px;
@@ -293,7 +233,6 @@
 }
 .session-row,
 .session-line .method,
-.live-status,
 .status-chip {
   animation: fade-in var(--motion-fade);
 }
@@ -643,7 +582,9 @@
   .admin {
     --rail: 240px;
     --inset: 24px;
-    --bar: 60px;
+  }
+  .admin .brand {
+    height: 60px;
   }
   .admin-rail {
     visibility: hidden;
@@ -656,7 +597,13 @@
   }
   .admin .drawer-toggle {
     display: inline-flex;
-    margin-left: -10px;
+    float: left;
+    margin: 0 10px 0 -8px;
+  }
+  .admin h1 {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
   }
   .admin .drawer-background {
     display: block;
@@ -665,15 +612,6 @@
     z-index: 20;
     background: #0009;
   }
-  .admin-bar {
-    gap: 6px;
-  }
-  .admin-path {
-    gap: 7px;
-  }
-  .admin-tools {
-    gap: 14px;
-  }
 }
 @media (max-width: 760px) {
   body:has(.admin) {
@@ -681,9 +619,6 @@
   }
   .admin {
     --inset: 5vw;
-  }
-  .admin .admin-path {
-    display: none;
   }
   .admin-main {
     padding-top: 23px;
@@ -861,14 +796,6 @@
   }
 }
 @media (max-width: 540px) {
-  .admin-bar > strong {
-    display: none;
-  }
-  .admin-tools {
-    flex: 1;
-    justify-content: space-between;
-    gap: 5px;
-  }
   .switcher button {
     font-size: 12px;
     padding: 5px 8px;

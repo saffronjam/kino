@@ -251,10 +251,6 @@ button[aria-busy='true'] .busy-icon .spin {
 .player .timeline input {
   touch-action: none;
 }
-.admin .live-status {
-  margin-left: auto;
-  gap: 8px;
-}
 .admin section.worker {
   margin-block: 32px;
 }

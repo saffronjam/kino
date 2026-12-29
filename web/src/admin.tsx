@@ -1446,8 +1446,8 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     [history, append] = useState<History>({ samples: [] }),
     [error, fail] = useState(''),
     [drawer, toggle] = useState(false),
-    [connection, connect] = useState<'Connecting' | 'Live' | 'Reconnecting' | 'Disconnected'>('Connecting')
-  const disconnected = connection === 'Disconnected' || connection === 'Reconnecting'
+    [connectionWarning, setConnectionWarning] = useState('')
+  const disconnected = !!connectionWarning
   const run: Run = async (action, id, value) => {
     try {
       fail('')
@@ -1468,14 +1468,19 @@ export default function Admin({ page, user }: { page: string; user: string }) {
     const source = new EventSource('/api/events')
     source.onmessage = (e) => {
       const sample: Live = JSON.parse(e.data)
-      connect('Live')
+      setConnectionWarning('')
       append(({ live, samples }) => ({
         previous: live,
         live: sample,
         samples: [...samples.slice(-43199), measure(sample, live)],
       }))
     }
-    source.onerror = () => connect(source.readyState === EventSource.CLOSED ? 'Disconnected' : 'Reconnecting')
+    source.onerror = () =>
+      setConnectionWarning(
+        source.readyState === EventSource.CLOSED
+          ? 'Live updates disconnected'
+          : 'Reconnecting to live updates…',
+      )
     return () => source.close()
   }, [])
   useEffect(() => {
@@ -1496,9 +1501,13 @@ export default function Admin({ page, user }: { page: string; user: string }) {
       {drawer && (
         <button aria-label="Close menu" className="drawer-background" onClick={() => toggle(false)} />
       )}
-      <aside className="admin-rail">
+      <aside className="admin-rail" id="admin-menu">
         <Brand />
         <div className="side-links">
+          <a href="#home">
+            <ArrowLeft size={18} />
+            Back to library
+          </a>
           {pages.map(([slug, name, Icon, group]) => (
             <div key={slug}>
               {group && <small>{group}</small>}
@@ -1512,34 +1521,24 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             </div>
           ))}
         </div>
-        <a className="return-link" href="#home">
-          <ArrowLeft size={17} />
-          Back to library
-        </a>
+        <small className="build-version">{import.meta.env?.KINO_VERSION || 'local'}</small>
       </aside>
       <div className="admin-workspace">
-        <div className="admin-bar">
-          <button className="icon-btn drawer-toggle" onClick={() => toggle(!drawer)}>
+        <main className="admin-main">
+          {connectionWarning && (
+            <div className="update-warning warning" role="status">
+              {connectionWarning}
+            </div>
+          )}
+          <button
+            className="icon-btn drawer-toggle"
+            aria-label="Open menu"
+            aria-expanded={drawer}
+            aria-controls="admin-menu"
+            onClick={() => toggle(!drawer)}
+          >
             <Menu />
           </button>
-          <nav className="admin-path" aria-label="Administration path">
-            <a href="#admin/activity">Administration</a>
-            <span aria-hidden="true">/</span>
-            <span key={page} aria-current="page">
-              {heading}
-            </span>
-          </nav>
-          <span
-            key={connection}
-            className={
-              'live-status ' + (connection === 'Live' ? 'positive' : disconnected ? 'warning' : 'dim')
-            }
-          >
-            <i />
-            {connection}
-          </span>
-        </div>
-        <main className="admin-main">
           {!table && <h1>{heading}</h1>}
           {error && <p role="alert">{error}</p>}
           {page === 'performance' && (

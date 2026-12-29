@@ -41,14 +41,15 @@ export async function setupSources(page: Page, url: string, work: string) {
   await page.goto(url + '/#home')
   await button('Set up library sources').click()
   await expect(page).toHaveURL(url + '/#admin/sources')
-  await expect(page.getByRole('table', { name: 'Library sources' })).toContainText('No folders added')
-  const breadcrumb = page.getByRole('navigation', { name: 'Administration path' })
-  await expect(breadcrumb.locator('[aria-current]')).toHaveText('Library sources')
-  await expect(breadcrumb).toHaveCSS('user-select', 'none')
-  await expect(breadcrumb.getByRole('link', { name: 'Administration' })).toHaveAttribute(
-    'href',
-    '#admin/activity',
-  )
+  const sources = page.getByRole('table', { name: 'Library sources' })
+  await expect(sources).toContainText('No folders added')
+  await expect(sources.getByRole('columnheader')).toHaveText(['Health', 'Folder', 'Type', 'Actions'])
+  const rail = page.locator('.admin-rail')
+  await expect(rail.getByRole('link').nth(1)).toHaveText('Back to library')
+  await expect(rail.getByRole('link', { name: 'Back to library' })).toHaveAttribute('href', '#home')
+  await expect(rail.locator('.build-version')).toHaveText(process.env.KINO_VERSION || 'local')
+  await expect(rail.locator('[aria-current="page"]')).toHaveText('Library sources')
+  await expect(page.getByText('Administration', { exact: true })).toHaveCount(0)
   const heading = page.locator('.table-heading')
   await expect(heading.getByRole('heading')).toHaveCSS('margin-bottom', '0px')
   await expect(dialog).toHaveCount(0)
@@ -213,7 +214,9 @@ export async function setupSources(page: Page, url: string, work: string) {
   const both = await scanFolder(films.path)
   assert.equal(both.length, 2)
   assert(both.some((m) => m.id === first[0].id))
-  await expect(button('Healthy for /Films')).toBeVisible()
+  await expect(
+    sources.locator('td:first-child').getByRole('button', { name: 'Healthy for /Films' }),
+  ).toBeVisible()
   if (blocked.length) {
     try {
       await button('View issues for /Shows/Island').click()
