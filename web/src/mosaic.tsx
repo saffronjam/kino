@@ -18,11 +18,12 @@ export function Mosaic({
 }) {
   const [pending, setPending] = useState<string>()
   const { bind, menu } = useWatchMenu(async (ids, action) => {
-    if (resume) setPending(ids[0])
+    if (action !== 'dismiss') return change(ids, action)
+    setPending(ids[0])
     try {
-      await change(ids, action, resume)
+      await change(ids, action)
     } finally {
-      if (resume) setPending(undefined)
+      setPending(undefined)
     }
   }, resume)
   if (!items.length) return null

@@ -531,14 +531,33 @@ nav .nav-link svg {
   color: #e7e7ea;
   white-space: nowrap;
 }
+.choice,
+.hide-watched {
+  border: 1px solid #ffffff20;
+  background: #ffffff0b;
+  border-radius: var(--control-radius);
+}
+.hide-watched {
+  color: #bfc1c8;
+  transition:
+    background-color var(--motion-fade),
+    color var(--motion-fade),
+    border-color var(--motion-fade);
+}
+.hide-watched:hover {
+  border-color: #ffffff45;
+  color: var(--ink);
+}
+.hide-watched[aria-pressed='true']:hover {
+  color: var(--accent-hover);
+  border-color: #ffc26188;
+  background-color: #ffc26129;
+}
 .choice {
   width: 100%;
   min-height: 40px;
   padding: 0 12px;
   gap: 10px;
-  border: 1px solid #ffffff20;
-  background: #ffffff0b;
-  border-radius: var(--control-radius);
 }
 .choice > svg {
   color: #bfc1c8;
@@ -597,7 +616,11 @@ nav .nav-link svg {
     gap: 8px;
   }
   .filters .dropdown {
+    min-width: 0;
     font-size: 13px;
+  }
+  .filters .choice span {
+    text-overflow: ellipsis;
   }
   .filters .dropdown:first-child .choices {
     left: 0;

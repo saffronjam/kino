@@ -579,11 +579,10 @@ pub async fn set_watched(
     // Apply the whole selection or none of it if the library changed since it was opened.
     let mut tx = a.db.begin().await?;
     let result = sqlx::query(
-        "INSERT INTO progress(user,media,position,updated,watched,dismissed)
-         SELECT ?,id,0,unixepoch(),?,0 FROM sourced_media
+        "INSERT INTO progress(user,media,position,updated,watched)
+         SELECT ?,id,0,unixepoch(),? FROM sourced_media
          WHERE available=1 AND id IN (SELECT value FROM json_each(?))
-         ON CONFLICT(user,media) DO UPDATE SET position=0, updated=excluded.updated,
-         watched=excluded.watched, dismissed=0",
+         ON CONFLICT(user,media) DO UPDATE SET watched=excluded.watched",
     )
     .bind(viewer.user.id)
     .bind(watched)

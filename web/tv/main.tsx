@@ -159,7 +159,10 @@ function Library({ client }: { client: TVClient }) {
         const page = nav[index + (key === 'right' ? 1 : -1)]
         if (page) setHistory([{ page }])
       } else if (header && (key === 'down' || key === 'select')) {
-        document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-pref="quality"]')?.focus()
+        const target =
+          document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-pref="quality"]') ??
+          document.querySelector<HTMLElement>('.view .hide-watched')
+        target?.focus()
       } else if (key === 'back') back()
       else if (key === 'play' || key === 'toggle') {
         const focused = document.activeElement as HTMLElement
@@ -204,7 +207,7 @@ function Library({ client }: { client: TVClient }) {
         sourceKinds && !sourceKinds.includes('movies') ? (
           <p>No source exists</p>
         ) : (
-          <Browse {...common} items={movies} />
+          <Browse {...common} items={movies} movies />
         ),
       Series:
         sourceKinds && !sourceKinds.includes('series') ? (

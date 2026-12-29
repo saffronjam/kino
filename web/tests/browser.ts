@@ -154,6 +154,7 @@ async function privateLinks() {
     await expect(page.locator('.view-head h1')).toHaveText(section)
     await expect(page.locator('.empty')).toBeVisible()
     await expect(page.getByRole('combobox')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Hide watched movies' })).toHaveCount(0)
   }
   await btn('Profile').hover()
   await expect(btn('Profile')).toHaveCSS('padding-right', '12px')
@@ -662,6 +663,10 @@ try {
   assert.equal((await viewerProgress(5)).dismissed, false)
   const viewerItems = async (): Promise<Media[]> =>
     (await (await viewer.request.get(url + '/api/library')).json()).items
+  assert((await viewerPost('library/dismiss', { media: movie.id })).ok())
+  const beforeMark = (await viewerItems()).find((item) => item.id === movie.id)!
+  assert.equal(beforeMark.position, 5)
+  assert.equal(beforeMark.dismissed, true)
   const mediaIds = [movie.id, episode.id]
   assert((await viewerPost('library/watched', { media: mediaIds, watched: true })).ok())
   // A stale selection must not partially undo a batch.
@@ -671,16 +676,41 @@ try {
   )
   const marked = (await viewerItems()).filter((item) => mediaIds.includes(item.id))
   assert.equal(marked.length, 2)
-  assert(marked.every((item) => item.watched && !item.dismissed && item.position === 0))
+  assert(marked.every((item) => item.watched))
+  assert.deepEqual(
+    marked.find((item) => item.id === movie.id),
+    { ...beforeMark, watched: true },
+  )
   assert.equal((await library()).items.find((m) => m.id === movie.id)?.position, 2)
   await viewer.goto(url + '/#movies')
   const summer = viewer.locator('.mosaic-photo').filter({ hasText: 'Summer' })
   await expect(summer.getByRole('img', { name: 'Watched' })).toBeVisible()
+  const hideWatched = viewer.getByRole('button', { name: 'Hide watched movies' })
+  await expect(hideWatched).toHaveAttribute('aria-pressed', 'false')
+  await expect(hideWatched).toHaveText('')
+  await expect(hideWatched).toHaveAttribute('title', 'Hide watched movies')
+  await hideWatched.click()
+  await expect(hideWatched).toHaveAttribute('aria-pressed', 'true')
+  await expect(hideWatched).toHaveAttribute('title', 'Show watched movies')
+  await expect(summer).toHaveCount(0)
+  await expect(viewer.getByText('No unwatched movies')).toBeVisible()
+  await hideWatched.press('Space')
+  await expect(hideWatched).toHaveAttribute('aria-pressed', 'false')
   await summer.click({ button: 'right' })
+  await expect(viewer.getByRole('menuitem', { name: 'Mark as watched' })).toHaveCount(0)
   await viewer.getByRole('menuitem', { name: 'Mark as unwatched' }).click()
   await expect(summer.getByRole('img', { name: 'Watched' })).toHaveCount(0)
+  await hideWatched.click()
+  await expect(summer).toBeVisible()
+  await summer.click({ button: 'right' })
+  await expect(viewer.getByRole('menuitem', { name: 'Mark as watched' })).toBeVisible()
+  await expect(viewer.getByRole('menuitem', { name: 'Mark as unwatched' })).toHaveCount(0)
+  await viewer.keyboard.press('Escape')
   const unmarked = await viewerItems()
-  assert.equal(unmarked.find((m) => m.id === movie.id)?.watched, false)
+  assert.deepEqual(
+    unmarked.find((m) => m.id === movie.id),
+    beforeMark,
+  )
   assert.equal(unmarked.find((m) => m.id === episode.id)?.watched, true)
   await admin('suspend', viewerAccount.user.id)
   assert.equal((await viewer.request.get(url + viewerSession.url)).status(), 401)
@@ -902,14 +932,16 @@ try {
   await expect(watching.getByRole('button')).toHaveCount(0)
   await expect(menu).toBeHidden()
   await card.click({ button: 'right' })
-  await expect(menu.getByRole('menuitem', { name: 'Mark as unwatched' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Mark as watched' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Mark as unwatched' })).toHaveCount(0)
   await expect(start).toHaveAttribute('href', '#play/' + movie.id)
   await expect(remove).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await expect(card).toBeFocused()
   await recent.getByText('Summer').click({ button: 'right' })
-  await expect(menu.getByRole('menuitem', { name: 'Mark as unwatched' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Mark as watched' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Mark as unwatched' })).toHaveCount(0)
   await expect(remove).toHaveCount(0)
   await page.keyboard.press('Escape')
   await card.press('Shift+F10')

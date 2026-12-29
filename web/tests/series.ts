@@ -40,7 +40,6 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
     for (const item of items) {
       if (!media.includes(item.id)) continue
       item.watched = watched
-      item.position = 0
     }
     return route.fulfill({ json: {} })
   })
@@ -58,6 +57,7 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   const container = tab.locator('.mosaic-photo')
   await expect(container).toHaveCount(1)
   await expect(container).toContainText('5 episodes')
+  await expect(tab.getByRole('button', { name: 'Hide watched movies' })).toHaveCount(0)
   await expect(tab.locator('.view-play')).toHaveCount(0)
   await container.click()
   const cards = tab.locator('.episode-card')
@@ -101,16 +101,18 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   await undo.tap()
   await expect(season).toContainText('0 of 5 watched')
   await tab.getByRole('button', { name: 'Season 1 actions' }).tap()
+  await expect(tab.getByRole('menuitem', { name: 'Mark season as unwatched' })).toHaveCount(0)
   await tab.getByRole('menuitem', { name: 'Mark season as watched' }).tap()
   await expect(season).toHaveAttribute('aria-expanded', 'false')
   await tab.reload()
   await expect(season).toHaveAttribute('aria-expanded', 'false')
   await season.tap()
   await expect(cards.locator('.episode-check')).toHaveCount(5)
-  await expect(cards.locator('.progress')).toHaveCount(0)
+  await expect(progress).toBeVisible()
   await tab.getByRole('button', { name: 'Island actions', exact: true }).tap()
   await tab.getByRole('menuitem', { name: 'Mark series as unwatched' }).tap()
   await expect(season).toContainText('0 of 5 watched')
+  await expect(progress).toBeVisible()
   await tab.setViewportSize({ width: 1280, height: 720 })
   await expect(season).toHaveCount(0)
   await cards.nth(3).click()

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Play, RotateCcw, ArrowLeft, ArrowDownAZ, SlidersHorizontal, CircleMinus } from 'lucide-react'
 import { duration, episode, isSeriesItem, type Media } from '../src/api'
-import { cover, episodeName, type Title, type Series } from '../src/catalog'
+import { cover, episodeName, filterTitles, type Title, type Series } from '../src/catalog'
+import { HideWatched } from '../shared/hide-watched'
 import { Dropdown } from '../src/dropdown'
 import { WatchProgress } from '../src/watch-progress'
 import type { TVClient } from './client'
@@ -139,13 +140,14 @@ export function Gallery({
   )
 }
 
-export function Browse({ items, client, select, restore }: GridProps) {
+export function Browse({ items, client, select, restore, movies }: GridProps & { movies?: boolean }) {
   const [order, sort] = useState('Recently added')
   const [genre, filter] = useState('All genres')
+  const [hideWatched, setHideWatched] = useState(false)
   if (!items.length) return <p>No titles here yet.</p>
   const genres = Array.from(new Set(items.flatMap((m) => m.genres || []))).sort()
   const active = genres.includes(genre) ? genre : 'All genres'
-  const list = active === 'All genres' ? [...items] : items.filter((m) => m.genres?.includes(active))
+  const list = filterTitles(items, active, hideWatched)
   list.sort((a, b) =>
     order === 'A–Z'
       ? a.title.localeCompare(b.title)
@@ -174,7 +176,9 @@ export function Browse({ items, client, select, restore }: GridProps) {
             onChange={filter}
           />
         )}
+        {movies && <HideWatched checked={hideWatched} onChange={setHideWatched} />}
       </div>
+      {!list.length && <p>No unwatched movies</p>}
       <Gallery items={list} client={client} select={select} restore={restore} />
     </>
   )

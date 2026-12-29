@@ -341,7 +341,8 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
     added: 300 - i,
     genres: [i % 2 ? 'Action' : 'Drama'],
     year: 2000 + (i % 20),
-    position: 0,
+    watched: i % 2 === 0,
+    position: i === 1 ? 5 : 0,
     art: false,
   }))
   const endpoint = '**/api/tv/library'
@@ -356,6 +357,7 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   assert((await tiles.count()) < 40)
   const sort = tv.getByRole('combobox', { name: 'Sort by' })
   const genre = tv.getByRole('combobox', { name: 'Genre' })
+  const hideWatched = tv.getByRole('button', { name: 'Hide watched movies' })
   const key = async (...keys: string[]) => {
     for (const k of keys) await tv.keyboard.press(k)
   }
@@ -378,10 +380,17 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await key('Enter', 'ArrowUp', 'Enter')
   await expect(genre).toHaveText('Drama')
   await expect(tiles.first()).toContainText('Movie 18')
+  await key('ArrowRight', 'Enter')
+  await expect(hideWatched).toHaveAttribute('aria-pressed', 'true')
+  await expect(tiles).toHaveCount(0)
+  await key('ArrowUp', 'ArrowDown')
+  await expect(hideWatched).toBeFocused()
   await genre.click()
   await tv.getByRole('option', { name: 'All genres' }).click()
   await sort.click()
   await tv.getByRole('option', { name: 'Recently added' }).click()
+  await expect(tiles.first()).toContainText('Movie 1')
+  await hideWatched.click()
   await expect(tiles.first()).toContainText('Movie 0')
   await tiles.last().scrollIntoViewIfNeeded()
   await tiles.nth(38).click()

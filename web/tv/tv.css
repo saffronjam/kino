@@ -256,6 +256,15 @@ input {
 .choice {
   width: 100%;
 }
+.hide-watched {
+  width: 62px;
+  height: 62px;
+  padding: 0;
+}
+.hide-watched[aria-pressed='true']:focus {
+  background-color: var(--accent);
+  color: #141416;
+}
 .choice span {
   overflow: hidden;
 }

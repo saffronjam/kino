@@ -47,7 +47,8 @@ import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton, useLoadingDelay } from './skeleton'
 import { PageScrollbar } from './scrollbar'
-import { continueWatching, episodeName, seriesId, titles } from './catalog'
+import { continueWatching, episodeName, filterTitles, seriesId, titles } from './catalog'
+import { HideWatched } from '../shared/hide-watched'
 import { HomeShelves } from '../shared/shelves'
 import { SeriesView } from './series'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
@@ -334,6 +335,7 @@ function Browse({
   change: ChangeProgress
 }) {
   const [adding, setAdding] = useState(false)
+  const [hideWatched, setHideWatched] = useState(false)
   const [genre, filter] = useState('All genres'),
     [order, sort] = useState('Recently added')
   const series = page === 'series',
@@ -344,15 +346,13 @@ function Browse({
   const missing = !home && sourceKinds && !sourceKinds.includes(kind)
   const loading = !missing && busy && !all.length
   const genres = Array.from(new Set(all.flatMap((m) => m.genres))).sort()
-  const sorted = all
-    .filter((m) => genre === 'All genres' || m.genres.includes(genre))
-    .sort((a, b) =>
-      order === 'Title'
-        ? a.title.localeCompare(b.title)
-        : order === 'Release year'
-          ? (b.year || 0) - (a.year || 0)
-          : b.added - a.added,
-    )
+  const sorted = filterTitles(all, genre, hideWatched).sort((a, b) =>
+    order === 'Title'
+      ? a.title.localeCompare(b.title)
+      : order === 'Release year'
+        ? (b.year || 0) - (a.year || 0)
+        : b.added - a.added,
+  )
   return (
     <main className="view-body library-content">
       {home ? (
@@ -378,6 +378,7 @@ function Browse({
                 options={['Recently added', 'Title', 'Release year']}
                 onChange={sort}
               />
+              {!series && <HideWatched checked={hideWatched} onChange={setHideWatched} />}
             </div>
           )}
         </div>
@@ -398,8 +399,15 @@ function Browse({
           ) : (
             <>
               <Clapperboard />
-              <h2>{home ? 'Your library is empty' : 'No titles found'}</h2>
-              {admin &&
+              <h2>
+                {home
+                  ? 'Your library is empty'
+                  : hideWatched && all.length
+                    ? 'No unwatched movies'
+                    : 'No titles found'}
+              </h2>
+              {!all.length &&
+                admin &&
                 (sourceKinds?.length === 0 ? (
                   <button className="button primary" onClick={() => (location.hash = 'admin/sources')}>
                     <FolderOpen size={18} /> Set up library sources
@@ -598,14 +606,14 @@ function App() {
       clearTimeout(timer)
     }
   }, [acc, route, attempt])
-  const changeProgress: ChangeProgress = async (media, action, resume) => {
+  const changeProgress: ChangeProgress = async (media, action) => {
     const dismiss = action === 'dismiss'
     const watched = action === 'watched'
     try {
       fail('')
       await Promise.all([
         dismiss ? api('library/dismiss', { media: media[0] }) : api('library/watched', { media, watched }),
-        resume &&
+        dismiss &&
           !matchMedia('(prefers-reduced-motion: reduce)').matches &&
           new Promise((resolve) => setTimeout(resolve, 160)),
       ])
@@ -616,9 +624,7 @@ function App() {
             ...current,
             items: current.items.map((item) => {
               if (!ids.has(item.id)) return item
-              return dismiss
-                ? { ...item, dismissed: true }
-                : { ...item, watched, position: 0, dismissed: false }
+              return dismiss ? { ...item, dismissed: true } : { ...item, watched }
             }),
           },
       )

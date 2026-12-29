@@ -6,6 +6,11 @@
   font-family: ui-monospace, monospace;
   text-align: center;
 }
+.hide-watched[aria-pressed='true'] {
+  color: var(--accent);
+  background-color: #ffc2611a;
+  border-color: #ffc26155;
+}
 .library-tabs {
   position: relative;
   display: grid;

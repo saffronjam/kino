@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Media } from '../src/api'
-import { continueWatching, titles } from '../src/catalog'
+import { continueWatching, filterTitles, titles } from '../src/catalog'
 
 const first = {
   id: 'a',
@@ -33,6 +33,17 @@ test('a series has its own identity independent of play order and progress', () 
   expect(series.id).toBe(titles([special, later, first])[0].id)
   expect(series.id).not.toBe(watching.id)
   expect(series).not.toHaveProperty('position')
+})
+
+test('Hide watched uses the completion flag independently of progress and genre', () => {
+  const paused = { ...movie, genres: ['Drama'], position: 15 }
+  const fresh = { ...movie, id: 'fresh', genres: ['Comedy'] }
+  const finished = { ...paused, id: 'finished', watched: true, position: 0 }
+  const rewatch = { ...paused, id: 'rewatch', watched: true }
+  const items = [paused, fresh, finished, rewatch]
+  expect(filterTitles(items, 'All genres', true)).toEqual([paused, fresh])
+  expect(filterTitles(items, 'Drama', true)).toEqual([paused])
+  expect(filterTitles(items, 'Drama', false)).toEqual([paused, finished, rewatch])
 })
 
 test('Continue watching mixes the three most recent movies and three distinct shows by playback time', () => {

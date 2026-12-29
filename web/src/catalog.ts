@@ -9,6 +9,13 @@ export const seriesId = (m: Media) =>
 export const episodeName = (m: Media) =>
   m.episode_title || (m.episode == null ? 'Episode' : 'Episode ' + m.episode)
 
+export function filterTitles(items: Title[], genre: string, hideWatched: boolean) {
+  return items.filter(
+    (m) =>
+      (genre === 'All genres' || m.genres.includes(genre)) && (!hideWatched || 'episodes' in m || !m.watched),
+  )
+}
+
 export function continueWatching(items: Media[]) {
   const recent = items.filter((m) => m.position > 0).sort((a, b) => b.updated - a.updated)
   const seen = new Set<string>()

@@ -3,11 +3,7 @@ import { CircleCheck, CircleMinus, Ellipsis, EyeOff, Play } from 'lucide-react'
 import { episode, type Media } from './api'
 import type { Title } from './catalog'
 
-export type ChangeProgress = (
-  media: string[],
-  action: 'dismiss' | 'watched' | 'unwatched',
-  resume: boolean,
-) => Promise<void>
+export type ChangeProgress = (media: string[], action: 'dismiss' | 'watched' | 'unwatched') => Promise<void>
 type WatchTarget = Title | { title: string; episodes: Media[] }
 type Selection = {
   item: WatchTarget
@@ -99,7 +95,6 @@ function WatchMenu({
     void change(
       items.map((m) => m.id),
       action,
-      resume,
     )
   }
   return (
@@ -129,7 +124,7 @@ function WatchMenu({
           <CircleCheck size={17} /> Mark{subject} as watched
         </button>
       )}
-      {items.some((m) => m.watched || m.position > 0) && (
+      {items.some((m) => m.watched) && (
         <button role="menuitem" tabIndex={-1} type="button" onClick={() => apply('unwatched')}>
           <EyeOff size={17} /> Mark{subject} as unwatched
         </button>
