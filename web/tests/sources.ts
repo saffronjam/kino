@@ -1,6 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test'
 import { strict as assert } from 'node:assert'
-import { copyFileSync, mkdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import type { Library } from '../src/api'
 
 const options = { timeout: 20000, intervals: [100, 250, 500] }
@@ -201,6 +201,10 @@ export async function setupSources(page: Page, url: string, work: string) {
   }
   for (const id of [undefined, '', 'Shows', 'Films/..', 'outside'])
     await post({ action: 'scan-source', id }, 400)
+  // Root bypasses mode bits. Run the permission scenario as an ordinary user.
+  const blocked = process.getuid?.() === 0 ? [] : ['Season 06', 'Season 07']
+  const folder = (name: string) => root + '/' + shows.path + '/' + name
+  for (const name of blocked) mkdirSync(folder(name), { mode: 0 })
   const first = await scanFolder(shows.path)
   assert.deepEqual(
     first.map((m) => m.title),
@@ -209,6 +213,25 @@ export async function setupSources(page: Page, url: string, work: string) {
   const both = await scanFolder(films.path)
   assert.equal(both.length, 2)
   assert(both.some((m) => m.id === first[0].id))
+  await expect(button('Healthy for /Films')).toBeVisible()
+  if (blocked.length) {
+    try {
+      await button('View issues for /Shows/Island').click()
+      const report = page.getByRole('dialog', { name: 'Source health' })
+      await expect(report.getByRole('listitem')).toHaveCount(2)
+      for (const name of blocked) {
+        await expect(report.getByRole('listitem').filter({ hasText: '/Shows/Island/' + name })).toContainText(
+          'Permission denied',
+        )
+      }
+    } finally {
+      for (const name of blocked) chmodSync(folder(name), 0o755)
+    }
+    await expect(page.getByText('No issues found')).toBeVisible(options)
+    await page.keyboard.press('Escape')
+    await expect(button('Healthy for /Shows/Island')).toBeFocused()
+    console.log('Source permissions isolated and live recovery passed')
+  }
   assert.deepEqual((await post({})).review, [])
   await page.goto(url + '/#movies')
   await expect(page.getByText('Summer', { exact: true })).toBeVisible(options)

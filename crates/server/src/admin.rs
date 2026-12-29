@@ -166,6 +166,7 @@ pub async fn action(
             let sources = sources::load(&a.db).await?;
             return Ok(Json(json!({"folders":folders,"sources":sources})));
         }
+        "source-health" => return Ok(Json(sources::health::list(&a).await?)),
         "sources" => sources::save(&a, &v["value"], false).await?,
         "add-source" => {
             sources::save(&a, &v["value"], true).await?;

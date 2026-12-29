@@ -10,13 +10,16 @@ import {
 import {
   ArrowUp,
   Check,
+  CircleCheck,
   ChevronRight,
   Film,
   Folder,
   FolderOpen,
+  LoaderCircle,
   Pencil,
   Plus,
   Trash2,
+  TriangleAlert,
   Tv,
 } from 'lucide-react'
 import { api, message, type SourceKind } from './api'
@@ -215,6 +218,98 @@ export function FolderPicker({ initialKind, initialPath, close, save }: PickerPr
   )
 }
 
+type Issue = { path: string; message: string }
+type Reports = Record<string, { issues: Issue[] }>
+
+function useSourceHealth(saved: Source[]) {
+  const [reports, setReports] = useState<Reports>()
+  const [failed, setFailed] = useState(false)
+  const paths = JSON.stringify(saved.map((s) => s.path))
+  useEffect(() => {
+    if (paths === '[]') return
+    let active = true
+    let checking = false
+    let timer: number
+    async function check() {
+      if (checking || document.hidden) return
+      window.clearTimeout(timer)
+      checking = true
+      try {
+        const next = await api<Reports>('admin', { action: 'source-health' })
+        if (active) {
+          setReports(next)
+          setFailed(false)
+        }
+      } catch {
+        if (active) setFailed(true)
+      } finally {
+        checking = false
+        if (active) timer = window.setTimeout(check, 3000)
+      }
+    }
+    void check()
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [paths])
+  return { reports, failed }
+}
+
+function SourceHealth({ path, issues, failed }: { path: string; issues?: Issue[]; failed: boolean }) {
+  const [open, show] = useState(false)
+  const warning = failed || !!issues?.length
+  const label = failed ? 'Check unavailable' : !issues ? 'Checking' : warning ? 'View issues' : 'Healthy'
+  return (
+    <td className="source-health" data-label="Health">
+      <button
+        className={'icon-btn ' + (warning ? 'warning' : issues ? 'positive' : 'subtle')}
+        aria-label={label + ' for /' + path}
+        title={label}
+        onClick={() => show(true)}
+      >
+        {warning ? (
+          <TriangleAlert size={20} />
+        ) : issues ? (
+          <CircleCheck size={20} />
+        ) : (
+          <LoaderCircle className="spin" size={18} />
+        )}
+      </button>
+      {open && (
+        <Dialog className="source-report" title="Source health" close={() => show(false)}>
+          <small>/{path}</small>
+          <div aria-live="polite">
+            {failed ? (
+              <p role="alert">Couldn’t check this folder. Retrying…</p>
+            ) : !issues ? (
+              <p>Checking folder…</p>
+            ) : issues.length ? (
+              <ul>
+                {issues.map((issue) => (
+                  <li key={issue.path}>
+                    <TriangleAlert size={18} />
+                    <div>
+                      /{issue.path}
+                      <small>{issue.message}</small>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                <CircleCheck size={20} /> No issues found
+              </p>
+            )}
+          </div>
+        </Dialog>
+      )}
+    </td>
+  )
+}
+
 export function LibrarySources({
   saved,
   save,
@@ -227,6 +322,7 @@ export function LibrarySources({
   title: string
 }) {
   const [picker, show] = useState<Source | null>()
+  const { reports, failed } = useSourceHealth(saved)
   const [removing, setRemoving] = useState<string>()
   const [error, fail] = useState('')
   const busy = removing !== undefined
@@ -254,7 +350,7 @@ export function LibrarySources({
             <Plus size={16} /> Add folder
           </button>
         }
-        columns={['Folder', 'Type', 'Actions']}
+        columns={['Folder', 'Type', 'Health', 'Actions']}
         empty={!saved.length ? 'No folders added' : undefined}
       >
         {saved.map(({ path, kind }) => (
@@ -268,6 +364,7 @@ export function LibrarySources({
                 {kinds[kind]}
               </span>
             </td>
+            <SourceHealth path={path} issues={reports?.[path]?.issues} failed={failed} />
             <td>
               <div className="cell-actions">
                 {scan(path, busy)}

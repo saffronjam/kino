@@ -4,13 +4,13 @@ pub(crate) mod sources;
 use kino_media::{Media, SourceKind, ffmpeg, input, inspect, naming};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
+use sources::health;
 use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::{
     fs,
     sync::{Mutex, Notify},
     time,
 };
-use walkdir::WalkDir;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +46,7 @@ pub struct Jobs {
 #[derive(Default)]
 pub struct Library {
     pub jobs: Mutex<Jobs>,
+    checks: Mutex<HashMap<String, health::Check>>,
     requested: Notify,
     changed: Notify,
     control: Notify,
@@ -148,50 +149,40 @@ fn stamp(path: &Path) -> String {
     format!("{}-{:?}", m.len(), m.modified().ok())
 }
 type Files = HashMap<String, Vec<PathBuf>>;
-fn discover(
-    root: PathBuf,
-    folders: Vec<(PathBuf, SourceKind)>,
-) -> anyhow::Result<(Vec<(String, SourceKind)>, Files)> {
-    let mut paths = Vec::new();
-    let mut sidecars: Files = HashMap::new();
-    for (folder, kind) in folders {
-        for entry in WalkDir::new(folder)
-            .follow_root_links(false)
-            .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
-        {
-            let e = entry?;
-            if !e.file_type().is_file() {
-                continue;
+#[derive(Default)]
+struct Discovery {
+    paths: Vec<(String, SourceKind)>,
+    files: Files,
+    checks: HashMap<String, health::Check>,
+    blocked: HashSet<PathBuf>,
+}
+
+fn discover(root: PathBuf, sources: Vec<sources::Source>) -> Discovery {
+    let mut found = Discovery::default();
+    for source in sources {
+        let check = health::inspect(&root, &source.path, |path, video| {
+            if video {
+                let name = path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                found.paths.push((name, source.kind));
+            } else {
+                let parent = path.parent().unwrap().display().to_string();
+                found.files.entry(parent).or_default().push(path.into());
             }
-            let path = e.path();
-            let ext = path
-                .extension()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            match ext.as_str() {
-                "mkv" | "mp4" | "webm" | "m4v" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts"
-                | "ogv" => paths.push((
-                    path.strip_prefix(&root)?
-                        .to_str()
-                        .context("Non-UTF8 media path")?
-                        .to_owned(),
-                    kind,
-                )),
-                "vtt" | "srt" | "jpg" | "jpeg" => {
-                    let parent = path.parent().unwrap().display().to_string();
-                    sidecars.entry(parent).or_default().push(path.into());
-                }
-                _ => {}
-            }
-        }
+        });
+        found
+            .blocked
+            .extend(check.issues.iter().map(|i| PathBuf::from(&i.path)));
+        found.checks.insert(source.path, check);
     }
-    paths.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    for subs in sidecars.values_mut() {
+    found.paths.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for subs in found.files.values_mut() {
         subs.sort();
     }
-    Ok((paths, sidecars))
+    found
 }
 async fn assets_present(dir: &Path, m: &Media) -> anyhow::Result<bool> {
     if m.duration == 0. {
@@ -239,18 +230,18 @@ async fn scan(
     for source in &selected {
         // A mount can disappear or be replaced by a symlink after setup.
         if let Ok(folder) = sources::directory(&root, &source.path).await {
-            folders.push((folder, source.kind));
+            folders.push(folder);
         }
     }
     if let Some(w) = watcher {
         watched.retain(|path| {
-            if scope.is_some() || folders.iter().any(|(folder, _)| folder == path) {
+            if scope.is_some() || folders.contains(path) {
                 return true;
             }
             let _ = w.unwatch(path);
             false
         });
-        for (folder, _) in &folders {
+        for folder in &folders {
             if !watched.contains(folder) {
                 match w.watch(folder, RecursiveMode::Recursive) {
                     Ok(()) => {
@@ -264,7 +255,13 @@ async fn scan(
     if selected.is_empty() {
         return Ok(());
     }
-    let (paths, files) = tokio::task::spawn_blocking(move || discover(root, folders)).await??;
+    let Discovery {
+        paths,
+        files,
+        checks,
+        blocked,
+    } = tokio::task::spawn_blocking(move || discover(root, selected)).await?;
+    a.library.checks.lock().await.extend(checks);
     // Only rows inside the scanned subtree can be marked missing below.
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT path,id,stamp,info FROM media
@@ -381,9 +378,13 @@ async fn scan(
         }
     }
     if !a.media.is_dir() {
-        anyhow::bail!("Media mount is missing");
+        return Ok(());
     }
-    for (_, (uid, _, _)) in old {
+    for (path, (uid, _, _)) in old {
+        // A failed access check is not evidence that the file was removed.
+        if Path::new(&path).ancestors().any(|p| blocked.contains(p)) {
+            continue;
+        }
         sqlx::query("UPDATE media SET available=0 WHERE id=? AND available=1")
             .bind(uid)
             .execute(&a.db)

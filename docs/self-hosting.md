@@ -48,6 +48,8 @@ The picker shows the server’s media root (`/media` in the container) as `/`. O
 
 Manage folders under **Administration → Library sources**. Kino saves each change immediately and picks up new or reclassified files on the next scan. Choose **Scan** beside a folder to scan just that folder and its subfolders. To scan all sources, choose **Administration → Library jobs → Scan entire library**. Removing a source hides its titles and keeps your files and watch history.
 
+Select a warning in the **Health** column to see which paths Kino can’t read. Kino checks again while the page is open, so you can leave the dialog open as you fix permissions. A scan skips inaccessible paths and continues through the rest of the library. Once the warning clears, select **Scan** to pick up any files Kino missed.
+
 Include the year in movie names and the season and episode in series names. Place subtitles beside the video.
 
 ```text

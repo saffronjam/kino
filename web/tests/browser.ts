@@ -629,7 +629,7 @@ try {
   const viewerPost = (path: string, data = {}) =>
     viewer.request.post(url + '/api/' + path, { headers: { Origin: url }, data })
   assert.equal((await viewerPost('admin')).status(), 403)
-  for (const action of ['folders', 'sources', 'add-source', 'scan-source'])
+  for (const action of ['folders', 'sources', 'source-health', 'add-source', 'scan-source'])
     assert.equal((await viewerPost('admin', { action })).status(), 403)
   assert.equal((await viewer.request.get(url + direct.url)).status(), 403)
   const viewerAccount = await (await viewerPost('account')).json()

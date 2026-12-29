@@ -205,3 +205,55 @@
 .folder-children svg:last-child {
   margin-left: auto;
 }
+.source-health .icon-btn {
+  margin: -4px -6px;
+  width: 36px;
+  height: 36px;
+  vertical-align: middle;
+  transition:
+    background-color var(--motion-fade),
+    color var(--motion-fade);
+}
+.kino-dialog.source-report {
+  width: min(580px, 94vw);
+}
+.source-report > div > small {
+  margin-top: -8px;
+  color: var(--muted);
+}
+.source-report ul {
+  max-height: 52dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  background: #0002;
+}
+.source-report li,
+.source-report p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.source-report li {
+  padding: 14px 16px;
+  font-size: 15px;
+}
+.source-report li + li {
+  border-top: 1px solid var(--hair);
+}
+.source-report li svg {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+.source-report li small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.source-report p svg {
+  color: var(--mint);
+}

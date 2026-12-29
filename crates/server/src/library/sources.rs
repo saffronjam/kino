@@ -1,3 +1,4 @@
+pub mod health;
 use super::*;
 use kino_media::SourceKind;
 use serde::Deserialize;
@@ -104,6 +105,7 @@ pub async fn save(a: &App, value: &Value, append: bool) -> Result<()> {
         paths.push(source.path);
     }
     tx.commit().await?;
+    a.library.checks.lock().await.clear();
     Ok(())
 }
 
@@ -171,5 +173,26 @@ mod tests {
             assert!(folders(&root, invalid).await.is_err(), "{invalid}");
         }
         fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[test]
+    fn health_detects_missing_or_replaced_folders_without_following_links() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().canonicalize()?.join(id());
+        std::fs::create_dir_all(root.join("TV/.private"))?;
+        std::fs::write(root.join("TV/.private/Hidden.mp4"), b"")?;
+        std::fs::write(root.join("TV/Island.mkv"), b"")?;
+        std::os::unix::fs::symlink(root.join("TV"), root.join("Films"))?;
+        let mut files = Vec::new();
+        let mut check =
+            |source| health::inspect(&root, source, |path, _| files.push(path.to_owned()));
+        for path in ["Films", "Missing", "TV/Island.mkv"] {
+            let report = check(path);
+            assert_eq!(report.issues.len(), 1);
+            assert_eq!(report.issues[0].path, path);
+        }
+        assert!(check("").issues.is_empty());
+        assert_eq!(files, [root.join("TV/Island.mkv")]);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 }
