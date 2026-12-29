@@ -221,7 +221,7 @@ export function FolderPicker({ initialKind, initialPath, close, save }: PickerPr
 type Issue = { path: string; message: string }
 type Reports = Record<string, { issues: Issue[] }>
 
-function useSourceHealth(saved: Source[]) {
+export function useSourceHealth(saved: Source[] = []) {
   const [reports, setReports] = useState<Reports>()
   const [failed, setFailed] = useState(false)
   const paths = JSON.stringify(saved.map((s) => s.path))
@@ -255,7 +255,8 @@ function useSourceHealth(saved: Source[]) {
       document.removeEventListener('visibilitychange', check)
     }
   }, [paths])
-  return { reports, failed }
+  const warning = saved.some(({ path }) => failed || !!reports?.[path]?.issues.length)
+  return { reports, failed, warning }
 }
 
 function SourceHealth({ path, issues, failed }: { path: string; issues?: Issue[]; failed: boolean }) {
@@ -267,7 +268,6 @@ function SourceHealth({ path, issues, failed }: { path: string; issues?: Issue[]
       <button
         className={'icon-btn ' + (warning ? 'warning' : issues ? 'positive' : 'subtle')}
         aria-label={label + ' for /' + path}
-        title={label}
         onClick={() => show(true)}
       >
         {warning ? (
@@ -312,17 +312,19 @@ function SourceHealth({ path, issues, failed }: { path: string; issues?: Issue[]
 
 export function LibrarySources({
   saved,
+  health,
   save,
   scan,
   title,
 }: {
   saved: Source[]
+  health: ReturnType<typeof useSourceHealth>
   save: (sources: Source[]) => Promise<void>
   scan: (path: string, disabled: boolean) => ReactNode
   title: string
 }) {
   const [picker, show] = useState<Source | null>()
-  const { reports, failed } = useSourceHealth(saved)
+  const { reports, failed } = health
   const [removing, setRemoving] = useState<string>()
   const [error, fail] = useState('')
   const busy = removing !== undefined

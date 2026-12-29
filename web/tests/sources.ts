@@ -45,6 +45,8 @@ export async function setupSources(page: Page, url: string, work: string) {
   await expect(sources).toContainText('No folders added')
   await expect(sources.getByRole('columnheader')).toHaveText(['Health', 'Folder', 'Type', 'Actions'])
   const rail = page.locator('.admin-rail')
+  const warning = rail.getByRole('img', { name: 'Source health warning' })
+  await expect(warning).toHaveCount(0)
   await expect(rail.getByRole('link').nth(1)).toHaveText('Back to library')
   await expect(rail.getByRole('link', { name: 'Back to library' })).toHaveAttribute('href', '#home')
   await expect(rail.locator('.build-version')).toHaveText(process.env.KINO_VERSION || 'local')
@@ -219,6 +221,12 @@ export async function setupSources(page: Page, url: string, work: string) {
   ).toBeVisible()
   if (blocked.length) {
     try {
+      await page.goto(url + '/#admin/jobs')
+      await page.reload()
+      await expect(warning).toBeVisible(options)
+      await rail.getByRole('link', { name: 'Library sources' }).click()
+      await expect(warning).toBeVisible()
+      await expect(page.locator('body [title], body svg title, [role="tooltip"]')).toHaveCount(0)
       await button('View issues for /Shows/Island').click()
       const report = page.getByRole('dialog', { name: 'Source health' })
       await expect(report.getByRole('listitem')).toHaveCount(2)
@@ -231,6 +239,7 @@ export async function setupSources(page: Page, url: string, work: string) {
       for (const name of blocked) chmodSync(folder(name), 0o755)
     }
     await expect(page.getByText('No issues found')).toBeVisible(options)
+    await expect(warning).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(button('Healthy for /Shows/Island')).toBeFocused()
     console.log('Source permissions isolated and live recovery passed')

@@ -90,8 +90,11 @@
   color: var(--accent);
   font-weight: 600;
 }
+.side-links .warning,
 .count {
   margin-left: auto;
+}
+.count {
   color: var(--muted);
   font-size: 13px;
   font-weight: 560;

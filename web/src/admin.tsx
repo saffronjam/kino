@@ -37,6 +37,7 @@ import {
   Server,
   Settings2,
   SlidersHorizontal,
+  TriangleAlert,
   Users,
   X,
 } from 'lucide-react'
@@ -51,7 +52,7 @@ import { measurements, type Usage, type Sample } from './metrics'
 import { Skeleton, useLoadingDelay } from './skeleton'
 import { SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
-import { LibrarySources, type Source } from './sources'
+import { LibrarySources, useSourceHealth, type Source } from './sources'
 import { AdminTable } from './admin-table'
 import { move } from './settings'
 
@@ -1455,6 +1456,7 @@ export default function Admin({
     [error, fail] = useState(''),
     [drawer, toggle] = useState(false),
     [connectionWarning, setConnectionWarning] = useState('')
+  const health = useSourceHealth(data?.sources)
   const disconnected = !!connectionWarning
   const run: Run = async (action, id, value) => {
     try {
@@ -1522,6 +1524,14 @@ export default function Admin({
               <a href={'#admin/' + slug} aria-current={page === slug ? 'page' : undefined}>
                 <Icon size={18} />
                 {name}
+                {slug === 'sources' && health.warning && (
+                  <TriangleAlert
+                    className="warning"
+                    size={18}
+                    role="img"
+                    aria-label="Source health warning"
+                  />
+                )}
                 {slug === 'review' && !!data?.review.length && (
                   <span className="count">{data.review.length}</span>
                 )}
@@ -1585,6 +1595,7 @@ export default function Admin({
                 <LibrarySources
                   title={heading}
                   saved={data.sources}
+                  health={health}
                   scan={(path, disabled) => (
                     <SourceScan path={path} job={job} run={run} disabled={disabled} />
                   )}
