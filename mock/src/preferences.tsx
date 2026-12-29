@@ -219,7 +219,8 @@ export function ServerSettings({ machine }: { machine: Machine }) {
               <span className="priority">
                 <span
                   draggable
-                  title="Drag to reorder"
+                  role="img"
+                  aria-label="Drag to reorder"
                   onDragStart={(e) => {
                     dragged.current = i
                     e.dataTransfer.setData('text/plain', id)

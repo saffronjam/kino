@@ -46,10 +46,6 @@
 .legend .muted button {text-decoration:line-through}
 .crosshair {top:0; bottom:0; width:1px; background:#ffffff7a}
 .crosshair i {position:absolute; width:9px; height:9px; translate:-50% -50%; border-radius:100%; border:1.5px solid var(--surface)}
-.crosshair>div {position:absolute; left:10px; top:3px; padding:8px 11px; background:#202125f7; border-radius:6px; border:1px solid #ffffff27; color:var(--ink); font-size:12px; white-space:nowrap; box-shadow:0 4px 18px #0005}
-.crosshair .flip {right:10px; left:auto}
-.crosshair time {display:block; color:var(--muted); margin-bottom:3px}
-.crosshair>div>div {display:flex; gap:13px; justify-content:space-between}
 .brush {inset-block:0; border-inline:1px solid color-mix(in srgb,var(--accent) 65%,transparent); background:color-mix(in srgb,var(--accent) 16%,transparent)}
 .range-dialog {color:var(--ink); width:min(390px,92vw); margin:auto; padding:22px; background:var(--surface); border-radius:12px; border:1px solid #ffffff24}
 .range-dialog::backdrop {background:#0009}
@@ -78,8 +74,6 @@
   .chart-head span,.legend {font-size:11px}
   .ticks span:nth-child(even) {display:none}
   .plot {margin-left:24px}
-  .crosshair>div {font-size:10px; padding:4px 6px}
-  .crosshair>div>div {gap:5px}
 }
 @media(max-width:500px){
   .chart-tools {gap:6px}

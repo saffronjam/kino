@@ -101,7 +101,7 @@ export function PairScreen({
           level="M"
           marginSize={4}
           size={440}
-          title="Scan to pair"
+          aria-label="Scan to pair"
         />
       )}
     </main>

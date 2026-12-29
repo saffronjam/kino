@@ -191,7 +191,7 @@ function Header({
           className="icon-btn search-btn"
           onClick={() => showSearch(true)}
           aria-label="Search"
-          title="Search (/)"
+          aria-keyshortcuts="/"
         >
           <Search size={22} />
         </button>

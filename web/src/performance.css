@@ -206,33 +206,6 @@
   border-radius: 100%;
   border: 1.5px solid var(--surface);
 }
-.crosshair > div {
-  position: absolute;
-  left: 10px;
-  top: 3px;
-  padding: 8px 11px;
-  background: #202125f7;
-  border-radius: 6px;
-  border: 1px solid #ffffff27;
-  color: var(--ink);
-  font-size: 12px;
-  white-space: nowrap;
-  box-shadow: 0 4px 18px #0005;
-}
-.crosshair .flip {
-  right: 10px;
-  left: auto;
-}
-.crosshair time {
-  display: block;
-  color: var(--muted);
-  margin-bottom: 3px;
-}
-.crosshair > div > div {
-  display: flex;
-  gap: 13px;
-  justify-content: space-between;
-}
 .brush {
   inset-block: 0;
   border-inline: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
@@ -294,13 +267,6 @@
   }
   .plot {
     margin-left: 24px;
-  }
-  .crosshair > div {
-    font-size: 10px;
-    padding: 4px 6px;
-  }
-  .crosshair > div > div {
-    gap: 5px;
   }
 }
 @media (max-width: 500px) {

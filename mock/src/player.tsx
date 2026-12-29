@@ -296,7 +296,6 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
           <button
             className="playback-info"
             aria-label="Playback info"
-            title="Playback info (I)"
             aria-keyshortcuts="I"
             aria-expanded={panel === 'stats'}
             onClick={() => openPanel('stats')}

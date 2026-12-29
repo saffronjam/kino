@@ -78,6 +78,8 @@ Generated files live under `target/` for Rust, `web/node_modules/` for Bun depen
 
 Use Kino-styled dialogs for confirmations and text prompts. Keep the keyboard focus inside each dialog and return it to the opener on dismissal. Use an icon followed by text for action buttons.
 
+Do not use tooltips anywhere in Kino, including the TV client and prototype. Avoid HTML `title` attributes and SVG `<title>` elements. Give icon controls accessible names with `aria-label`. Show details inline or on request.
+
 Keep recipe descriptions above the commands in `justfile`. Use flags for optional behavior. Update `Cargo.lock` and `web/bun.lock` alongside changes to their respective dependencies. The scripts under `scripts/` handle multi-process setup and cleanup for the recipes.
 
 - `just fmt`, `just check` and `just test` cover formatting, lint, types and unit tests.

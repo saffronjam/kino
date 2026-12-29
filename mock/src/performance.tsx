@@ -242,7 +242,6 @@ export function Performance({ machine, tick, start, loads }: Props) {
                 : units.join(' / ')}
           </span>
           <button
-            title={large ? 'Collapse' : 'Expand'}
             aria-label={(large ? 'Collapse ' : 'Expand ') + name}
             onClick={() => {
               expand(large ? undefined : i)
@@ -355,22 +354,13 @@ export function Performance({ machine, tick, start, loads }: Props) {
                   style={{ background: line.color, top: y(line, points[index][line.key]) + '%' }}
                 />
               ))}
-              <div className={index > steps / 2 ? 'flip' : ''}>
-                <time>{timestamp(index / steps)}</time>
-                {enabled.map((line) => (
-                  <div key={line.key}>
-                    <span style={{ color: line.color }}>{line.name}</span> {fixed(points[index][line.key])}{' '}
-                    {line.unit}
-                  </div>
-                ))}
-              </div>
             </div>
           )}
         </div>
         <div className="legend">
           <div>
             <span>Series</span>
-            <span>Current</span>
+            <span>{index === undefined ? 'Current' : <time>{timestamp(index / steps)}</time>}</span>
             <span>Average</span>
             <span>Peak</span>
           </div>
@@ -389,7 +379,7 @@ export function Performance({ machine, tick, start, loads }: Props) {
                   {line.name}
                 </button>
                 <span>
-                  {fixed(s.current)}
+                  {fixed(index === undefined ? s.current : points[index][line.key])}
                   {suffix}
                 </span>
                 <span>
@@ -480,7 +470,6 @@ export function Performance({ machine, tick, start, loads }: Props) {
                 />
                 <span>{name}</span>
                 <button
-                  title="Full width"
                   aria-label={'Full width ' + name}
                   aria-pressed={layout.wide.includes(id)}
                   onClick={() => update({ wide: flip(layout.wide, id) })}

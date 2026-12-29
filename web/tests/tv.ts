@@ -99,6 +99,8 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     console.log('TV retry retained focus and layout across immediate failures')
     const display = tv.locator('.pair strong')
     await expect(display).toBeVisible()
+    await expect(tv.locator('.pair > svg')).toHaveAccessibleName('Scan to pair')
+    await expect(tv.locator('.pair svg title')).toHaveCount(0)
     const shown = await display.innerText()
     await checkScanner(viewer, origin, await tv.locator('.pair > svg').screenshot(), shown)
     await viewer.goto(origin + '/#pair/' + shown)

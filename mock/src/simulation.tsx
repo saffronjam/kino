@@ -207,7 +207,6 @@ export function SimulatorButton() {
       aria-label="Simulation controls"
       aria-keyshortcuts="Shift+S"
       className={'icon-btn sim-trigger' + (scene ? ' active' : '')}
-      title="Simulation controls (Shift S)"
       onClick={open}
     >
       <FlaskConical size={18} />

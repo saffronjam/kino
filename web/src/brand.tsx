@@ -1,10 +1,6 @@
 export function ServerVersion({ version }: { version?: string }) {
   if (!version) return null
-  return (
-    <small className="build-version" title="Kino server">
-      {version}
-    </small>
-  )
+  return <small className="build-version">{version}</small>
 }
 
 export function Brand() {

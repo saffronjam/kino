@@ -380,25 +380,13 @@ export function Performance({ machine, samples, disconnected }: Props) {
                   )
                 )
               })}
-              <div className={x(hovered.time) > 0.5 ? 'flip' : ''}>
-                <time>{displayTime(hovered.time)}</time>
-                {enabled.map((line) => {
-                  const value = hovered.values[line.key]
-                  return (
-                    <div key={line.key}>
-                      <span style={{ color: line.color }}>{line.name}</span>{' '}
-                      {value == null ? '—' : fixed(value) + ' ' + line.unit}
-                    </div>
-                  )
-                })}
-              </div>
             </div>
           )}
         </div>
         <div className="legend">
           <div>
             <span>Series</span>
-            <span>Current</span>
+            <span>{hovered ? <time>{displayTime(hovered.time)}</time> : 'Current'}</span>
             <span>Average</span>
             <span>Peak</span>
           </div>
@@ -418,7 +406,10 @@ export function Performance({ machine, samples, disconnected }: Props) {
                   <i style={{ background: line.color }} />
                   {line.name}
                 </button>
-                <Reading value={value ?? missing} suffix={suffix} />
+                <Reading
+                  value={hovered ? (hovered.values[line.key] ?? null) : (value ?? missing)}
+                  suffix={suffix}
+                />
                 <Reading value={s ? s.sum / s.count : missing} suffix={suffix} />
                 <Reading value={s?.peak ?? missing} suffix={suffix} />
               </div>

@@ -47,7 +47,7 @@
       <output aria-live="polite"></output>
     </div>
   </aside>
-  <iframe title="Kino preview" src="/#home" allowfullscreen></iframe>
+  <iframe aria-label="Kino preview" src="/#home" allowfullscreen></iframe>
   <script type="module">
     import '@fontsource-variable/dm-sans/index.css'
 
@@ -102,8 +102,7 @@
       const button = document.createElement('button')
       button.value = name
       button.style.setProperty('--swatch', hex)
-      button.title = name[0].toUpperCase() + name.slice(1)
-      button.setAttribute('aria-label', button.title)
+      button.setAttribute('aria-label', name[0].toUpperCase() + name.slice(1))
       button.onclick = () => select(current, name)
       swatches.append(button)
     }
