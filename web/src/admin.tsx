@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   Ban,
@@ -1171,32 +1171,81 @@ function Resources({
   )
 }
 type Match = { id: number; title: string; year: number | null; poster: string | null; runtime: number | null }
-function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmdb: boolean }) {
+function Review({
+  row,
+  run,
+  tmdb,
+  preload,
+}: {
+  row: Data['review'][number]
+  run: Run
+  tmdb: boolean
+  preload: boolean
+}) {
   const [id, path, info, available] = row,
     m: Media = JSON.parse(info)
   const [edit, show] = useState(false)
   const [title, setTitle] = useState(m.title)
   const [year, setYear] = useState(m.year?.toString() ?? '')
-  const [query, search] = useState({ title: m.title, year: m.year })
+  const [query, search] = useState<{ title: string; year: number | null }>()
   const [matches, list] = useState<Match[]>()
   const [saving, save] = useState(false)
   const [error, fail] = useState('')
+  const [pending, wait] = useState(false)
+  const feedback = useRef<HTMLDivElement>(null)
+  const lastHeight = useRef<number>(undefined)
+  const eligible = available && m.duration > 0
+  // Warm the first rows and any other row the administrator approaches.
+  // The dialog reads the row's result directly, including on reopen.
+  const prepare = useCallback(() => {
+    if (tmdb && eligible && !query) search({ title: m.title, year: m.year })
+  }, [tmdb, eligible, query, m.title, m.year])
   useEffect(() => {
-    if (!edit || !tmdb) return
+    if (preload) prepare()
+  }, [preload, prepare])
+  useLayoutEffect(() => {
+    const node = feedback.current
+    const from = lastHeight.current
+    const to = node?.offsetHeight
+    lastHeight.current = to
+    if (
+      !node ||
+      from === undefined ||
+      to === undefined ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    const motion = node.animate(
+      [
+        { height: from + 'px', opacity: 0 },
+        { height: to + 'px', opacity: 1 },
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.22, 0.8, 0.25, 1)' },
+    )
+    return () => motion.cancel()
+  }, [edit, matches, error])
+  useEffect(() => {
+    if (!query || !tmdb) return
     let alive = true
-    list(undefined)
+    wait(true)
     fail('')
     api<Match[]>('admin', { action: 'matches', id, ...query })
       .then((results) => {
         if (alive) list(results)
       })
       .catch((e) => {
-        if (alive) fail(message(e))
+        if (alive) {
+          list(undefined)
+          fail(message(e))
+        }
+      })
+      .finally(() => {
+        if (alive) wait(false)
       })
     return () => {
       alive = false
     }
-  }, [edit, tmdb, id, query])
+  }, [tmdb, id, query])
   async function identify(match?: Match) {
     save(true)
     fail('')
@@ -1215,11 +1264,19 @@ function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmd
         </td>
         <td className="subtle">{available ? m.issue : 'Media file unavailable'}</td>
         <td>
-          {available && m.duration > 0 && (
+          {eligible && (
             <div className="cell-actions">
-              <Btn click={() => show(true)}>
+              <button
+                className="admin-button"
+                onPointerEnter={prepare}
+                onFocus={prepare}
+                onClick={() => {
+                  prepare()
+                  show(true)
+                }}
+              >
                 <Pencil size={16} /> Identify
-              </Btn>
+              </button>
             </div>
           )}
         </td>
@@ -1259,37 +1316,40 @@ function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmd
               </label>
             </div>
             {tmdb && (
-              <button
-                className="button primary"
-                disabled={saving || !title.trim()}
-                aria-busy={!matches && !error}
-              >
+              <button className="button primary" disabled={saving || !title.trim()} aria-busy={pending}>
                 <BusyIcon icon={ScanSearch} size={17} />
                 Search TMDB
               </button>
             )}
-            {error && <p role="alert">{error}</p>}
-            {tmdb && matches && (
-              <div className="match-results">
-                {!matches.length && (
-                  <small>No matches found. Try another title or leave the year blank.</small>
-                )}
-                {matches.map((match) => (
-                  <button key={match.id} disabled={saving} type="button" onClick={() => identify(match)}>
-                    {match.poster ? <img src={match.poster} alt="" /> : <Clapperboard size={24} />}
-                    <span>
-                      {match.title}
-                      <small>
-                        {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </small>
-                    </span>
-                    <ChevronRight size={17} />
-                  </button>
-                ))}
-              </div>
-            )}
+            <div ref={feedback} className="match-feedback" aria-live="polite">
+              {error && <p role="alert">{error}</p>}
+              {tmdb && matches && (
+                <div className="match-results">
+                  {!matches.length && (
+                    <small>No matches found. Try another title or leave the year blank.</small>
+                  )}
+                  {matches.map((match) => (
+                    <button
+                      key={match.id}
+                      disabled={saving || pending}
+                      type="button"
+                      onClick={() => identify(match)}
+                    >
+                      {match.poster ? <img src={match.poster} alt="" /> : <Clapperboard size={24} />}
+                      <span>
+                        {match.title}
+                        <small>
+                          {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      </span>
+                      <ChevronRight size={17} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type={tmdb ? 'button' : 'submit'}
               className={tmdb ? 'button glass' : 'button primary'}
@@ -1536,8 +1596,14 @@ export default function Admin({ page, user }: { page: string; user: string }) {
                   columns={['File', 'Issue', 'Actions']}
                   empty={!data.review.length ? 'No files need review' : undefined}
                 >
-                  {data.review.map((row) => (
-                    <Review key={row[0]} row={row} run={run} tmdb={data.integrations.TMDB_TOKEN.set} />
+                  {data.review.map((row, i) => (
+                    <Review
+                      key={row[0]}
+                      preload={i < 2}
+                      row={row}
+                      run={run}
+                      tmdb={data.integrations.TMDB_TOKEN.set}
+                    />
                   ))}
                 </AdminTable>
               )}

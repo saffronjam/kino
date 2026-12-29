@@ -144,3 +144,10 @@ dialog[open]::backdrop {
   width: 38px;
   aspect-ratio: 2/3;
 }
+.match-feedback {
+  overflow: clip;
+  margin-top: -16px;
+}
+.match-feedback > * {
+  margin-top: 16px;
+}

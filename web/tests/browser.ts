@@ -72,18 +72,23 @@ async function privateLinks() {
   const token = 'example-worker-token'
   let selected: number | undefined
   const sessionGate = Promise.withResolvers<void>()
+  const matchesGate = Promise.withResolvers<void>()
+  let searches = 0
   await page.route(origin + '/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
     if (path === '/api/admin') {
       const { action } = req.postDataJSON()
-      if (action === 'matches')
+      if (action === 'matches') {
+        searches++
+        await matchesGate.promise
         return route.fulfill({
           json: [
             { id: 11, title: 'Summer', year: 2026, runtime: 7 },
             { id: 22, title: 'Summer', year: 2026, runtime: 110 },
           ],
         })
+      }
       if (action === 'resolve') {
         selected = req.postDataJSON().tmdb
         data.review = []
@@ -172,9 +177,23 @@ async function privateLinks() {
   const info = { title: 'Summer', year: 2026, episode: null, duration: 6600, issue: 'Several TMDB matches' }
   data.review = [['example', 'Summer.2026.mp4', JSON.stringify(info), true]]
   await page.goto(origin + '/#admin/review')
+  await expect.poll(() => searches).toBe(1)
   await btn('Identify').click()
   await expect(modal).toHaveAccessibleName('Identify movie')
+  await expect(btn('Search TMDB')).toHaveAttribute('aria-busy', 'true')
+  const feedback = modal.locator('.match-feedback')
+  const before = (await modal.boundingBox())!.height
+  matchesGate.resolve()
   await expect(modal.locator('.match-results button')).toHaveCount(2)
+  const opening = () => feedback.evaluate((el) => el.getAnimations().length)
+  await expect.poll(opening).toBe(1)
+  await expect.poll(opening).toBe(0)
+  assert((await modal.boundingBox())!.height > before)
+  await page.keyboard.press('Escape')
+  await btn('Identify').click()
+  assert.equal(await modal.locator('.match-results button').count(), 2)
+  assert.equal(await opening(), 0)
+  assert.equal(searches, 1)
   await modal.getByRole('button', { name: /110 min/ }).click()
   await expect(page.getByText('No files need review')).toBeVisible()
   assert.equal(selected, 22)
