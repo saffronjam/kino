@@ -100,7 +100,9 @@ type Live = {
   workers: Record<string, { usage: Usage; inventory: Inventory; probing: boolean }>
   sessions: Stream[]
   job: {
-    queued: LibraryAction[]
+    id: string
+    cancel_requested: boolean
+    queued: { id: string; action: LibraryAction }[]
     action: LibraryAction
     current: string
     stage: string
@@ -164,7 +166,7 @@ function useJobFeedback<T extends string>(sample: object | undefined) {
   return [starting ?? queued, begin] as const
 }
 
-function JobPause({ job, run }: { job: Live['job']; run: Run }) {
+function JobPause({ job, run, disabled }: { job: Live['job']; run: Run; disabled: boolean }) {
   const [target, setTarget] = useState<boolean>()
   const requested = job.pause_requested ?? job.paused
   useEffect(() => {
@@ -177,10 +179,28 @@ function JobPause({ job, run }: { job: Live['job']; run: Run }) {
     if (!(await run('pause', undefined, !job.paused))) setTarget(undefined)
   }
   return (
-    <Btn click={change} busy={changing}>
+    <Btn click={change} busy={changing} disabled={disabled}>
       <BusyIcon icon={job.paused ? CirclePlay : CirclePause} size={16} />
       {changing ? (next ? 'Pausing…' : 'Resuming…') : job.paused ? 'Resume' : 'Pause'}
     </Btn>
+  )
+}
+
+function JobControls({ id, job, run }: { id: string; job?: Live['job']; run: Run }) {
+  const [pending, setPending] = useState(false)
+  const cancelling = pending || !!job?.cancel_requested
+  async function cancel() {
+    setPending(true)
+    if (!(await run('cancel-job', id))) setPending(false)
+  }
+  return (
+    <div className="cell-actions">
+      {job && <JobPause job={job} run={run} disabled={cancelling} />}
+      <Btn click={cancel} busy={cancelling}>
+        <BusyIcon icon={X} size={16} />
+        {cancelling ? 'Cancelling…' : 'Cancel'}
+      </Btn>
+    </div>
   )
 }
 
@@ -197,12 +217,12 @@ function SourceScan({
 }) {
   const [pending, begin] = useJobFeedback<'scan'>(job)
   const matches = (action: LibraryAction) => typeof action === 'object' && action.source === path
-  const scanning = (job?.running && matches(job.action)) || job?.queued.some(matches)
+  const scanning = (job?.running && matches(job.action)) || job?.queued.some(({ action }) => matches(action))
   return (
     <Btn
       click={() => begin('scan', run('scan-source', path))}
       busy={!!pending || scanning}
-      disabled={disabled || job?.queued.some((action) => typeof action === 'string')}
+      disabled={disabled || job?.queued.some(({ action }) => typeof action === 'string')}
     >
       <BusyIcon icon={ScanSearch} size={16} /> Scan
     </Btn>
@@ -211,11 +231,10 @@ function SourceScan({
 
 function LibraryActions({ job, run }: { job?: Live['job']; run: Run }) {
   const [pending, begin] = useJobFeedback<'scan' | 'refresh'>(job)
-  const active = pending ?? (job?.running ? job.action : job?.queued[0])
+  const active = pending ?? (job?.running ? job.action : job?.queued[0]?.action)
   const busy = job?.paused ? undefined : active
   return (
     <>
-      {job?.running && <JobPause job={job} run={run} />}
       <Btn busy={busy === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
         <BusyIcon icon={ScanSearch} size={16} />
         Scan entire library
@@ -1392,11 +1411,11 @@ function LibraryJobs({
             </a>
           )
         }
-        columns={['Job', 'Current file', 'Progress']}
+        columns={['Job', 'Current file', 'Progress', 'Actions']}
         empty={active ? undefined : count ? 'No active jobs' : 'No folders to scan'}
       >
         {job?.running && (
-          <tr>
+          <tr key={job.id}>
             <td>
               <strong className="job-stage">
                 {job.stage}
@@ -1417,10 +1436,13 @@ function LibraryJobs({
                 </span>
               </div>
             </td>
+            <td>
+              <JobControls id={job.id} job={job} run={run} />
+            </td>
           </tr>
         )}
-        {job?.queued.map((action) => (
-          <tr key={typeof action === 'object' ? '/' + action.source : action}>
+        {job?.queued.map(({ id, action }) => (
+          <tr key={id}>
             <td>
               {typeof action === 'object' ? (
                 <>
@@ -1433,6 +1455,9 @@ function LibraryJobs({
             </td>
             <td className="subtle">—</td>
             <td>Queued</td>
+            <td>
+              <JobControls id={id} run={run} />
+            </td>
           </tr>
         ))}
       </AdminTable>

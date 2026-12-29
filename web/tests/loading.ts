@@ -9,6 +9,7 @@ export async function checkLoading(browser: Browser, url: string) {
   const library = Promise.withResolvers<void>()
   const pause = Promise.withResolvers<void>()
   const requests: boolean[] = []
+  const cancelled: string[] = []
   let failure = true
   const worker = { id: 'one', name: 'studio', inventory: { devices: [] }, policy: { limit: 2 } }
   await page.route('**/api/**', async (route) => {
@@ -17,7 +18,11 @@ export async function checkLoading(browser: Browser, url: string) {
       return route.fulfill({ json: { account: { user: { name: 'Tester', admin: true }, prefs: {} } } })
     if (path === '/api/admin') {
       await config.promise
-      const { action, value } = route.request().postDataJSON()
+      const { action, value, id } = route.request().postDataJSON()
+      if (action === 'cancel-job') {
+        cancelled.push(id)
+        if (cancelled.length === 1) return route.fulfill({ status: 400, json: { error: 'Job finished' } })
+      }
       if (action === 'pause') {
         requests.push(value)
         await pause.promise
@@ -113,8 +118,9 @@ export async function checkLoading(browser: Browser, url: string) {
     await page.goto(url + '/#admin/jobs')
     const snapshot = (time: number, paused: boolean, pause_requested = paused) =>
       sample(time, {}, usage, {
+        id: 'active',
         action: 'refresh',
-        queued: [{ source: 'Films' }],
+        queued: [{ id: 'waiting', action: { source: 'Films' } }],
         stage: 'Generate seek previews',
         running: true,
         paused,
@@ -128,6 +134,7 @@ export async function checkLoading(browser: Browser, url: string) {
     const queued = page.getByRole('row').filter({ hasText: 'Queued' })
     await expect(queued).toContainText('Scan folder')
     await expect(queued).toContainText('/Films')
+    await expect(button('Cancel')).toHaveCount(2)
     await button('Pause').click()
     await expect(button('Pausing…')).toBeDisabled({ timeout: 500 })
     await snapshot(112, false)
@@ -155,7 +162,22 @@ export async function checkLoading(browser: Browser, url: string) {
     await expect(page.locator('.skeleton')).toHaveCount(0)
     await snapshot(120, false)
     await expect(warning).toHaveCount(0)
+    const remove = queued.getByRole('button', { name: 'Cancel', exact: true })
+    await remove.click()
+    await expect(page.getByRole('alert')).toHaveText('Job finished')
+    await expect(remove).toBeEnabled()
+    await remove.click()
+    await expect(queued.getByRole('button', { name: 'Cancelling…' })).toBeDisabled()
+    await snapshot(122, true)
     await page.setViewportSize({ width: 390, height: 800 })
+    const active = page.getByRole('row').filter({ hasText: 'Generate seek previews' })
+    await active.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(active.getByRole('button', { name: 'Cancelling…' })).toBeDisabled()
+    await expect(button('Resume')).toBeDisabled()
+    await expect.poll(() => cancelled).toEqual(['waiting', 'waiting', 'active'])
+    await sample(124, {}, usage, { running: false, queued: [] })
+    await expect(page.getByText('No active jobs')).toBeVisible()
+    await expect(refresh).toBeEnabled()
     const menu = page.getByRole('button', { name: 'Open menu' })
     await menu.click()
     await page.getByRole('link', { name: 'Activity', exact: true }).click()

@@ -62,6 +62,8 @@ In a **Series** source, Kino also understands names like `Island - 003 - Cold Wa
 
 Under **Administration**, check **Library jobs** for scan progress and **Review queue** for unmatched files. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
 
+In **Library jobs**, use **Pause** and **Resume** to keep your place. **Cancel** stops the selected scan or refresh, including a paused job, or removes a queued job. Completed changes stay in the library. Other jobs, automatic scans and playback continue. After moving files, scan their new folder to pick them up.
+
 Local artwork and seek previews work without provider accounts. For optional TMDB and OpenSubtitles credentials, supply a persistent 32-byte hex `KINO_SECRET_KEY` to the server before editing secrets in **Integrations**. Back up the key separately. [Environment settings](../AGENTS.md#separate-hosts-and-secrets) lock individual fields.
 
 Kino uses the name after the episode number when TMDB has no episode title. With TMDB configured, Kino looks up episode names, summaries and stills by season and episode. A filename with an episode name can also distinguish shows with the same title.

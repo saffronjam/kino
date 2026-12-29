@@ -189,6 +189,7 @@ pub async fn action(
                 .enqueue(library::ScanAction::Source(path.to_owned()))
                 .await;
         }
+        "cancel-job" => a.library.cancel(key).await?,
         "pause" => {
             let paused = v["value"]
                 .as_bool()

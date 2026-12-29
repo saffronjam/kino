@@ -30,9 +30,23 @@ impl ScanAction {
     }
 }
 
+#[derive(Serialize)]
+pub struct QueuedJob {
+    id: String,
+    action: ScanAction,
+}
+
+impl QueuedJob {
+    fn new(action: ScanAction) -> Self {
+        Self { id: id(), action }
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Jobs {
-    pub queued: VecDeque<ScanAction>,
+    pub queued: VecDeque<QueuedJob>,
+    pub id: String,
+    pub cancel_requested: bool,
     pub action: ScanAction,
     pub running: bool,
     pub pause_requested: bool,
@@ -55,21 +69,22 @@ impl Library {
     pub async fn enqueue(&self, action: ScanAction) {
         let mut jobs = self.jobs.lock().await;
         // A pending refresh already covers a full scan, and either covers every folder.
-        if jobs.queued.contains(&ScanAction::Refresh) {
+        let queued = |action: &ScanAction| jobs.queued.iter().any(|j| &j.action == action);
+        if queued(&ScanAction::Refresh) {
             return;
         }
         match &action {
             ScanAction::Source(_) => {
                 if (jobs.running && jobs.action == action)
-                    || jobs.queued.contains(&action)
-                    || jobs.queued.contains(&ScanAction::Scan)
+                    || queued(&action)
+                    || queued(&ScanAction::Scan)
                 {
                     return;
                 }
             }
             ScanAction::Scan | ScanAction::Refresh => jobs.queued.clear(),
         }
-        jobs.queued.push_back(action);
+        jobs.queued.push_back(QueuedJob::new(action));
         self.requested.notify_one();
     }
 }
@@ -89,10 +104,10 @@ pub async fn watch(a: App) {
     loop {
         let action = {
             let mut job = a.library.jobs.lock().await;
-            let action = if let Some(action) = job.queued.pop_front() {
-                action
+            let QueuedJob { id, action } = if let Some(next) = job.queued.pop_front() {
+                next
             } else if time::Instant::now() >= next_full {
-                ScanAction::Scan
+                QueuedJob::new(ScanAction::Scan)
             } else {
                 drop(job);
                 tokio::select! {
@@ -105,6 +120,7 @@ pub async fn watch(a: App) {
                 continue;
             };
             *job = Jobs {
+                id,
                 queued: std::mem::take(&mut job.queued),
                 action: action.clone(),
                 running: true,
@@ -121,7 +137,11 @@ pub async fn watch(a: App) {
             job.paused = false;
             job.current.clear();
             job.stage = "Idle".into();
-            if let Err(e) = result {
+            if job.cancel_requested {
+                job.cancel_requested = false;
+                job.done = 0;
+                job.total = 0;
+            } else if let Err(e) = result {
                 job.error = e.to_string();
                 tracing::warn!("{e}");
             }
@@ -133,14 +153,14 @@ pub async fn watch(a: App) {
         }
     }
 }
-async fn stage(a: &App, label: &str, i: usize, path: &str) {
+async fn stage(a: &App, label: &str, i: usize, path: &str) -> anyhow::Result<()> {
     {
         let mut job = a.library.jobs.lock().await;
         job.stage = label.into();
         job.done = i;
         job.current = path.into();
     }
-    a.library.checkpoint().await;
+    a.library.checkpoint().await
 }
 fn stamp(path: &Path) -> String {
     let Ok(m) = path.metadata() else {
@@ -261,6 +281,7 @@ async fn scan(
         checks,
         blocked,
     } = tokio::task::spawn_blocking(move || discover(root, selected)).await?;
+    a.library.checkpoint().await?;
     a.library.checks.lock().await.extend(checks);
     // Only rows inside the scanned subtree can be marked missing below.
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
@@ -282,7 +303,7 @@ async fn scan(
     let mut resolver = providers::tmdb::Resolver::default();
     for (i, (p, kind)) in paths.iter().enumerate() {
         let kind = *kind;
-        stage(a, action.label(), i, p).await;
+        stage(a, action.label(), i, p).await?;
         let path = stream::source(a, p).await?;
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let extras: Vec<_> = files
@@ -322,7 +343,7 @@ async fn scan(
             }
             continue;
         }
-        let mut m = match inspect(&path, kind).await {
+        let mut m = match a.library.interruptible(inspect(&path, kind)).await? {
             Ok(m) => m,
             Err(e) => {
                 tracing::warn!("{p}: {e}");
@@ -368,7 +389,7 @@ async fn scan(
                 .unwrap_or_default()
                 .trim_matches('.');
             let lang = if lang.is_empty() { "Default" } else { lang };
-            convert(a, &sub, &dir, &mut m, lang).await;
+            convert(a, &sub, &dir, &mut m, lang).await?;
         }
         // Publish playable files early. Only a completed metadata/subtitle pass earns the stamp.
         let stamp = if m.duration > 0. { "" } else { &version };
@@ -381,6 +402,7 @@ async fn scan(
         return Ok(());
     }
     for (path, (uid, _, _)) in old {
+        a.library.checkpoint().await?;
         // A failed access check is not evidence that the file was removed.
         if Path::new(&path).ancestors().any(|p| blocked.contains(p)) {
             continue;
@@ -394,12 +416,16 @@ async fn scan(
     a.library.jobs.lock().await.total = count;
     for (i, (uid, path, dir, mut m, version)) in work.into_iter().enumerate() {
         let label = path.strip_prefix(&a.media)?.display().to_string();
-        stage(a, "Match metadata", i, &label).await;
-        if resolver.metadata(a, &mut m, &dir).await.is_err() {
+        stage(a, "Match metadata", i, &label).await?;
+        if a.library
+            .interruptible(resolver.metadata(a, &mut m, &dir))
+            .await?
+            .is_err()
+        {
             m.issue = "Metadata lookup failed".into();
         }
         if !m.art {
-            stage(a, "Extract cover", i, &label).await;
+            stage(a, "Extract cover", i, &label).await?;
             let mut c = ffmpeg();
             c.args(["-ss", &(m.duration * 0.2).min(300.).to_string()]);
             input(&mut c, &path);
@@ -416,20 +442,20 @@ async fn scan(
                 "1",
             ])
             .arg(dir.join("cover.jpg"));
-            if a.library.run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists() {
+            if a.library.run(&mut c, 45).await? && dir.join("cover.jpg").exists() {
                 m.cover_written();
             }
         }
         update(a, &uid, &m).await?;
         if !m.embedded.is_empty() {
-            stage(a, "Extract subtitle tracks", i, &label).await;
+            stage(a, "Extract subtitle tracks", i, &label).await?;
             let mut c = ffmpeg();
             input(&mut c, &path);
             for (index, t) in m.embedded.iter().enumerate() {
                 c.args(["-map", &format!("0:{}", t.index), "-c:s", "webvtt"])
                     .arg(dir.join(format!("sub{}.vtt", m.subtitles.len() + index)));
             }
-            if a.library.run(&mut c, 900).await.is_ok() {
+            if a.library.run(&mut c, 900).await? {
                 for t in &m.embedded {
                     let lang = match t.language.as_str() {
                         "eng" => "en",
@@ -447,14 +473,15 @@ async fn scan(
             && (!m.is_series() || (m.season.is_some() && m.episode.is_some()))
             && !m.subtitles.iter().any(|s| s.starts_with(&cfg.language))
         {
-            stage(a, "Find subtitles", i, &label).await;
+            stage(a, "Find subtitles", i, &label).await?;
             let remote = dir.join(format!("remote-{}.srt", cfg.language));
             if remote.exists()
-                || providers::subtitle(a, &m, &cfg.language, &dir)
-                    .await
+                || a.library
+                    .interruptible(providers::subtitle(a, &m, &cfg.language, &dir))
+                    .await?
                     .unwrap_or_default()
             {
-                convert(a, &remote, &dir, &mut m, &cfg.language).await;
+                convert(a, &remote, &dir, &mut m, &cfg.language).await?;
             } else if m.issue.is_empty() {
                 m.issue = format!("No {} subtitles found", cfg.language);
             }
@@ -471,7 +498,11 @@ async fn scan(
     }
     a.library.jobs.lock().await.total = previews.len();
     for (i, (uid, path, dir, mut m, label)) in previews.into_iter().enumerate() {
-        stage(a, "Generate seek previews", i, &label).await;
+        stage(a, "Generate seek previews", i, &label).await?;
+        // A long queue can outlive a move. Never launch FFmpeg for the stale path.
+        if !fs::try_exists(&path).await? {
+            continue;
+        }
         m.sheets = 0;
         // Generate a fresh set so an older, longer video cannot inflate the sheet count.
         let pending = dir.join("previews");
@@ -482,7 +513,8 @@ async fn scan(
         let mut c = ffmpeg();
         input(&mut c, &path);
         c.args(["-map",&format!("0:{}",m.video_index),"-vf","fps=1/10:start_time=0:round=up,scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x10","-q:v","4"]).arg(pending.join("sheet%d.jpg"));
-        if a.library.run(&mut c, 7200).await.is_ok() {
+        let generated = a.library.run(&mut c, 7200).await;
+        if matches!(generated, Ok(true)) {
             loop {
                 let name = format!("sheet{}.jpg", m.sheets + 1);
                 if !fs::try_exists(pending.join(&name)).await? {
@@ -493,6 +525,7 @@ async fn scan(
             }
         }
         fs::remove_dir_all(pending).await?;
+        generated?;
         if m.sheets == 0 && m.issue.is_empty() {
             m.issue = "Could not generate seek previews".into();
         } else if m.sheets > 0 && m.issue == "Could not generate seek previews" {
@@ -505,7 +538,13 @@ async fn scan(
     job.done = total;
     Ok(())
 }
-async fn convert(a: &App, path: &Path, dir: &Path, m: &mut Media, label: &str) {
+async fn convert(
+    a: &App,
+    path: &Path,
+    dir: &Path,
+    m: &mut Media,
+    label: &str,
+) -> anyhow::Result<()> {
     let mut c = ffmpeg();
     c.args([
         "-protocol_whitelist",
@@ -516,9 +555,10 @@ async fn convert(a: &App, path: &Path, dir: &Path, m: &mut Media, label: &str) {
     ])
     .arg(path)
     .arg(dir.join(format!("sub{}.vtt", m.subtitles.len())));
-    if a.library.run(&mut c, 12).await.is_ok() {
+    if a.library.run(&mut c, 12).await? {
         m.subtitles.push(label.into());
     }
+    Ok(())
 }
 async fn save(
     a: &App,
