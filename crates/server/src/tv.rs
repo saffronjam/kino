@@ -226,9 +226,14 @@ async fn profile(
     .bind(viewer.user.session)
     .fetch_one(&a.db)
     .await?;
-    Ok(Json(
-        json!({"name":viewer.user.name,"device":device,"prefs":serde_json::from_str::<Value>(&prefs)?,"version":1,"canSavePreferences":true}),
-    ))
+    Ok(Json(json!({
+        "version": 1,
+        "serverVersion": SERVER_VERSION,
+        "name": viewer.user.name,
+        "device": device,
+        "prefs": serde_json::from_str::<Value>(&prefs)?,
+        "canSavePreferences": true,
+    })))
 }
 
 // This grant permits playback settings only. Account management, including

@@ -6,6 +6,7 @@ import type { Preferences } from '../src/settings'
 type Tokens = { access: string; refresh: string; expires: number; version: number }
 export type Pairing = { device: string; code: string; interval: number; expires: number; version: number }
 export type Profile = {
+  serverVersion?: string
   name: string
   device: string
   prefs: Partial<Preferences>

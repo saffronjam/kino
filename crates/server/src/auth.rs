@@ -449,7 +449,13 @@ async fn account_info(a: &App, u: &User) -> Result<Value> {
         .bind(&u.id)
         .fetch_one(&a.db)
         .await?;
-    Ok(
-        json!({"user":u,"keys":keys,"sessions":sessions,"devices":devices,"current":u.session,"prefs":serde_json::from_str::<Value>(&prefs)?}),
-    )
+    Ok(json!({
+        "serverVersion": SERVER_VERSION,
+        "user": u,
+        "keys": keys,
+        "sessions": sessions,
+        "devices": devices,
+        "current": u.session,
+        "prefs": serde_json::from_str::<Value>(&prefs)?,
+    }))
 }

@@ -29,6 +29,11 @@ use std::{
 };
 use tokio::sync::RwLock;
 
+const SERVER_VERSION: &str = match option_env!("KINO_VERSION") {
+    Some(tag) if !tag.is_empty() => tag,
+    _ => "local",
+};
+
 #[derive(Debug)]
 enum Error {
     Login,

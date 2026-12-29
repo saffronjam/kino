@@ -38,7 +38,7 @@ import {
   passkey,
   message,
 } from './api'
-import { Brand } from './brand'
+import { Brand, ServerVersion } from './brand'
 import { BusyIcon } from './busy-icon'
 import { Dialog } from './dialog'
 import { AccountDialog } from './account'
@@ -646,7 +646,8 @@ function App() {
         }}
       />
     )
-  if (page === 'admin' && acc.user.admin) return <Admin page={id || 'activity'} user={acc.user.id} />
+  if (page === 'admin' && acc.user.admin)
+    return <Admin page={id || 'activity'} user={acc.user.id} serverVersion={acc.serverVersion} />
   if (page === 'play' && title)
     return (
       <Player key={title.id} m={title} prefs={acc.prefs} restart={start === 'start'} admin={acc.user.admin} />
@@ -708,6 +709,7 @@ function App() {
                   <LogOut size={18} />
                   Sign out
                 </button>
+                <ServerVersion version={acc.serverVersion} />
               </aside>
             )}
           </div>

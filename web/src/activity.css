@@ -79,7 +79,6 @@
 }
 .admin .build-version {
   margin: auto auto 0;
-  color: var(--quiet);
   font-size: 13px;
 }
 .side-links a:hover {

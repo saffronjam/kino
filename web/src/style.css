@@ -241,6 +241,11 @@ nav .nav-link svg {
   padding: 14px 12px 7px;
   font-size: 13px;
 }
+.profile-menu .build-version {
+  margin-top: 7px;
+  border-top: 1px solid var(--hair);
+  padding: 11px 12px 4px;
+}
 .popup button {
   justify-content: space-between;
   width: 100%;

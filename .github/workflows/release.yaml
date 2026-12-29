@@ -22,12 +22,13 @@ jobs:
 
       - name: Verify annotated version tag
         run: |
-          test "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag
-          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$(git rev-parse HEAD)"
+          tag=$(git describe --exact-match --match "$GITHUB_REF_NAME" HEAD)
+          test "$tag" = "$GITHUB_REF_NAME"
           git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
+          echo "KINO_VERSION=$tag" >> "$GITHUB_ENV"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -40,7 +41,7 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           rustup override set 1.99.1
           just setup
-          KINO_VERSION="$GITHUB_REF_NAME" just build
+          just build
 
       - name: Build and verify both images before publishing
         run: |

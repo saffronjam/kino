@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Save,
 } from 'lucide-react'
+import { ServerVersion } from '../src/brand'
 import { CaptionPreview } from '../src/captions'
 import { colorPresets, defaultPreferences, preferenceChoices, type Preferences } from '../src/settings'
 import type { Profile } from './client'
@@ -312,16 +313,7 @@ export function Account({ profile, host, prefs, save, disconnect }: Props) {
         <CaptionPreview prefs={preview} />
       </div>
       <div className="pref-actions" inert={!!selection}>
-        <button
-          onClick={() => {
-            if (!busy) {
-              setDraft(defaultPreferences)
-              report('idle')
-            }
-          }}
-        >
-          <RotateCcw /> Reset defaults
-        </button>
+        <ServerVersion version={profile.serverVersion} />
         {profile.canSavePreferences && profile.localPreferences && (
           <small>Changes saved on this TV only</small>
         )}
@@ -338,6 +330,17 @@ export function Account({ profile, host, prefs, save, disconnect }: Props) {
             Cancel
           </button>
         )}
+        <button
+          className="reset"
+          onClick={() => {
+            if (!busy) {
+              setDraft(defaultPreferences)
+              report('idle')
+            }
+          }}
+        >
+          <RotateCcw /> Reset defaults
+        </button>
         <button className="primary" aria-busy={busy} aria-live="polite" data-status={status} onClick={submit}>
           {busy ? (
             <>

@@ -431,6 +431,10 @@ try {
   await expect(btn('Search')).toBeFocused()
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await btn('Profile').click()
+  const version = page.locator('.profile-menu button:last-of-type + .build-version')
+  await expect(version).toHaveText(process.env.KINO_VERSION || 'local')
+  await expect(version).toHaveCSS('text-align', 'center')
+  await expect(version).toHaveCSS('font-family', /monospace/)
   const iconPositions = await page
     .locator('.profile-link svg')
     .evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().x))

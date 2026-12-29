@@ -42,7 +42,7 @@ import {
 } from 'lucide-react'
 import { api, isSeriesItem, type Media, type Stream, date, message } from './api'
 import { Dropdown } from './dropdown'
-import { Brand } from './brand'
+import { Brand, ServerVersion } from './brand'
 import { BusyIcon } from './busy-icon'
 import { ActionDialog, CopyButton, Dialog } from './dialog'
 import { Toggle } from './toggle'
@@ -1440,7 +1440,15 @@ function LibraryJobs({
   )
 }
 
-export default function Admin({ page, user }: { page: string; user: string }) {
+export default function Admin({
+  page,
+  user,
+  serverVersion,
+}: {
+  page: string
+  user: string
+  serverVersion: string
+}) {
   const showSkeletons = useLoadingDelay()
   const [data, set] = useState<Data>(),
     [history, append] = useState<History>({ samples: [] }),
@@ -1521,7 +1529,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             </div>
           ))}
         </div>
-        <small className="build-version">{import.meta.env?.KINO_VERSION || 'local'}</small>
+        <ServerVersion version={serverVersion} />
       </aside>
       <div className="admin-workspace">
         <main className="admin-main">

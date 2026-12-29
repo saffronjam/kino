@@ -1,6 +1,11 @@
 :root {
   --library-fade: 260ms cubic-bezier(0.3, 0.1, 0.3, 1);
 }
+.build-version {
+  color: #8c909b;
+  font-family: ui-monospace, monospace;
+  text-align: center;
+}
 .library-tabs {
   position: relative;
   display: grid;

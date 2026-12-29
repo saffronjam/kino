@@ -1,3 +1,12 @@
+export function ServerVersion({ version }: { version?: string }) {
+  if (!version) return null
+  return (
+    <small className="build-version" title="Kino server">
+      {version}
+    </small>
+  )
+}
+
 export function Brand() {
   return (
     <a className="brand" href="#home" aria-label="Kino home">
