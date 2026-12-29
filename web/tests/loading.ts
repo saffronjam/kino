@@ -23,12 +23,14 @@ export async function checkLoading(browser: Browser, url: string) {
         await pause.promise
         if (requests.length > 2) return route.fulfill({ status: 409, json: { error: 'Job finished' } })
       }
-      return route.fulfill({ json: { workers: [worker], review: [] } })
+      return route.fulfill({
+        json: { workers: [worker], review: [], sources: [{ path: 'Films', kind: 'movies' }] },
+      })
     }
     if (path === '/api/library') {
       await library.promise
       if (failure) return route.fulfill({ status: 503, json: { error: 'Library unavailable' } })
-      return route.fulfill({ json: { items: [], busy: false } })
+      return route.fulfill({ json: { items: [], busy: false, sourceKinds: ['movies'] } })
     }
     await route.abort()
   })
@@ -107,6 +109,7 @@ export async function checkLoading(browser: Browser, url: string) {
     const snapshot = (time: number, paused: boolean, pause_requested = paused) =>
       sample(time, {}, usage, {
         action: 'refresh',
+        queued: [{ source: 'Films' }],
         stage: 'Generate seek previews',
         running: true,
         paused,
@@ -117,6 +120,9 @@ export async function checkLoading(browser: Browser, url: string) {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const refresh = button('Refresh metadata and previews')
     await snapshot(110, false)
+    const queued = page.getByRole('row').filter({ hasText: 'Queued' })
+    await expect(queued).toContainText('Scan folder')
+    await expect(queued).toContainText('/Films')
     await button('Pause').click()
     await expect(button('Pausing…')).toBeDisabled({ timeout: 500 })
     await snapshot(112, false)

@@ -151,7 +151,7 @@ pub async fn subtitle(a: &App, m: &Media, lang: &str, dir: &Path) -> Result<bool
     }
     if let Some(id) = m.tmdb {
         req = req.query(&[(
-            if m.episode.is_some() {
+            if m.is_series() {
                 "parent_tmdb_id"
             } else {
                 "tmdb_id"

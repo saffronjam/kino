@@ -326,9 +326,17 @@ input {
   opacity: 0.42;
 }
 .tile,
+.resume-slot,
 .still {
   aspect-ratio: 16/9;
   width: 100%;
+}
+.resume-slot {
+  position: relative;
+}
+.resume-slot .tile {
+  height: 100%;
+  aspect-ratio: auto;
 }
 .tile img,
 .still img,
@@ -399,23 +407,23 @@ img:not([src]) {
   background: #14141899;
   border: 1px solid #fff9;
 }
-.mosaic .tile:first-child {
+.mosaic .resume-slot:first-child {
   grid-area: 1/1/3/3;
   aspect-ratio: auto;
 }
-.mosaic .tile:first-child strong {
+.mosaic .resume-slot:first-child strong {
   font-size: 62px;
 }
-.mosaic .tile:nth-child(3):last-child,
-.mosaic .tile:nth-child(4):last-child {
+.mosaic .resume-slot:nth-child(3):last-child,
+.mosaic .resume-slot:nth-child(4):last-child {
   grid-column: span 2;
   aspect-ratio: auto;
 }
-.trio .tile:nth-child(2) {
+.trio .resume-slot:nth-child(2) {
   grid-column: span 2;
   aspect-ratio: 3.55;
 }
-.mosaic .tile:nth-child(3):last-child {
+.mosaic .resume-slot:nth-child(3):last-child {
   aspect-ratio: 3.55;
 }
 h2 small {

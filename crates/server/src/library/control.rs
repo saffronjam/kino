@@ -74,6 +74,27 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn folder_scans_keep_their_scope_and_coalesce_duplicate_work() {
+        let library = Library::default();
+        let movies = ScanAction::Source("Films".into());
+        let series = ScanAction::Source("Shows".into());
+        library.enqueue(movies.clone()).await;
+        library.enqueue(series.clone()).await;
+        library.enqueue(movies.clone()).await;
+        assert_eq!(
+            library.jobs.lock().await.queued,
+            [movies.clone(), series.clone()]
+        );
+        library.enqueue(ScanAction::Scan).await;
+        library.enqueue(series).await;
+        assert_eq!(library.jobs.lock().await.queued, [ScanAction::Scan]);
+        library.enqueue(ScanAction::Refresh).await;
+        library.enqueue(movies).await;
+        library.enqueue(ScanAction::Scan).await;
+        assert_eq!(library.jobs.lock().await.queued, [ScanAction::Refresh]);
+    }
+
+    #[tokio::test]
     async fn pause_stops_and_resumes_the_same_process_without_using_its_timeout() {
         let library = Library::default();
         assert!(library.set_paused(true).await.is_err());

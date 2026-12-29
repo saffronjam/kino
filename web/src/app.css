@@ -33,6 +33,7 @@
 }
 .signin input,
 .kino-dialog label input,
+.worker-settings input.number,
 .admin input:not([type='range']) {
   background: #ffffff09;
   border: 1px solid #ffffff25;
@@ -254,7 +255,7 @@ button[aria-busy='true'] .busy-icon .spin {
   margin-left: auto;
   gap: 8px;
 }
-.admin .worker {
+.admin section.worker {
   margin-block: 32px;
 }
 .worker h2,
@@ -327,6 +328,7 @@ button[aria-busy='true'] .busy-icon .spin {
   flex-wrap: wrap;
   gap: 12px;
 }
+.worker-settings input.number,
 .admin input.number {
   width: 90px;
   padding: 6px 10px;
@@ -337,11 +339,6 @@ button[aria-busy='true'] .busy-icon .spin {
   padding: 10px 22px;
   align-items: center;
   gap: 10px;
-}
-.job-meter {
-  border-top: 1px solid var(--hair);
-  padding: 16px 22px;
-  overflow-wrap: anywhere;
 }
 .admin-box .progress > span {
   margin: 0 auto 0 0;

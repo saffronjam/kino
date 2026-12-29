@@ -8,10 +8,12 @@ import {
   Clapperboard,
   Film,
   Fingerprint,
+  FolderOpen,
   House,
   LoaderCircle,
   LogOut,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -23,16 +25,30 @@ import {
 import '@fontsource-variable/dm-sans'
 import './style.css'
 import './app.css'
-import { type Account, type Media, api, art, duration, episode, passkey, message } from './api'
+import {
+  type Account,
+  type Library,
+  type Media,
+  type SourceKind,
+  api,
+  isSeriesItem,
+  art,
+  duration,
+  episode,
+  passkey,
+  message,
+} from './api'
 import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
 import { Dialog } from './dialog'
 import { AccountDialog } from './account'
+import { FolderPicker } from './sources'
 import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton, useLoadingDelay } from './skeleton'
 import { PageScrollbar } from './scrollbar'
-import { episodeName, seriesId, titles } from './catalog'
+import { continueWatching, episodeName, seriesId, titles } from './catalog'
+import { HomeShelves } from '../shared/shelves'
 import { SeriesView } from './series'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
@@ -303,22 +319,29 @@ function Browse({
   page,
   items,
   busy,
+  sourceKinds,
+  sourceAdded,
   admin,
   dismiss,
 }: {
   page: string
   items: Media[]
   busy: boolean
+  sourceKinds?: Library['sourceKinds']
+  sourceAdded: (kind: SourceKind) => void
   admin: boolean
   dismiss: Dismiss
 }) {
+  const [adding, setAdding] = useState(false)
   const [genre, filter] = useState('All genres'),
     [order, sort] = useState('Recently added')
   const series = page === 'series',
     home = page === 'home'
-  const active = items.filter((m) => m.position > 0 && !m.dismissed).sort((a, b) => b.updated - a.updated)
-  const all = titles(items.filter((m) => home || series === (m.episode !== null)))
-  const loading = busy && !items.length
+  const active = home ? continueWatching(items) : []
+  const all = titles(items.filter((m) => home || series === isSeriesItem(m)))
+  const kind = series ? 'series' : 'movies'
+  const missing = !home && sourceKinds && !sourceKinds.includes(kind)
+  const loading = !missing && busy && !all.length
   const genres = Array.from(new Set(all.flatMap((m) => m.genres))).sort()
   const sorted = all
     .filter((m) => genre === 'All genres' || m.genres.includes(genre))
@@ -332,7 +355,10 @@ function Browse({
   return (
     <main className="view-body library-content">
       {home ? (
-        <Mosaic heading="Continue watching" items={active} dismiss={dismiss} />
+        <HomeShelves watching={active}>
+          <Mosaic heading="Continue watching" items={active} dismiss={dismiss} />
+          <Mosaic items={all.slice(0, 12)} heading="Recently added" />
+        </HomeShelves>
       ) : (
         <div className="view-head">
           <h1>{series ? 'Series' : 'Movies'}</h1>
@@ -355,23 +381,50 @@ function Browse({
           )}
         </div>
       )}
-      {loading ? (
-        <LoadingMosaic home={home} />
-      ) : (
-        <Mosaic items={home ? all.slice(0, 12) : sorted} heading={home ? 'Recently added' : undefined} />
-      )}
+      {loading ? <LoadingMosaic home={home} /> : !home && <Mosaic items={sorted} />}
       {!loading && !sorted.length && (
         <div className="empty">
-          <Clapperboard />
-          <h2>{home ? 'Your library is empty' : 'No titles found'}</h2>
-          {admin && <a href="#admin/jobs">View library jobs</a>}
+          {missing ? (
+            <>
+              {series ? <Tv /> : <Film />}
+              <h2>No source exists</h2>
+              {admin && (
+                <button className="button primary" onClick={() => setAdding(true)}>
+                  <Plus size={18} /> Add folder
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <Clapperboard />
+              <h2>{home ? 'Your library is empty' : 'No titles found'}</h2>
+              {admin &&
+                (sourceKinds?.length === 0 ? (
+                  <button className="button primary" onClick={() => (location.hash = 'admin/sources')}>
+                    <FolderOpen size={18} /> Set up library sources
+                  </button>
+                ) : (
+                  <a href="#admin/jobs">View library jobs</a>
+                ))}
+            </>
+          )}
         </div>
+      )}
+      {adding && admin && (
+        <FolderPicker
+          initialKind={kind}
+          close={() => setAdding(false)}
+          save={async (source) => {
+            await api('admin', { action: 'add-source', value: source })
+            sourceAdded(source.kind)
+          }}
+        />
       )}
     </main>
   )
 }
 function Details({ m }: { m: Media }) {
-  const isEpisode = m.episode !== null
+  const isEpisode = isSeriesItem(m)
   const [expanded, expand] = useState(false)
   return (
     <main className={isEpisode ? 'movie-view episode-view' : 'movie-view'}>
@@ -408,7 +461,7 @@ function Details({ m }: { m: Media }) {
           <div className="actions">
             <a className="button primary" href={'#play/' + m.id}>
               <Play fill="currentColor" size={18} />
-              {m.position ? 'Resume' : m.episode !== null ? 'Play episode' : 'Play movie'}
+              {m.position ? 'Resume' : isEpisode ? 'Play episode' : 'Play movie'}
             </a>
             {m.position > 0 && (
               <a className="button glass" href={'#play/' + m.id + '/start'}>
@@ -445,7 +498,7 @@ function App() {
   const [acc, account] = useState<Account | null>(),
     [needsBootstrap, setup] = useState(false),
     [route, navigate] = useState(location.hash.slice(1) || 'home'),
-    [catalog, library] = useState<{ items: Media[]; busy: boolean }>(),
+    [catalog, library] = useState<Library>(),
     [libraryError, libraryFailed] = useState(''),
     [attempt, retry] = useState(0),
     [error, fail] = useState('')
@@ -524,7 +577,7 @@ function App() {
     let timer: number
     async function load() {
       try {
-        const result = await api<{ items: Media[]; busy: boolean }>('library')
+        const result = await api<Library>('library')
         if (!valid) return
         library(result)
         libraryFailed('')
@@ -691,6 +744,17 @@ function App() {
           page={['movies', 'series'].includes(page) ? page : 'home'}
           items={items}
           busy={busy}
+          sourceKinds={catalog?.sourceKinds}
+          sourceAdded={(kind) => {
+            library(
+              (current) =>
+                current && {
+                  ...current,
+                  sourceKinds: [...new Set([...current.sourceKinds, kind])],
+                },
+            )
+            retry((n) => n + 1)
+          }}
           admin={acc.user.admin}
           dismiss={dismiss}
         />

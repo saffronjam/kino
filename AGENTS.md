@@ -9,8 +9,9 @@ Use Linux x86-64, a current stable Rust toolchain with rustfmt and Clippy, OpenS
 1. Run `just setup` to install locked dependencies and the pinned FFmpeg tools. Run `just doctor` to check the toolchain and probe local devices.
 2. Run `just dev` for the default library at `.kino/media/` or `just dev --media PATH` for an existing library. Use a directory separate from server state.
 3. In a second terminal run `just bootstrap` once. Open the private link on the same origin, choose a username and create a discoverable passkey. Subsequent sign-ins only need the passkey.
-4. Open **Profile → Administration → Workers** and enable each permitted device, including software if wanted. Use **Compatibility** to limit codecs. Direct playback works without a worker.
-5. Invite viewers under **Users → Create invite**. An optional name helps administrators identify the link under **Pending links**. Renaming it preserves the URL and expiry. The viewer chooses their own username.
+4. Open **Movies** or **Series** and choose **Add folder**. Select a folder under the media root and choose **Use folder**. Kino saves it immediately for the next scan. Choose **Scan** beside a folder under **Administration → Library sources** or **Scan entire library** under **Library jobs**.
+5. Open **Profile → Administration → Workers** and enable each permitted device, including software if wanted. Use **Compatibility** to limit codecs. Direct playback works without a worker.
+6. Invite viewers under **Users → Create invite**. An optional name helps administrators identify the link under **Pending links**. Renaming it preserves the URL and expiry. The viewer chooses their own username.
 
 Copy invites, recovery links and worker tokens before closing the dialog. Kino shows the value for manual copying only if the browser cannot write to the clipboard. Keep these values private. `just recover USERNAME` issues a one-use link to replace that account's passkeys and close existing sessions.
 
@@ -38,7 +39,7 @@ Use the title and year in movie filenames and the series title, first release ye
 - `.kino/media/Movies/Summer (2026)/Summer (2026).jpg`
 - `.kino/media/Series/Island (2024)/Season 01/Island (2024) S01E03.mkv`
 
-The server scans at startup, watches for changes and periodically rescans. It imports SRT and WebVTT sidecars, extracts embedded text tracks and generates a cover when needed. Seek previews use 160 × 90 frames at ten-second intervals in sheets of 100. Check **Library jobs** for progress and **Review queue** for unmatched or missing files.
+The server scans and watches only configured folders. Each folder's type determines whether Kino looks up movies or series. It imports SRT and WebVTT sidecars, extracts embedded text tracks and generates a cover when needed. Seek previews use 160 × 90 frames at ten-second intervals in sheets of 100. Check **Library jobs** for progress and **Review queue** for unmatched or missing files.
 
 The browser reports its capabilities. Auto selects an available format at playback start. Direct play serves byte ranges. Workers can repackage tracks, convert audio or encode H.264 at a selected size. Workers read assigned ranges through gRPC or use a matching read-only `KINO_SHARED_MEDIA` root. They return fragmented MP4 segments to the server. **Activity** shows the processing path and bytes transferred. **Performance** collects samples while Administration is open.
 

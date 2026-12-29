@@ -42,6 +42,12 @@ Kino still needs a connection to your server for the library and playback. If yo
 
 ## Library
 
+Kino scans only the folders you add. Open **Movies** or **Series** and choose **Add folder** to open the picker on that tab with its type selected.
+
+The picker shows the server’s media root (`/media` in the container) as `/`. Open a folder and choose **Use folder**. Subfolders are included. Sources cannot overlap. Hidden folders and symbolic links are skipped.
+
+Manage folders under **Administration → Library sources**. Kino saves each change immediately and picks up new or reclassified files on the next scan. Choose **Scan** beside a folder to scan just that folder and its subfolders. To scan all sources, choose **Administration → Library jobs → Scan entire library**. Removing a source hides its titles and keeps your files and watch history.
+
 Include the year in movie names and the season and episode in series names. Place subtitles beside the video.
 
 ```text
@@ -49,6 +55,8 @@ Movies/Summer (2026)/Summer (2026).mp4
 Movies/Summer (2026)/Summer (2026).sv.srt
 Series/Island (2024)/Season 01/Island (2024) S01E03 - Cold Water.mkv
 ```
+
+In a **Series** source, Kino also understands names like `Island - 003 - Cold Water.mkv`. A season folder supplies the season number. Otherwise Kino counts through regular TMDB seasons in order, skipping specials. Use explicit season and episode numbers when your files follow a different order.
 
 Under **Administration**, check **Library jobs** for scan progress and **Review queue** for unmatched files. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
 
@@ -93,6 +101,8 @@ Remote workers make two outbound connections. They do not need an inbound port.
 Choose the signing provider before first start. Kino pins the trust configuration in server state. The default provider stores the signing key there. For [OpenBao](../AGENTS.md#separate-hosts-and-secrets), the server authenticates with a JWT and asks OpenBao to sign the worker's certificate. The private key stays on the worker.
 
 ## Upgrades
+
+When upgrading from v0.0.5 or earlier, [add your library folders](#library) after restarting the server. Your library stays empty until you choose sources. Keep the same paths relative to the media root to retain watch progress.
 
 Pin both images to the same release. Kino has no exact version check and makes no cross-version compatibility guarantee.
 

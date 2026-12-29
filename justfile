@@ -20,7 +20,7 @@ doctor:
     ffprobe -version | head -n 1
     cargo run -q --locked -p kino-worker -- --probe
 
-# Run Bun, server and worker on loopback. Supply --media PATH to scan a library.
+# Run Bun, server and worker on loopback. Supply --media PATH to set the folder picker root.
 [group('develop')]
 [arg('media', long)]
 dev media=env('KINO_MEDIA', '.kino/media'):

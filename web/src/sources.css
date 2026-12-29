@@ -1,0 +1,207 @@
+.folder-location,
+.folder-children button,
+.folder-types,
+.folder-types button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.folder-browser svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.folder-children span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kino-dialog.folder-picker {
+  width: min(520px, 94vw);
+}
+.folder-picker button,
+.folder-crumbs {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.folder-picker .button[data-loading='true'] {
+  opacity: 1;
+  cursor: progress;
+}
+.folder-types {
+  --space: 5px;
+  position: relative;
+  background: #0003;
+  padding: var(--space);
+  border-radius: var(--control-radius);
+  gap: var(--space);
+}
+.folder-types::before {
+  content: '';
+  position: absolute;
+  inset: var(--space) auto var(--space) var(--space);
+  width: calc((100% - 3 * var(--space)) / 2);
+  background: #ffffff21;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: transform var(--motion-panel);
+}
+.folder-types:has(button:last-child[aria-pressed='true'])::before {
+  transform: translateX(calc(100% + var(--space)));
+}
+.folder-types button {
+  position: relative;
+  transition: color var(--motion-fade);
+  justify-content: center;
+  flex: 1;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: inherit;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 570;
+}
+.folder-children button:enabled:hover,
+.folder-children button:focus-visible {
+  color: var(--ink);
+  background: #ffffff0f;
+}
+.folder-types button:enabled:hover,
+.folder-types button[aria-pressed='true'] {
+  color: var(--ink);
+}
+.folder-browser {
+  display: flex;
+  flex-direction: column;
+  height: calc(53px + clamp(125px, 31dvh, 295px));
+  font-size: 15px;
+  background: #0002;
+  border-radius: 14px;
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.folder-location {
+  flex-shrink: 0;
+  align-items: flex-start;
+  height: calc(51px + var(--scrollbar-space, 0px));
+  transition: height var(--motion-panel);
+  overflow: clip;
+  padding: 5px 17px;
+  gap: 7px;
+  border-bottom: 1px solid var(--hair);
+  background: #ffffff06;
+}
+.folder-up {
+  display: grid;
+  place-items: center;
+  margin-inline: -10px;
+  transition: background-color var(--motion-fade);
+}
+.folder-up[aria-hidden='true'] {
+  opacity: 1;
+  pointer-events: none;
+}
+.folder-up svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 140ms ease-out,
+    transform 140ms ease-out;
+}
+.folder-up[aria-hidden='false'] svg:first-child {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+.folder-up[aria-hidden='true'] svg:last-child {
+  opacity: 0;
+  transform: translateY(3px);
+}
+.folder-path {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-padding-inline: 18px;
+  mask-image:
+    linear-gradient(to right, transparent, black 18px), linear-gradient(transparent 40px, black 40px);
+  mask-size:
+    calc(100% + 18px) 100%,
+    100% 100%;
+  mask-position:
+    -18px 0,
+    0 0;
+  mask-repeat: no-repeat;
+  transition: mask-position var(--motion-panel);
+  white-space: nowrap;
+  color: var(--muted);
+  font:
+    14px/1.5 ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+}
+.folder-path[data-scrolled] {
+  mask-position:
+    0 0,
+    0 0;
+}
+.folder-track {
+  width: max-content;
+  overflow: clip;
+}
+.folder-crumbs {
+  display: flex;
+  cursor: pointer;
+}
+.folder-crumbs > * {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px;
+}
+.folder-path [aria-hidden] {
+  color: #777881;
+  padding-inline: 1px;
+}
+.folder-path [aria-current] {
+  color: #c7c7ce;
+}
+.folder-path button {
+  transition: color var(--motion-fade);
+}
+.folder-path button:enabled:hover,
+.folder-path button:focus-visible {
+  color: var(--ink);
+  outline-offset: -3px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.folder-path,
+.folder-children {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff36 transparent;
+}
+@media (max-width: 480px) {
+  .folder-path {
+    font-size: 13px;
+  }
+  .folder-crumbs > * {
+    padding-inline: 4px;
+  }
+}
+.folder-children {
+  padding: 5px;
+  flex: 1;
+  overflow: auto;
+}
+.folder-children p {
+  margin: 16px 12px;
+}
+.folder-children button {
+  width: 100%;
+  border-radius: 9px;
+  text-align: left;
+  padding: 12px;
+}
+.folder-children svg:last-child {
+  margin-left: auto;
+}

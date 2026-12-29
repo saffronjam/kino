@@ -107,6 +107,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     const current = tv.locator('nav [aria-current]')
     await expect(current).toHaveText('Home', { timeout: 8000 })
     await checkLargeLibrary(tv, movie)
+    await checkShelf(tv, movie)
     await tv.reload()
     await expect(current).toBeFocused()
     await key('ArrowDown')
@@ -404,4 +405,39 @@ async function checkRemote(page: Page) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
   }
   console.log('Virtual remote clicks, keys, feedback and responsive layout passed')
+}
+
+async function checkShelf(tv: Page, movie: Media) {
+  const items = [1, 2].map((n) => ({
+    ...movie,
+    id: 'shelf-' + n,
+    title: 'Movie ' + n,
+    position: 5,
+    updated: n,
+    art: false,
+    dismissed: false,
+  }))
+  const headers = { 'access-control-allow-origin': '*' }
+  const endpoint = '**/api/tv/library'
+  await tv.route(endpoint, (route) => route.fulfill({ headers, json: { items } }))
+  await tv.route(endpoint + '/dismiss', (route) => route.fulfill({ headers, json: {} }))
+  await tv.reload()
+  const home = tv.locator('.view .shelves')
+  const watching = home.locator('.resume-motion button')
+  await expect(watching).toHaveCount(2)
+  for (const count of [1, 0]) {
+    await watching.first().click()
+    await tv.getByRole('button', { name: 'Remove from Continue watching' }).click()
+    await expect(home).toBeVisible()
+    await expect(watching).toHaveCount(count)
+    const target = count ? home.locator('.resume-motion') : home.locator('section')
+    assert(
+      await target.evaluate((el) =>
+        el.getAnimations().some((a) => a.effect?.getTiming().easing?.startsWith('cubic-bezier')),
+      ),
+    )
+    await expect(home.locator('.tile').first()).toBeFocused()
+  }
+  await tv.unroute(endpoint)
+  await tv.unroute(endpoint + '/dismiss')
 }

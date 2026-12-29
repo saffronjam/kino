@@ -13,7 +13,7 @@ function EpisodeCard({ m }: { m: Media }) {
         <WatchProgress media={m} />
       </div>
       <strong>
-        {m.episode_title ? m.episode + '. ' : ''}
+        {m.episode_title && m.episode != null ? m.episode + '. ' : ''}
         {episodeName(m)}
       </strong>
       <small>{duration(m.duration)}</small>
@@ -22,9 +22,9 @@ function EpisodeCard({ m }: { m: Media }) {
 }
 
 export function SeriesView({ series }: { series: Series }) {
-  const seasons = new Map<number, Media[]>()
+  const seasons = new Map<number | null, Media[]>()
   for (const episode of series.episodes) {
-    const season = episode.season ?? 0
+    const season = episode.season
     if (!seasons.has(season)) seasons.set(season, [])
     seasons.get(season)!.push(episode)
   }
@@ -36,7 +36,7 @@ export function SeriesView({ series }: { series: Series }) {
       {[...seasons].map(([season, episodes]) => (
         <section key={season}>
           <h2>
-            {season ? 'Season ' + season : 'Specials'}
+            {season == null ? 'Episodes' : season ? 'Season ' + season : 'Specials'}
             <small>
               {episodes.filter((e) => e.watched).length} of {episodes.length} watched
             </small>

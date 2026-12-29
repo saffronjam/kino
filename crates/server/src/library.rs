@@ -1,9 +1,10 @@
 use super::*;
 mod control;
-use kino_media::{Media, ffmpeg, input, inspect, naming};
+pub(crate) mod sources;
+use kino_media::{Media, SourceKind, ffmpeg, input, inspect, naming};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::{
     fs,
     sync::{Mutex, Notify},
@@ -11,17 +12,27 @@ use tokio::{
 };
 use walkdir::WalkDir;
 
-#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScanAction {
     #[default]
     Scan,
     Refresh,
+    Source(String),
+}
+
+impl ScanAction {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Source(_) => "Scan folder",
+            Self::Scan | Self::Refresh => "Scan entire library",
+        }
+    }
 }
 
 #[derive(Default, Serialize)]
 pub struct Jobs {
-    pub queued: Option<ScanAction>,
+    pub queued: VecDeque<ScanAction>,
     pub action: ScanAction,
     pub running: bool,
     pub pause_requested: bool,
@@ -35,36 +46,73 @@ pub struct Jobs {
 #[derive(Default)]
 pub struct Library {
     pub jobs: Mutex<Jobs>,
-    pub scan: Notify,
+    requested: Notify,
+    changed: Notify,
     control: Notify,
 }
+impl Library {
+    pub async fn enqueue(&self, action: ScanAction) {
+        let mut jobs = self.jobs.lock().await;
+        // A pending refresh already covers a full scan, and either covers every folder.
+        if jobs.queued.contains(&ScanAction::Refresh) {
+            return;
+        }
+        match &action {
+            ScanAction::Source(_) => {
+                if (jobs.running && jobs.action == action)
+                    || jobs.queued.contains(&action)
+                    || jobs.queued.contains(&ScanAction::Scan)
+                {
+                    return;
+                }
+            }
+            ScanAction::Scan | ScanAction::Refresh => jobs.queued.clear(),
+        }
+        jobs.queued.push_back(action);
+        self.requested.notify_one();
+    }
+}
+
 pub async fn watch(a: App) {
     let trigger = a.clone();
     let mut watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         if let Ok(e) = ev
             && !e.kind.is_access()
         {
-            trigger.library.scan.notify_one();
+            trigger.library.changed.notify_one();
         }
     })
     .ok();
-    if let Some(w) = &mut watcher
-        && let Err(e) = w.watch(&a.media, RecursiveMode::Recursive)
-    {
-        tracing::warn!("Watcher unavailable: {e}");
-    }
+    let mut watched = HashSet::new();
+    let mut next_full = time::Instant::now();
     loop {
         let action = {
             let mut job = a.library.jobs.lock().await;
+            let action = if let Some(action) = job.queued.pop_front() {
+                action
+            } else if time::Instant::now() >= next_full {
+                ScanAction::Scan
+            } else {
+                drop(job);
+                tokio::select! {
+                    _ = a.library.requested.notified() => {},
+                    _ = a.library.changed.notified() => {
+                        next_full = next_full.min(time::Instant::now() + Duration::from_secs(2));
+                    }
+                    _ = time::sleep_until(next_full) => {},
+                }
+                continue;
+            };
             *job = Jobs {
-                action: job.queued.unwrap_or_default(),
+                queued: std::mem::take(&mut job.queued),
+                action: action.clone(),
                 running: true,
-                stage: "Scan library".into(),
+                stage: action.label().into(),
                 ..Default::default()
             };
-            job.action
+            action
         };
-        let result = scan(&a, action == ScanAction::Refresh).await;
+        let result = scan(&a, &action, &mut watcher, &mut watched).await;
         {
             let mut job = a.library.jobs.lock().await;
             job.running = false;
@@ -77,8 +125,11 @@ pub async fn watch(a: App) {
                 tracing::warn!("{e}");
             }
         }
-        let seconds = a.settings.read().await.scan_minutes.max(1) * 60;
-        tokio::select! {_=time::sleep(Duration::from_secs(seconds as u64))=>{},_=a.library.scan.notified()=>time::sleep(Duration::from_secs(2)).await}
+        // A manual folder scan must not postpone the next full scan.
+        if !matches!(action, ScanAction::Source(_)) {
+            let minutes = a.settings.read().await.scan_minutes.max(1);
+            next_full = time::Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+        }
     }
 }
 async fn stage(a: &App, label: &str, i: usize, path: &str) {
@@ -97,39 +148,46 @@ fn stamp(path: &Path) -> String {
     format!("{}-{:?}", m.len(), m.modified().ok())
 }
 type Files = HashMap<String, Vec<PathBuf>>;
-fn discover(root: PathBuf) -> anyhow::Result<(Vec<String>, Files)> {
+fn discover(
+    root: PathBuf,
+    folders: Vec<(PathBuf, SourceKind)>,
+) -> anyhow::Result<(Vec<(String, SourceKind)>, Files)> {
     let mut paths = Vec::new();
     let mut sidecars: Files = HashMap::new();
-    for entry in WalkDir::new(&root)
-        .into_iter()
-        .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.') || e.depth() == 0)
-    {
-        let e = entry?;
-        if !e.file_type().is_file() {
-            continue;
-        }
-        let path = e.path();
-        let ext = path
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        match ext.as_str() {
-            "mkv" | "mp4" | "webm" | "m4v" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts"
-            | "ogv" => paths.push(
-                path.strip_prefix(&root)?
-                    .to_str()
-                    .context("Non-UTF8 media path")?
-                    .to_owned(),
-            ),
-            "vtt" | "srt" | "jpg" | "jpeg" => {
-                let parent = path.parent().unwrap().display().to_string();
-                sidecars.entry(parent).or_default().push(path.into());
+    for (folder, kind) in folders {
+        for entry in WalkDir::new(folder)
+            .follow_root_links(false)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+        {
+            let e = entry?;
+            if !e.file_type().is_file() {
+                continue;
             }
-            _ => {}
+            let path = e.path();
+            let ext = path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            match ext.as_str() {
+                "mkv" | "mp4" | "webm" | "m4v" | "mov" | "avi" | "mpg" | "mpeg" | "ts" | "m2ts"
+                | "ogv" => paths.push((
+                    path.strip_prefix(&root)?
+                        .to_str()
+                        .context("Non-UTF8 media path")?
+                        .to_owned(),
+                    kind,
+                )),
+                "vtt" | "srt" | "jpg" | "jpeg" => {
+                    let parent = path.parent().unwrap().display().to_string();
+                    sidecars.entry(parent).or_default().push(path.into());
+                }
+                _ => {}
+            }
         }
     }
-    paths.sort();
+    paths.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     for subs in sidecars.values_mut() {
         subs.sort();
     }
@@ -157,13 +215,64 @@ async fn previews_present(dir: &Path, m: &Media) -> anyhow::Result<bool> {
     }
     Ok(m.sheets > 0)
 }
-async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
+async fn scan(
+    a: &App,
+    action: &ScanAction,
+    watcher: &mut Option<notify::RecommendedWatcher>,
+    watched: &mut HashSet<PathBuf>,
+) -> anyhow::Result<()> {
     let root = a.media.clone();
-    let (paths, files) = tokio::task::spawn_blocking(move || discover(root)).await??;
-    let rows: Vec<(String, String, String, String)> =
-        sqlx::query_as("SELECT path,id,stamp,info FROM media")
-            .fetch_all(&a.db)
-            .await?;
+    let refresh = *action == ScanAction::Refresh;
+    let mut selected = sources::load(&a.db).await?;
+    let scope = match action {
+        ScanAction::Source(path) => {
+            // A queued source can be removed or moved before its turn.
+            selected.retain(|source| source.path == *path);
+            if selected.is_empty() {
+                return Ok(());
+            }
+            Some(path.as_str())
+        }
+        _ => None,
+    };
+    let mut folders = Vec::new();
+    for source in &selected {
+        // A mount can disappear or be replaced by a symlink after setup.
+        if let Ok(folder) = sources::directory(&root, &source.path).await {
+            folders.push((folder, source.kind));
+        }
+    }
+    if let Some(w) = watcher {
+        watched.retain(|path| {
+            if scope.is_some() || folders.iter().any(|(folder, _)| folder == path) {
+                return true;
+            }
+            let _ = w.unwatch(path);
+            false
+        });
+        for (folder, _) in &folders {
+            if !watched.contains(folder) {
+                match w.watch(folder, RecursiveMode::Recursive) {
+                    Ok(()) => {
+                        watched.insert(folder.clone());
+                    }
+                    Err(e) => tracing::warn!("Watcher unavailable: {e}"),
+                }
+            }
+        }
+    }
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let (paths, files) = tokio::task::spawn_blocking(move || discover(root, folders)).await??;
+    // Only rows inside the scanned subtree can be marked missing below.
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT path,id,stamp,info FROM media
+         WHERE ?1 IS NULL OR ?1='' OR instr(path, ?1 || '/')=1",
+    )
+    .bind(scope)
+    .fetch_all(&a.db)
+    .await?;
     let mut old: HashMap<_, _> = rows
         .into_iter()
         .map(|(p, id, stamp, info)| (p, (id, stamp, info)))
@@ -174,8 +283,9 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
     let cfg = a.settings.read().await.clone();
     let mut previews = Vec::new();
     let mut resolver = providers::tmdb::Resolver::default();
-    for (i, p) in paths.iter().enumerate() {
-        stage(a, "Scan library", i, p).await;
+    for (i, (p, kind)) in paths.iter().enumerate() {
+        let kind = *kind;
+        stage(a, action.label(), i, p).await;
         let path = stream::source(a, p).await?;
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let extras: Vec<_> = files
@@ -199,33 +309,13 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             .unwrap_or_else(|| (id(), String::new(), String::new()));
         let dir = a.dir.join("assets").join(&uid);
         fs::create_dir_all(&dir).await?;
-        let mut current: Option<Media> = serde_json::from_str(&info).ok();
-        if let Some(m) = &mut current
+        let current: Option<Media> = serde_json::from_str(&info).ok();
+        if let Some(m) = &current
             && version == last
+            && m.source_kind == Some(kind)
             && !refresh
             && assets_present(&dir, m).await?
         {
-            // Upgrade old episode records and ambiguous matches without rebuilding
-            // subtitle files and seek previews for the entire library.
-            if m.duration > 0.
-                && (m.episode.is_some() || m.issue == "Several TMDB matches")
-                && serde_json::from_str::<Value>(&info)?
-                    .get("episode_title")
-                    .is_none()
-            {
-                stage(a, "Match metadata", i, p).await;
-                m.episode_title = naming(&path).episode_title;
-                let issue = m.issue.clone();
-                if resolver.metadata(a, m, &dir).await.is_err() {
-                    m.issue = "Metadata lookup failed".into();
-                } else if m.issue.is_empty()
-                    && !issue.contains("TMDB")
-                    && issue != "Metadata lookup failed"
-                {
-                    m.issue = issue;
-                }
-                update(a, &uid, m).await?;
-            }
             sqlx::query("UPDATE media SET available=1 WHERE id=? AND available=0")
                 .bind(&uid)
                 .execute(&a.db)
@@ -235,16 +325,25 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             }
             continue;
         }
-        let mut m = match inspect(&path).await {
+        let mut m = match inspect(&path, kind).await {
             Ok(m) => m,
             Err(e) => {
                 tracing::warn!("{p}: {e}");
-                let mut m = naming(&path);
+                let mut m = naming(&path, kind);
                 m.issue = "Cannot read video or duration".into();
                 m
             }
         };
-        if let Some(previous) = current.filter(|old| old.identified && m.duration > 0.0) {
+        // Folder changes don't invalidate previews of an unchanged file.
+        if !refresh
+            && version == last
+            && let Some(previous) = &current
+        {
+            m.sheets = previous.sheets;
+        }
+        if let Some(previous) = current
+            .filter(|old| old.identified && old.source_kind == Some(kind) && m.duration > 0.0)
+        {
             m.title = previous.title;
             m.year = previous.year;
             m.tmdb = previous.tmdb;
@@ -285,7 +384,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
         anyhow::bail!("Media mount is missing");
     }
     for (_, (uid, _, _)) in old {
-        sqlx::query("UPDATE media SET available=0 WHERE id=?")
+        sqlx::query("UPDATE media SET available=0 WHERE id=? AND available=1")
             .bind(uid)
             .execute(&a.db)
             .await?;
@@ -341,7 +440,10 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
                 m.issue = "Could not extract embedded subtitles".into();
             }
         }
-        if cfg.subtitles && !m.subtitles.iter().any(|s| s.starts_with(&cfg.language)) {
+        if cfg.subtitles
+            && (!m.is_series() || (m.season.is_some() && m.episode.is_some()))
+            && !m.subtitles.iter().any(|s| s.starts_with(&cfg.language))
+        {
             stage(a, "Find subtitles", i, &label).await;
             let remote = dir.join(format!("remote-{}.srt", cfg.language));
             if remote.exists()
@@ -360,7 +462,7 @@ async fn scan(a: &App, refresh: bool) -> anyhow::Result<()> {
             .bind(&uid)
             .execute(&a.db)
             .await?;
-        if cfg.previews {
+        if cfg.previews && !previews_present(&dir, &m).await? {
             previews.push((uid, path, dir, m, label));
         }
     }
@@ -462,8 +564,8 @@ pub async fn list(
     let u = viewer.user;
     let rows: Vec<(String, String, i64, f64, i64, bool, bool)> = sqlx::query_as(
         "SELECT id,info,added,coalesce(position,0.0),coalesce(updated,0),coalesce(dismissed,0),coalesce(watched,0)
-         FROM media LEFT JOIN progress ON media.id=progress.media AND progress.user=?
-         WHERE available=1 ORDER BY added DESC,media.rowid DESC",
+         FROM sourced_media LEFT JOIN progress ON sourced_media.id=progress.media AND progress.user=?
+         WHERE available=1 ORDER BY added DESC,insertion_order DESC",
     )
     .bind(u.id)
     .fetch_all(&a.db)
@@ -482,8 +584,12 @@ pub async fn list(
         m["watched"] = json!(watched);
         items.push(m);
     }
+    let kinds: Vec<String> = sqlx::query_scalar("SELECT DISTINCT kind FROM library_sources")
+        .fetch_all(&a.db)
+        .await?;
+    let jobs = a.library.jobs.lock().await;
     Ok(Json(
-        json!({"items":items,"busy":a.library.jobs.lock().await.running}),
+        json!({"items":items,"sourceKinds":kinds,"busy":jobs.running || !jobs.queued.is_empty()}),
     ))
 }
 pub async fn asset(

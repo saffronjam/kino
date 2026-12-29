@@ -166,7 +166,7 @@ function WatchingCard({ item, dismiss, children }: WatchingProps) {
         if (popup.matches(':popover-open') && !popup.contains(e.target as Node)) e.preventDefault()
       }}
     >
-      {children}
+      <div className="resume-motion">{children}</div>
       <div
         ref={menu}
         popover="auto"

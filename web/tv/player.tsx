@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Activity, ArrowLeft, Check, ClosedCaption, Pause, Play, SlidersHorizontal } from 'lucide-react'
-import { episode, type Media } from '../src/api'
+import { episode, isSeriesItem, type Media } from '../src/api'
 import { episodeName } from '../src/catalog'
 import { audioLabel, subtitleLabel } from '../src/media-labels'
 import { CaptionsLayer, type Cue } from '../src/captions'
@@ -332,7 +332,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
               <div className="transport">
                 <h2>
                   {m.title} {episode(m)}
-                  {m.episode != null && ' · ' + episodeName(m)}
+                  {isSeriesItem(m) && ' · ' + episodeName(m)}
                 </h2>
                 {subError && <p role="alert">Subtitles unavailable</p>}
                 <span

@@ -20,13 +20,13 @@
   margin-bottom: 22px;
 }
 .library-content .view-head h1,
-.library-content > section > h2 {
+.library-content section > h2 {
   line-height: max(40px, 1.25em);
 }
 .view-body {
   padding: calc(var(--top) + clamp(24px, 2.4vw, 46px)) var(--gutter) 70px;
 }
-.view-body > section + section {
+.view-body .shelves > section + section {
   margin-top: clamp(35px, 3vw, 72px);
 }
 .view-body h2,

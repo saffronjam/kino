@@ -7,8 +7,35 @@ use tokio::fs;
 const API: &str = "https://api.themoviedb.org/3";
 const LIMIT: usize = 6;
 
+// Some releases number episodes across seasons. Season zero is specials.
+fn episode_number(m: &Media, show: &Value) -> Option<(u32, u32)> {
+    let mut number = m.episode?;
+    if let Some(season) = m.season {
+        return Some((season, number));
+    }
+    let mut seasons: Vec<_> = show["seasons"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| {
+            Some((
+                u32::try_from(s["season_number"].as_u64()?).ok()?,
+                u32::try_from(s["episode_count"].as_u64()?).ok()?,
+            ))
+        })
+        .filter(|(season, _)| *season > 0)
+        .collect();
+    seasons.sort_unstable();
+    for (season, count) in seasons {
+        if number <= count {
+            return (number > 0).then_some((season, number));
+        }
+        number -= count;
+    }
+    None
+}
+
 fn kind(m: &Media) -> &'static str {
-    if m.episode.is_some() { "tv" } else { "movie" }
+    if m.is_series() { "tv" } else { "movie" }
 }
 
 fn year(v: &Value) -> Option<u32> {
@@ -30,7 +57,7 @@ fn runtime(v: &Value) -> Option<u64> {
 
 // Never use popularity to choose between two plausible cuts of a movie.
 fn distinguish(m: &Media, films: &[Value]) -> Option<usize> {
-    if m.episode.is_some() || m.duration <= 0. {
+    if m.is_series() || m.duration <= 0. {
         return None;
     }
     let minutes = m.duration / 60.;
@@ -65,7 +92,7 @@ async fn search(a: &App, m: &Media, token: &str) -> Result<Vec<Value>> {
         .bearer_auth(token)
         .query(&[("query", &m.title)]);
     if let Some(y) = m.year {
-        let key = if m.episode.is_some() {
+        let key = if m.is_series() {
             "first_air_date_year"
         } else {
             "primary_release_year"
@@ -123,7 +150,7 @@ pub async fn candidates(a: &App, m: &Media) -> Result<Vec<Value>> {
     };
     let mut found = search(a, m, &token).await?;
     found.truncate(LIMIT);
-    if m.episode.is_none() {
+    if !m.is_series() {
         found = movies(a, m, &token, found).await?;
     }
     Ok(stream::iter(found)
@@ -203,11 +230,11 @@ impl Resolver {
     }
 
     async fn title(&mut self, a: &App, m: &Media, token: &str, id: u64) -> Result<Value> {
-        if let Some(show) = self.shows.get(&id).filter(|_| m.episode.is_some()) {
+        if let Some(show) = self.shows.get(&id).filter(|_| m.is_series()) {
             return Ok(show.clone());
         }
         let v = details(a, m, token, id).await?;
-        if m.episode.is_some() {
+        if m.is_series() {
             if self.shows.len() >= 32 {
                 self.shows.clear();
             }
@@ -223,19 +250,18 @@ impl Resolver {
             return self.title(a, m, token, id).await.map(Some);
         }
         let key = (m.title.clone(), m.year);
-        let mut matches =
-            if let Some(results) = self.searches.get(&key).filter(|_| m.episode.is_some()) {
-                results.clone()
-            } else {
-                let results = search(a, m, token).await?;
-                if m.episode.is_some() {
-                    if self.searches.len() >= 32 {
-                        self.searches.clear();
-                    }
-                    self.searches.insert(key, results.clone());
+        let mut matches = if let Some(results) = self.searches.get(&key).filter(|_| m.is_series()) {
+            results.clone()
+        } else {
+            let results = search(a, m, token).await?;
+            if m.is_series() {
+                if self.searches.len() >= 32 {
+                    self.searches.clear();
                 }
-                results
-            };
+                self.searches.insert(key, results.clone());
+            }
+            results
+        };
         matches.retain(|v| exact(m, v));
         if matches.len() == 1 {
             return self
@@ -253,11 +279,18 @@ impl Resolver {
             return Ok(None);
         }
         if matches.len() <= LIMIT {
-            if let (Some(s), Some(e)) = (m.season, m.episode) {
+            if m.is_series() {
                 let mut ids = Vec::new();
                 for show in matches {
                     let id = show["id"].as_u64().context("Invalid series")?;
-                    if !m.episode_title.is_empty()
+                    if m.episode_title.is_empty() {
+                        break;
+                    }
+                    let numbers = match (m.season, m.episode) {
+                        (Some(s), Some(e)) => Some((s, e)),
+                        _ => episode_number(m, &self.title(a, m, token, id).await?),
+                    };
+                    if let Some((s, e)) = numbers
                         && let Some(ep) = self.episode(a, token, id, s, e).await?
                         && episode_matches(&m.episode_title, field(&ep, "name"))
                     {
@@ -279,6 +312,10 @@ impl Resolver {
     }
 
     pub async fn metadata(&mut self, a: &App, m: &mut Media, dir: &Path) -> Result<()> {
+        if m.is_series() && m.episode.is_none() {
+            m.issue = "Check episode number".into();
+            return Ok(());
+        }
         let Some(token) = get(a, KEYS[0]).await? else {
             return Ok(());
         };
@@ -295,7 +332,13 @@ impl Resolver {
             .flatten()
             .map(|g| field(g, "name").into())
             .collect();
-        let (data, key) = if let (Some(s), Some(e)) = (m.season, m.episode) {
+        let (data, key) = if m.is_series() {
+            let Some((s, e)) = episode_number(m, &v) else {
+                m.issue = "Check episode number".into();
+                return Ok(());
+            };
+            m.season = Some(s);
+            m.episode = Some(e);
             let folder = a.dir.join("assets/series");
             let backdrop = folder.join(format!("{id}.jpg"));
             m.series_art = fs::try_exists(&backdrop).await?;
@@ -331,6 +374,23 @@ impl Resolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolves_absolute_number_without_counting_specials() {
+        let show = json!({"seasons": [
+            {"season_number":2, "episode_count":3},
+            {"season_number":0, "episode_count":7},
+            {"season_number":1, "episode_count":4}
+        ]});
+        let mut m = Media {
+            episode: Some(5),
+            ..Media::default()
+        };
+        assert_eq!(episode_number(&m, &show), Some((2, 1)));
+        m.episode = Some(8);
+        assert_eq!(episode_number(&m, &show), None);
+        m.season = Some(1);
+        assert_eq!(episode_number(&m, &show), Some((1, 8)));
+    }
     #[test]
     fn distinguishes_series_by_episode_name() {
         assert!(episode_matches("1.23.45", "1:23:45"));
@@ -392,6 +452,7 @@ mod tests {
             distinguish(&m, &[2, 109, 3, 9].map(|n| json!({"runtime":n}))),
             Some(1)
         );
+        m.source_kind = Some(kino_media::SourceKind::Series);
         m.episode = Some(1);
         assert_eq!(distinguish(&m, &[json!({"runtime":109})]), None);
     }

@@ -35,3 +35,11 @@
 .library-tabs[data-current='account' i] {
   --offset: 200%;
 }
+
+.shelves {
+  overflow-anchor: none;
+}
+.resume-motion {
+  position: absolute;
+  inset: 0;
+}

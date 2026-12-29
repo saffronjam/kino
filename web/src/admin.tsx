@@ -28,6 +28,7 @@ import {
   CircleAlert,
   Cpu,
   Gauge,
+  FolderOpen,
   ListChecks,
   LoaderCircle,
   Lock,
@@ -35,10 +36,11 @@ import {
   Plug,
   Server,
   Settings2,
+  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react'
-import { api, type Media, type Stream, date, message } from './api'
+import { api, isSeriesItem, type Media, type Stream, date, message } from './api'
 import { Dropdown } from './dropdown'
 import { Brand } from './brand'
 import { BusyIcon } from './busy-icon'
@@ -49,6 +51,8 @@ import { measurements, type Usage, type Sample } from './metrics'
 import { Skeleton, useLoadingDelay } from './skeleton'
 import { SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
+import { LibrarySources, type Source } from './sources'
+import { AdminTable } from './admin-table'
 import { move } from './settings'
 
 type Settings = {
@@ -85,17 +89,17 @@ type Data = {
   users: [string, string, boolean, boolean][]
   tickets: [id: string, kind: 'invite' | 'recover' | 'worker' | 'bootstrap', expiry: number, label: string][]
   review: [string, string, string, boolean][]
-  media: string
+  sources: Source[]
   integrations: Record<string, { set: boolean; locked: boolean; editable: boolean; error: boolean }>
 }
-type LibraryAction = 'scan' | 'refresh'
+type LibraryAction = 'scan' | 'refresh' | { source: string }
 type Live = {
   time: number
   server: Usage
   workers: Record<string, { usage: Usage; inventory: Inventory; probing: boolean }>
   sessions: Stream[]
   job: {
-    queued: LibraryAction | null
+    queued: LibraryAction[]
     action: LibraryAction
     current: string
     stage: string
@@ -113,7 +117,8 @@ const pages = [
   ['performance', 'Performance', Gauge],
   ['workers', 'Workers', Server],
   ['compatibility', 'Compatibility', Cpu],
-  ['jobs', 'Library jobs', ListChecks, 'Library'],
+  ['sources', 'Library sources', FolderOpen, 'Library'],
+  ['jobs', 'Library jobs', ListChecks],
   ['review', 'Review queue', CircleAlert],
   ['users', 'Users', Users, 'Configuration'],
   ['settings', 'Settings', Settings2],
@@ -178,16 +183,41 @@ function JobPause({ job, run }: { job: Live['job']; run: Run }) {
   )
 }
 
+function SourceScan({
+  path,
+  job,
+  run,
+  disabled,
+}: {
+  path: string
+  job?: Live['job']
+  run: Run
+  disabled: boolean
+}) {
+  const [pending, begin] = useJobFeedback<'scan'>(job)
+  const matches = (action: LibraryAction) => typeof action === 'object' && action.source === path
+  const scanning = (job?.running && matches(job.action)) || job?.queued.some(matches)
+  return (
+    <Btn
+      click={() => begin('scan', run('scan-source', path))}
+      busy={!!pending || scanning}
+      disabled={disabled || job?.queued.some((action) => typeof action === 'string')}
+    >
+      <BusyIcon icon={ScanSearch} size={16} /> Scan
+    </Btn>
+  )
+}
+
 function LibraryActions({ job, run }: { job?: Live['job']; run: Run }) {
-  const [pending, begin] = useJobFeedback<LibraryAction>(job)
-  const active = pending ?? (job?.running ? job.action : job?.queued)
+  const [pending, begin] = useJobFeedback<'scan' | 'refresh'>(job)
+  const active = pending ?? (job?.running ? job.action : job?.queued[0])
   const busy = job?.paused ? undefined : active
   return (
     <>
       {job?.running && <JobPause job={job} run={run} />}
       <Btn busy={busy === 'scan'} disabled={!!active} click={() => begin('scan', run('scan'))}>
         <BusyIcon icon={ScanSearch} size={16} />
-        Scan library
+        Scan entire library
       </Btn>
       <Btn busy={busy === 'refresh'} disabled={!!active} click={() => begin('refresh', run('refresh'))}>
         <RefreshCw className="spin-when-busy" size={16} />
@@ -461,208 +491,257 @@ function PendingLine() {
   )
 }
 
-function LoadingWorker({ compat }: { compat: boolean }) {
-  return (
-    <section className="worker" aria-busy="true" aria-label="Loading worker">
-      <h2>
-        <Skeleton width="6em" />
-      </h2>
-      {compat ? (
-        <small>
-          <Skeleton width="24em" />
-        </small>
-      ) : (
-        <div className="admin-box">
-          {['Accept new jobs', 'Priority', 'Concurrent jobs', 'FFmpeg'].map((name) => (
-            <Line key={name} title={name} detail={name !== 'Concurrent jobs' && <Skeleton width="19em" />}>
-              <Skeleton width="5em" />
-            </Line>
-          ))}
-        </div>
-      )}
-      <div className="admin-box device">
-        <PendingLine />
+function WorkerDevices({
+  w,
+  inv,
+  run,
+  compat = false,
+}: {
+  w: Worker
+  inv: Inventory
+  run: Run
+  compat?: boolean
+}) {
+  const p = w.policy
+  const set = (patch: Partial<Worker['policy']>) => run('policy', w.id, { ...p, ...patch })
+  return inv.devices?.map((d) => {
+    const r = p.devices[d.id] ?? { enabled: false, limit: 2, disabled: [] }
+    const rule = (patch: Partial<Rule>) => set({ devices: { ...p.devices, [d.id]: { ...r, ...patch } } })
+    return (
+      <div key={d.id} className="admin-box device">
+        <Line
+          title={<DeviceName device={d} />}
+          detail={
+            d.kind +
+            ' · ' +
+            (d.hardware_scale ? 'Hardware scaling' : d.scaling ? 'CPU scaling' : 'Scaling unavailable') +
+            ' · ' +
+            d.id
+          }
+        >
+          {!compat && (
+            <>
+              <small>Capacity</small>
+              <NumberField label={d.kind + ' capacity'} value={r.limit} save={(limit) => rule({ limit })} />
+            </>
+          )}
+          <Toggle
+            label={'Allow ' + d.kind}
+            checked={r.enabled}
+            disabled={!d.encode.includes('h264')}
+            onChange={() => rule({ enabled: !r.enabled })}
+          />
+        </Line>
         {compat && (
           <>
             <CodecHeader />
             {codecs.map((codec) => (
               <div className="codec-row" key={codec}>
                 <strong>{codecLabel(codec)}</strong>
-                <Skeleton width="3em" />
-                <Skeleton width="3em" />
-                <Skeleton width="2.5em" />
+                {[d.decode, d.encode].map((list, i) => (
+                  <span key={i} className={list.includes(codec) ? 'positive' : 'dim'}>
+                    {list.includes(codec) ? '✓ Yes' : '—'}
+                  </span>
+                ))}
+                <Toggle
+                  label={'Allow ' + codecLabel(codec)}
+                  disabled={!r.enabled || !(d.decode.includes(codec) || d.encode.includes(codec))}
+                  checked={
+                    r.enabled &&
+                    (d.decode.includes(codec) || d.encode.includes(codec)) &&
+                    !r.disabled.includes(codec)
+                  }
+                  onChange={() =>
+                    rule({
+                      disabled: r.disabled.includes(codec)
+                        ? r.disabled.filter((c) => c !== codec)
+                        : [...r.disabled, codec],
+                    })
+                  }
+                />
               </div>
             ))}
           </>
         )}
       </div>
-    </section>
+    )
+  })
+}
+
+function WorkerSettings({
+  w,
+  liveWorker,
+  run,
+  error,
+  disconnected,
+  close,
+}: {
+  w: Worker
+  liveWorker?: Live['workers'][string]
+  run: Run
+  error: string
+  disconnected: boolean
+  close: () => void
+}) {
+  const [revoking, revoke] = useState(false)
+  const inv = liveWorker?.inventory ?? w.inventory
+  const p = w.policy
+  const set = (patch: Partial<Worker['policy']>) => run('policy', w.id, { ...p, ...patch })
+  return (
+    <Dialog title={w.name} className="worker-settings" close={close}>
+      {error && <p role="alert">{error}</p>}
+      <div className="admin-box">
+        <Line title="Accept new jobs" detail={w.id + ' · Certificate expires ' + date(w.expires)}>
+          <Toggle
+            label="Accept jobs"
+            checked={p.accepting}
+            onChange={() => set({ accepting: !p.accepting })}
+          />
+        </Line>
+        <Line title="Priority" detail="Higher numbers are preferred.">
+          <NumberField
+            label="Worker priority"
+            value={p.priority}
+            min={-1000}
+            max={1000}
+            save={(priority) => set({ priority })}
+          />
+        </Line>
+        <Line title="Concurrent jobs">
+          <NumberField label="Worker capacity" value={p.limit} save={(limit) => set({ limit })} />
+        </Line>
+        <Line title="FFmpeg" detail={inv.ffmpeg || 'Awaiting first connection'}>
+          <ProbeButton worker={disconnected ? undefined : liveWorker} id={w.id} run={run} />
+          <Btn click={() => revoke(true)}>
+            <Ban size={16} />
+            Revoke
+          </Btn>
+        </Line>
+      </div>
+
+      <WorkerDevices w={w} inv={inv} run={run} />
+      {revoking && (
+        <ActionDialog
+          title="Revoke worker access?"
+          action="Revoke"
+          icon={Ban}
+          close={() => revoke(false)}
+          submit={async () => {
+            await api('admin', { action: 'revoke', id: w.id })
+            close()
+            void run('')
+          }}
+        >
+          <p>
+            Disconnect <strong>{w.name}</strong> and stop its current jobs. It will need a new token to
+            rejoin.
+          </p>
+        </ActionDialog>
+      )}
+    </Dialog>
   )
+}
+
+type WorkerProps = {
+  data?: Data
+  live?: Live
+  run: Run
+  disconnected: boolean
 }
 
 function Workers({
   data,
   live,
   run,
-  compat,
   disconnected,
-}: {
-  data?: Data
-  live?: Live
-  run: Run
-  compat: boolean
-  disconnected: boolean
-}) {
-  const [revoking, revoke] = useState<Worker>()
+  error,
+  title,
+}: WorkerProps & { error: string; title: string }) {
+  const [selected, select] = useState<string>()
+  const worker = data?.workers.find((w) => w.id === selected)
   return (
     <>
-      {revoking && (
-        <ActionDialog
-          title="Revoke worker access?"
-          action="Revoke"
-          icon={Ban}
-          close={() => revoke(undefined)}
-          submit={async () => {
-            await api('admin', { action: 'revoke', id: revoking.id })
-            void run('')
-          }}
-        >
-          <p>
-            Disconnect <strong>{revoking.name}</strong> and stop its current jobs. It will need a new token to
-            rejoin.
-          </p>
-        </ActionDialog>
-      )}
-      {!compat && (
-        <Line title="Worker enrollment" detail="A join token can be used once within 10 minutes.">
-          {data ? <TicketButton action="worker" run={run} /> : <Skeleton width="9em" />}
-        </Line>
-      )}
-      {!data && <LoadingWorker compat={compat} />}
-      {data && !data.workers.length && <p>No workers enrolled.</p>}
-      {data?.workers.map((w) => {
-        const liveWorker = live?.workers[w.id],
-          inv = liveWorker?.inventory ?? w.inventory,
-          p = w.policy
-        const set = (patch: Partial<Worker['policy']>) => run('policy', w.id, { ...p, ...patch })
-        return (
-          <section className="worker reveal" key={w.id}>
-            <h2>
-              {w.name}
-              <WorkerStatus online={live && !!liveWorker} disconnected={disconnected} />
-            </h2>
-            {!compat && (
-              <div className="admin-box">
-                <Line title="Accept new jobs" detail={w.id + ' · Certificate expires ' + date(w.expires)}>
-                  <Toggle
-                    label="Accept jobs"
-                    checked={p.accepting}
-                    onChange={() => set({ accepting: !p.accepting })}
-                  />
-                </Line>
-                <Line title="Priority" detail="Higher numbers are preferred.">
-                  <NumberField
-                    label="Worker priority"
-                    value={p.priority}
-                    min={-1000}
-                    max={1000}
-                    save={(priority) => set({ priority })}
-                  />
-                </Line>
-                <Line title="Concurrent jobs">
-                  <NumberField label="Worker capacity" value={p.limit} save={(limit) => set({ limit })} />
-                </Line>
-                <Line title="FFmpeg" detail={inv.ffmpeg || 'Awaiting first connection'}>
-                  <ProbeButton worker={disconnected ? undefined : liveWorker} id={w.id} run={run} />
-                  <Btn click={() => revoke(w)}>
-                    <Ban size={16} />
-                    Revoke
-                  </Btn>
-                </Line>
+      <AdminTable
+        title={title}
+        actions={data ? <TicketButton action="worker" run={run} /> : <Skeleton width="9em" />}
+        columns={['Worker', 'Status', 'Priority', 'Concurrent jobs', 'Actions']}
+        empty={data && !data.workers.length ? 'No workers enrolled' : undefined}
+      >
+        {!data && (
+          <tr className="worker" aria-busy="true">
+            <td colSpan={5}>
+              <Skeleton width="12em" />
+            </td>
+          </tr>
+        )}
+        {data?.workers.map((w) => (
+          <tr className="worker" key={w.id}>
+            <td>
+              <strong>{w.name}</strong>
+            </td>
+            <td>
+              <WorkerStatus online={live && !!live.workers[w.id]} disconnected={disconnected} />
+              {!w.policy.accepting && <small>Not accepting jobs</small>}
+            </td>
+            <td data-label="Priority">{w.policy.priority}</td>
+            <td data-label="Concurrent jobs">{w.policy.limit}</td>
+            <td>
+              <div className="cell-actions">
+                <Btn click={() => select(w.id)}>
+                  <SlidersHorizontal size={16} />
+                  Configure
+                </Btn>
               </div>
-            )}
-            {compat && (
-              <small>
-                Runtime probes · AAC {inv.audio ? 'available' : 'unavailable'} · HDR to SDR{' '}
-                {inv.hdr ? 'available' : 'unavailable'}
-              </small>
-            )}
-            {inv.devices?.map((d) => {
-              const r = p.devices[d.id] ?? { enabled: false, limit: 2, disabled: [] }
-              const rule = (patch: Partial<Rule>) =>
-                set({ devices: { ...p.devices, [d.id]: { ...r, ...patch } } })
-              return (
-                <div key={d.id} className="admin-box device">
-                  <Line
-                    title={<DeviceName device={d} />}
-                    detail={
-                      d.kind +
-                      ' · ' +
-                      (d.hardware_scale
-                        ? 'Hardware scaling'
-                        : d.scaling
-                          ? 'CPU scaling'
-                          : 'Scaling unavailable') +
-                      ' · ' +
-                      d.id
-                    }
-                  >
-                    {!compat && (
-                      <>
-                        <small>Capacity</small>
-                        <NumberField
-                          label={d.kind + ' capacity'}
-                          value={r.limit}
-                          save={(limit) => rule({ limit })}
-                        />
-                      </>
-                    )}
-                    <Toggle
-                      label={'Allow ' + d.kind}
-                      checked={r.enabled}
-                      disabled={!d.encode.includes('h264')}
-                      onChange={() => rule({ enabled: !r.enabled })}
-                    />
-                  </Line>
-                  {compat && (
-                    <>
-                      <CodecHeader />
-                      {codecs.map((codec) => (
-                        <div className="codec-row" key={codec}>
-                          <strong>{codecLabel(codec)}</strong>
-                          {[d.decode, d.encode].map((list, i) => (
-                            <span key={i} className={list.includes(codec) ? 'positive' : 'dim'}>
-                              {list.includes(codec) ? '✓ Yes' : '—'}
-                            </span>
-                          ))}
-                          <Toggle
-                            label={'Allow ' + codecLabel(codec)}
-                            disabled={!r.enabled || !(d.decode.includes(codec) || d.encode.includes(codec))}
-                            checked={
-                              r.enabled &&
-                              (d.decode.includes(codec) || d.encode.includes(codec)) &&
-                              !r.disabled.includes(codec)
-                            }
-                            onChange={() =>
-                              rule({
-                                disabled: r.disabled.includes(codec)
-                                  ? r.disabled.filter((c) => c !== codec)
-                                  : [...r.disabled, codec],
-                              })
-                            }
-                          />
-                        </div>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )
-            })}
-          </section>
-        )
-      })}
+            </td>
+          </tr>
+        ))}
+      </AdminTable>
+      {worker && (
+        <WorkerSettings
+          key={worker.id}
+          w={worker}
+          liveWorker={live?.workers[worker.id]}
+          disconnected={disconnected}
+          run={run}
+          error={error}
+          close={() => select(undefined)}
+        />
+      )}
     </>
   )
+}
+
+function Compatibility({ data, live, run, disconnected }: WorkerProps) {
+  if (!data)
+    return (
+      <section className="worker" aria-busy="true" aria-label="Loading worker">
+        <h2>
+          <Skeleton width="6em" />
+        </h2>
+        <div className="admin-box device">
+          <PendingLine />
+          <CodecHeader />
+          {codecs.map((codec) => (
+            <div className="codec-row" key={codec}>
+              <strong>{codecLabel(codec)}</strong>
+              <Skeleton width="3em" />
+              <Skeleton width="3em" />
+              <Skeleton width="2.5em" />
+            </div>
+          ))}
+        </div>
+      </section>
+    )
+  if (!data.workers.length) return <p>No workers enrolled.</p>
+  return data.workers.map((w) => (
+    <section className="worker reveal" key={w.id}>
+      <h2>
+        {w.name}
+        <WorkerStatus online={live && !!live.workers[w.id]} disconnected={disconnected} />
+      </h2>
+      <WorkerDevices w={w} inv={live?.workers[w.id]?.inventory ?? w.inventory} run={run} compat />
+    </section>
+  ))
 }
 function Config({ data, run }: { data: Settings; run: Run }) {
   const set = (patch: Partial<Settings>) => run('settings', '', { ...data, ...patch })
@@ -1058,8 +1137,7 @@ function Resources({
   const offline = key && live && !live.workers[key]
   return (
     <>
-      <div className="admin-section-heading">
-        <small>History collected while Administration is open</small>
+      <div className="admin-section-heading metrics-source">
         <Dropdown
           label="Metrics source"
           options={names}
@@ -1131,16 +1209,23 @@ function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmd
   }
   return (
     <>
-      <Line title={path} detail={available ? m.issue : 'Media file unavailable'}>
-        {available && m.duration > 0 && (
-          <Btn click={() => show(true)}>
-            <Pencil size={16} />
-            Identify
-          </Btn>
-        )}
-      </Line>
+      <tr>
+        <td>
+          <strong>{path}</strong>
+        </td>
+        <td className="subtle">{available ? m.issue : 'Media file unavailable'}</td>
+        <td>
+          {available && m.duration > 0 && (
+            <div className="cell-actions">
+              <Btn click={() => show(true)}>
+                <Pencil size={16} /> Identify
+              </Btn>
+            </div>
+          )}
+        </td>
+      </tr>
       {edit && (
-        <Dialog title={m.episode === null ? 'Identify movie' : 'Identify series'} close={() => show(false)}>
+        <Dialog title={!isSeriesItem(m) ? 'Identify movie' : 'Identify series'} close={() => show(false)}>
           <small>
             {path} · {Math.round(m.duration / 60)} min
           </small>
@@ -1221,6 +1306,80 @@ function Review({ row, run, tmdb }: { row: Data['review'][number]; run: Run; tmd
     </>
   )
 }
+function LibraryJobs({
+  title,
+  job,
+  run,
+  count,
+}: {
+  title: string
+  job?: Live['job']
+  run: Run
+  count: number
+}) {
+  const active = job?.running || job?.queued.length
+  return (
+    <>
+      <AdminTable
+        title={title}
+        actions={
+          count || active ? (
+            <LibraryActions job={job} run={run} />
+          ) : (
+            <a className="admin-button" href="#admin/sources">
+              <FolderOpen size={16} /> Library sources
+            </a>
+          )
+        }
+        columns={['Job', 'Current file', 'Progress']}
+        empty={active ? undefined : count ? 'No active jobs' : 'No folders to scan'}
+      >
+        {job?.running && (
+          <tr>
+            <td>
+              <strong className="job-stage">
+                {job.stage}
+                {job.paused && (
+                  <span className="status-chip" role="status">
+                    Paused
+                  </span>
+                )}
+              </strong>
+              {typeof job.action === 'object' && <small>/{job.action.source}</small>}
+            </td>
+            <td className="subtle">{job.current || '—'}</td>
+            <td>
+              <div className="job-meter">
+                {job.done} / {job.total} files
+                <span className="progress">
+                  <span style={{ width: (100 * job.done) / Math.max(job.total, 1) + '%' }} />
+                </span>
+              </div>
+            </td>
+          </tr>
+        )}
+        {job?.queued.map((action) => (
+          <tr key={typeof action === 'object' ? '/' + action.source : action}>
+            <td>
+              {typeof action === 'object' ? (
+                <>
+                  <strong>Scan folder</strong>
+                  <small>/{action.source}</small>
+                </>
+              ) : (
+                <strong>{action === 'scan' ? 'Scan entire library' : 'Refresh metadata and previews'}</strong>
+              )}
+            </td>
+            <td className="subtle">—</td>
+            <td>Queued</td>
+          </tr>
+        ))}
+      </AdminTable>
+      {job?.error && <p role="alert">{job.error}</p>}
+    </>
+  )
+}
+
 export default function Admin({ page, user }: { page: string; user: string }) {
   const showSkeletons = useLoadingDelay()
   const [data, set] = useState<Data>(),
@@ -1270,7 +1429,8 @@ export default function Admin({ page, user }: { page: string; user: string }) {
   useEffect(() => {
     if (running !== undefined) run('')
   }, [running, connected])
-  const heading = pages.find((p) => p[0] === page)?.[1]
+  const heading = pages.find((p) => p[0] === page)?.[1] ?? ''
+  const table = page === 'workers' || (data && ['sources', 'jobs', 'review'].includes(page))
   return (
     <div className={'admin' + (drawer ? ' menu-open' : '')} data-skeletons={showSkeletons}>
       {drawer && (
@@ -1302,11 +1462,13 @@ export default function Admin({ page, user }: { page: string; user: string }) {
           <button className="icon-btn drawer-toggle" onClick={() => toggle(!drawer)}>
             <Menu />
           </button>
-          <div className="admin-path">
-            <strong>Administration</strong>
-            <ChevronRight size={14} />
-            {heading}
-          </div>
+          <nav className="admin-path" aria-label="Administration path">
+            <a href="#admin/activity">Administration</a>
+            <span aria-hidden="true">/</span>
+            <span key={page} aria-current="page">
+              {heading}
+            </span>
+          </nav>
           <span
             key={connection}
             className={
@@ -1318,7 +1480,7 @@ export default function Admin({ page, user }: { page: string; user: string }) {
           </span>
         </div>
         <main className="admin-main">
-          <h1>{heading}</h1>
+          {!table && <h1>{heading}</h1>}
           {error && <p role="alert">{error}</p>}
           {page === 'performance' && (
             <Resources history={history} workers={data?.workers ?? []} disconnected={disconnected} />
@@ -1329,12 +1491,15 @@ export default function Admin({ page, user }: { page: string; user: string }) {
             </Btn>
           ) : page === 'activity' ? (
             <ActivityView history={history} workers={data?.workers} disconnected={disconnected} />
-          ) : page === 'workers' || page === 'compatibility' ? (
+          ) : page === 'compatibility' ? (
+            <Compatibility data={data} live={live} run={run} disconnected={disconnected} />
+          ) : page === 'workers' ? (
             <Workers
               data={data}
               live={live}
               run={run}
-              compat={page === 'compatibility'}
+              title={heading}
+              error={error}
               disconnected={disconnected}
             />
           ) : (
@@ -1349,45 +1514,32 @@ export default function Admin({ page, user }: { page: string; user: string }) {
           {data && (
             <>
               {page === 'settings' && <Config data={data.settings} run={run} />}
+              {page === 'sources' && (
+                <LibrarySources
+                  title={heading}
+                  saved={data.sources}
+                  scan={(path, disabled) => (
+                    <SourceScan path={path} job={job} run={run} disabled={disabled} />
+                  )}
+                  save={async (value) => {
+                    fail('')
+                    set(await api<Data>('admin', { action: 'sources', value }))
+                  }}
+                />
+              )}
               {page === 'jobs' && (
-                <>
-                  <div className="admin-box">
-                    <Line
-                      title={
-                        <span className="job-stage">
-                          {job?.queued && !job.running ? 'Queued' : job?.stage || 'Library'}
-                          {job?.running && job.paused && (
-                            <span className="status-chip" role="status">
-                              Paused
-                            </span>
-                          )}
-                        </span>
-                      }
-                      detail={job?.current || data.media}
-                    >
-                      <LibraryActions job={job} run={run} />
-                    </Line>
-                    {job && (
-                      <div className="job-meter">
-                        <small>
-                          {job.done} / {job.total} files
-                        </small>
-                        <span className="progress">
-                          <span style={{ width: (100 * job.done) / Math.max(job.total, 1) + '%' }} />
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  {job?.error && <p role="alert">{job.error}</p>}
-                </>
+                <LibraryJobs title={heading} job={job} run={run} count={data.sources.length} />
               )}
               {page === 'review' && (
-                <div className="admin-box">
+                <AdminTable
+                  title={heading}
+                  columns={['File', 'Issue', 'Actions']}
+                  empty={!data.review.length ? 'No files need review' : undefined}
+                >
                   {data.review.map((row) => (
                     <Review key={row[0]} row={row} run={run} tmdb={data.integrations.TMDB_TOKEN.set} />
                   ))}
-                  {!data.review.length && <Line title="No files need review" />}
-                </div>
+                </AdminTable>
               )}
               {page === 'users' && (
                 <>

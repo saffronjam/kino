@@ -1,6 +1,7 @@
 use super::*;
 use axum::response::sse::{Event, Sse};
 use kino_protocol::{Command, command::Action};
+use library::sources;
 use std::convert::Infallible;
 pub async fn events(State(a): State<App>, h: HeaderMap) -> Result<Response> {
     auth::user(&a, &h).await?.require_admin()?;
@@ -160,15 +161,32 @@ pub async fn action(
                 .await?;
             *a.settings.write().await = cfg;
         }
-        "scan" | "refresh" => {
-            let mut job = a.library.jobs.lock().await;
-            // A full refresh also scans. Never downgrade one already in the queue.
-            if op == "refresh" {
-                job.queued = Some(library::ScanAction::Refresh);
-            } else {
-                job.queued.get_or_insert(library::ScanAction::Scan);
-            }
-            a.library.scan.notify_one();
+        "folders" => {
+            let folders = sources::folders(&a.media, key).await?;
+            let sources = sources::load(&a.db).await?;
+            return Ok(Json(json!({"folders":folders,"sources":sources})));
+        }
+        "sources" => sources::save(&a, &v["value"], false).await?,
+        "add-source" => {
+            sources::save(&a, &v["value"], true).await?;
+            return Ok(Json(json!({})));
+        }
+        "scan" => a.library.enqueue(library::ScanAction::Scan).await,
+        "refresh" => a.library.enqueue(library::ScanAction::Refresh).await,
+        "scan-source" => {
+            let path = v["id"]
+                .as_str()
+                .ok_or(Error::Bad("Choose a library source"))?;
+            require(
+                sources::load(&a.db)
+                    .await?
+                    .iter()
+                    .any(|source| source.path == path),
+                "Choose a configured library source",
+            )?;
+            a.library
+                .enqueue(library::ScanAction::Source(path.to_owned()))
+                .await;
         }
         "pause" => {
             let paused = v["value"]
@@ -177,7 +195,7 @@ pub async fn action(
             a.library.set_paused(paused).await?;
         }
         "matches" | "resolve" => {
-            let info: String = sqlx::query_scalar("SELECT info FROM media WHERE id=?")
+            let info: String = sqlx::query_scalar("SELECT info FROM sourced_media WHERE id=?")
                 .bind(key)
                 .fetch_one(&a.db)
                 .await?;
@@ -237,7 +255,8 @@ pub async fn action(
     )
     .fetch_all(&a.db)
     .await?;
-    let review:Vec<(String,String,String,bool)>=sqlx::query_as("SELECT id,path,info,available FROM media WHERE available=0 OR json_extract(info,'$.issue')!=''").fetch_all(&a.db).await?;
+    let review:Vec<(String,String,String,bool)>=sqlx::query_as("SELECT id,path,info,available FROM sourced_media WHERE available=0 OR json_extract(info,'$.issue')!=''").fetch_all(&a.db).await?;
+    let sources = sources::load(&a.db).await?;
     let rows: Vec<(String, String, String, String, i64)> =
         sqlx::query_as("SELECT id,name,inventory,policy,expires FROM workers WHERE revoked=0")
             .fetch_all(&a.db)
@@ -248,6 +267,6 @@ pub async fn action(
     }
     let integrations = providers::status(&a).await;
     Ok(Json(
-        json!({"users":users,"workers":workers,"tickets":tickets,"integrations":integrations,"review":review,"settings":&*a.settings.read().await,"media":a.media}),
+        json!({"users":users,"workers":workers,"tickets":tickets,"integrations":integrations,"review":review,"settings":&*a.settings.read().await,"media":a.media,"sources":sources}),
     ))
 }

@@ -1,4 +1,4 @@
-import { art, type Media } from './api'
+import { art, isSeriesItem, type Media } from './api'
 
 export type Series = Pick<Media, 'id' | 'title' | 'year' | 'genres' | 'added'> & {
   episodes: Media[]
@@ -6,7 +6,33 @@ export type Series = Pick<Media, 'id' | 'title' | 'year' | 'genres' | 'added'> &
 export type Title = Series | Media
 export const seriesId = (m: Media) =>
   m.tmdb ? 'tmdb-' + m.tmdb : encodeURIComponent(JSON.stringify([m.title.toLowerCase(), m.year]))
-export const episodeName = (m: Media) => m.episode_title || 'Episode ' + m.episode
+export const episodeName = (m: Media) =>
+  m.episode_title || (m.episode == null ? 'Episode' : 'Episode ' + m.episode)
+
+export function continueWatching(items: Media[]) {
+  const recent = items.filter((m) => m.position > 0).sort((a, b) => b.updated - a.updated)
+  const seen = new Set<string>()
+  const result: Media[] = []
+  let movies = 0
+  let episodes = 0
+  for (const item of recent) {
+    if (!isSeriesItem(item)) {
+      if (item.dismissed || movies === 3) continue
+      movies++
+    } else {
+      const show = seriesId(item)
+      if (seen.has(show) || episodes === 3) continue
+      // Dismissing the latest episode also keeps older progress off this shelf.
+      seen.add(show)
+      if (item.dismissed) continue
+      episodes++
+    }
+    result.push(item)
+    if (movies === 3 && episodes === 3) break
+  }
+  return result
+}
+
 export const titleLink = (m: Title) => ('episodes' in m ? '#series/' : '#title/') + m.id
 export function cover(m: Title) {
   if (!('episodes' in m)) return m.art ? art(m) : undefined
@@ -22,7 +48,7 @@ export function titles(items: Media[]) {
   const groups = new Map<string, Series>()
   const results: Title[] = []
   for (const m of items) {
-    if (m.episode === null) {
+    if (!isSeriesItem(m)) {
       results.push(m)
       continue
     }

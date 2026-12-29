@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { ArrowLeft, LogOut, Search, UserRound } from 'lucide-react'
 import { Brand } from '../src/brand'
-import { message, type Media } from '../src/api'
-import { titles, type Title } from '../src/catalog'
+import { message, type Media, type Library as Catalog } from '../src/api'
+import { continueWatching, titles, type Title } from '../src/catalog'
+import { HomeShelves } from '../shared/shelves'
 import { defaultPreferences } from '../src/settings'
 import { Account, handlePicker } from './preferences'
 import { TVClient, type Profile } from './client'
@@ -35,7 +37,7 @@ function App() {
 function Library({ client }: { client: TVClient }) {
   const [history, setHistory] = useState<Entry[]>([{ page: 'Home' }])
   const [query, search] = useState('')
-  const [data, load] = useState<{ profile: Profile; items: Media[] }>()
+  const [data, load] = useState<{ profile: Profile; items: Media[]; sourceKinds: Catalog['sourceKinds'] }>()
   const [error, fail] = useState('')
   const [retrying, retry] = useState(false)
   const [start, play] = useState<number>()
@@ -46,6 +48,7 @@ function Library({ client }: { client: TVClient }) {
   const current = history[history.length - 1]
   const section = history[0].page
   const items = data?.items
+  const sourceKinds = data?.sourceKinds
   const catalog = useMemo(() => titles(items || []), [items])
   const selected = current.id
     ? items?.find((m) => m.id === current.id) || catalog.find((m) => m.id === current.id)
@@ -54,13 +57,10 @@ function Library({ client }: { client: TVClient }) {
   const refresh = useCallback(async () => {
     const n = ++generation.current
     try {
-      const [profile, library] = await Promise.all([
-        client.profile(),
-        client.api<{ items: Media[] }>('library'),
-      ])
+      const [profile, library] = await Promise.all([client.profile(), client.api<Catalog>('library')])
       if (profile.version !== 1) throw Error('Update Kino TV to connect to this server.')
       if (generation.current === n) {
-        load({ profile, items: library.items })
+        load({ profile, items: library.items, sourceKinds: library.sourceKinds })
         fail('')
       }
     } catch (e) {
@@ -96,6 +96,28 @@ function Library({ client }: { client: TVClient }) {
     if (history.length > 1) setHistory(history.slice(0, -1))
     else if (section !== 'Home') setHistory([{ page: 'Home' }])
     else platform.exit()
+  }
+  async function dismiss(media: string) {
+    try {
+      await client.api('library/dismiss', { media })
+      invalidate()
+      // Details replaces Home on TV. Restore the old layout before removing
+      // the tile so its neighbours can animate from their original positions.
+      if (section === 'Home' && history.length === 2) {
+        flushSync(() => setHistory((stack) => (stack[1] === current ? [stack[0]] : stack)))
+      } else if (document.activeElement?.matches('.details .tools button:last-child')) {
+        document.querySelector<HTMLElement>('[data-start]')?.focus()
+      }
+      load(
+        (previous) =>
+          previous && {
+            ...previous,
+            items: previous.items.map((item) => (item.id === media ? { ...item, dismissed: true } : item)),
+          },
+      )
+    } catch (e) {
+      fail(message(e))
+    }
   }
   const ready = !!data
   useLayoutEffect(() => {
@@ -166,24 +188,32 @@ function Library({ client }: { client: TVClient }) {
   const restore = current.focus === 'query' ? undefined : current.focus
   const pages = useMemo(() => {
     const common = { client, select, restore }
-    const watching = (items || [])
-      .filter((m) => m.position > 0 && !m.dismissed)
-      .sort((a, b) => b.updated - a.updated)
+    const watching = continueWatching(items || [])
     const movies = catalog.filter((m) => !('episodes' in m))
     const series = catalog.filter((m) => 'episodes' in m)
     return {
       Home: (
-        <div className="shelves">
+        <HomeShelves watching={watching}>
           <Gallery {...common} items={watching} watching title="Continue watching" />
           <Gallery {...common} items={catalog.slice(0, 12)} title="Recently added" />
           <Gallery {...common} items={series.slice(0, 8)} title="Series" />
           {!catalog.length && <p>Your library is empty.</p>}
-        </div>
+        </HomeShelves>
       ),
-      Movies: <Browse {...common} items={movies} />,
-      Series: <Browse {...common} items={series} />,
+      Movies:
+        sourceKinds && !sourceKinds.includes('movies') ? (
+          <p>No source exists</p>
+        ) : (
+          <Browse {...common} items={movies} />
+        ),
+      Series:
+        sourceKinds && !sourceKinds.includes('series') ? (
+          <p>No source exists</p>
+        ) : (
+          <Browse {...common} items={series} />
+        ),
     }
-  }, [items, catalog, client, select, restore])
+  }, [items, catalog, client, select, restore, sourceKinds])
   const searchPage = useMemo(() => {
     const term = query.trim().toLowerCase()
     const results = term ? catalog.filter((m) => m.title.toLowerCase().includes(term)) : catalog
@@ -333,12 +363,7 @@ function Library({ client }: { client: TVClient }) {
               back={back}
               play={play}
               media={selected}
-              dismiss={() =>
-                client
-                  .api('library/dismiss', { media: selected.id })
-                  .then(refresh)
-                  .catch((e) => fail(message(e)))
-              }
+              dismiss={() => dismiss(selected.id)}
             />
           )}
         </div>

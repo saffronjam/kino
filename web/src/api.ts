@@ -8,12 +8,15 @@ export type Account = {
   sessions: [string, string, number][]
   prefs: Preferences
 }
+export type SourceKind = 'movies' | 'series'
+export type Library = { items: Media[]; busy: boolean; sourceKinds: SourceKind[] }
 export type Media = {
   id: string
   title: string
   overview: string
   year: number | null
   season: number | null
+  source_kind: SourceKind
   episode: number | null
   episode_title?: string
   series_art?: boolean
@@ -117,7 +120,9 @@ export function message(e: unknown) {
       : 'Something went wrong'
 }
 export const art = (m: Media) => '/api/assets/' + m.id + '/cover.jpg'
-export const episode = (m: Media) => (m.episode !== null ? 'S' + m.season + ' E' + m.episode : '')
+export const isSeriesItem = (m: Media) => m.source_kind === 'series'
+export const episode = (m: Media) =>
+  m.episode == null ? '' : (m.season == null ? '' : 'S' + m.season + ' ') + 'E' + m.episode
 export function duration(seconds: number) {
   const mins = Math.ceil(seconds / 60)
   return seconds < 60

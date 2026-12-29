@@ -281,7 +281,7 @@ pub async fn play(
     let user = viewer.user;
     let media = field(&v, "media");
     let (path, size, info): (String, i64, String) =
-        sqlx::query_as("SELECT path,size,info FROM media WHERE id=? AND available=1")
+        sqlx::query_as("SELECT path,size,info FROM sourced_media WHERE id=? AND available=1")
             .bind(media)
             .fetch_optional(&a.db)
             .await?

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Play, RotateCcw, ArrowLeft, ArrowDownAZ, SlidersHorizontal, CircleMinus } from 'lucide-react'
-import { duration, episode, type Media } from '../src/api'
+import { duration, episode, isSeriesItem, type Media } from '../src/api'
 import { cover, episodeName, type Title, type Series } from '../src/catalog'
 import { Dropdown } from '../src/dropdown'
 import { WatchProgress } from '../src/watch-progress'
@@ -103,7 +103,7 @@ export function Gallery({
               ]
                 .filter(Boolean)
                 .join(' · ')
-          return (
+          const tile = (
             <button
               key={m.id}
               ref={i === limit - 1 ? edge : undefined}
@@ -125,6 +125,13 @@ export function Gallery({
                 </>
               )}
             </button>
+          )
+          return watching ? (
+            <div className="resume-slot" key={m.id}>
+              <div className="resume-motion">{tile}</div>
+            </div>
+          ) : (
+            tile
           )
         })}
       </div>
@@ -196,7 +203,7 @@ export function Episodes({
         return (
           <section key={season}>
             <h2>
-              Season {season}
+              {season == null ? 'Episodes' : season ? 'Season ' + season : 'Specials'}
               <small>
                 {list.filter((m) => m.watched).length} of {list.length} watched
               </small>
@@ -215,7 +222,7 @@ export function Episodes({
                     )}
                   </div>
                   <strong>
-                    {m.episode_title ? m.episode + '. ' : ''}
+                    {m.episode_title && m.episode != null ? m.episode + '. ' : ''}
                     {episodeName(m)}
                   </strong>
                   <small>{duration(m.duration)}</small>
@@ -248,12 +255,8 @@ export function Details({
         <ArrowLeft /> Back
       </button>
       <div>
-        {m.episode != null && (
-          <p>
-            {m.title} · {episode(m)}
-          </p>
-        )}
-        <h1>{m.episode != null ? episodeName(m) : m.title}</h1>
+        {isSeriesItem(m) && <p>{[m.title, episode(m)].filter(Boolean).join(' · ')}</p>}
+        <h1>{isSeriesItem(m) ? episodeName(m) : m.title}</h1>
         <small>{[m.year, duration(m.duration), ...m.genres.slice(0, 3)].filter(Boolean).join(' · ')}</small>
         <p>{m.overview}</p>
         <div className="tools">

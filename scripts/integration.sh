@@ -5,7 +5,7 @@ work=$(mktemp -d)
 export KINO_DATA="$work/server" KINO_MEDIA="$work/media" KINO_ORIGIN=http://localhost:3088 KINO_BIND=127.0.0.1:3088 KINO_WORKER_BIND=127.0.0.1:7448 KINO_WORKER_URL=https://localhost:7448 KINO_SERVER=http://localhost:3088
 export KINO_WORKER_PKI_PROVIDER=builtin KINO_SECRET_KEY="$(openssl rand -hex 32)" TMDB_TOKEN=''
 unset OPENSUBTITLES_API_KEY OPENSUBTITLES_USERNAME OPENSUBTITLES_PASSWORD KINO_SHARED_MEDIA
-mkdir -p "$KINO_MEDIA"
+mkdir -p "$KINO_MEDIA/Films" "$KINO_MEDIA/Shows/Island"
 pids=()
 cleanup(){
  local result=$?
@@ -15,10 +15,10 @@ cleanup(){
  rm -rf "$work"
 }
 trap cleanup EXIT
-ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine -t 25 -c:v libx264 -preset ultrafast -threads 5 -c:a aac "$KINO_MEDIA/Summer (2026).mp4"
-printf '1\n00:00:00,000 --> 00:00:15,000\nMy test subtitle\n' > "$KINO_MEDIA/Summer (2026).sv.srt"
-ffmpeg -v error -i "$KINO_MEDIA/Summer (2026).mp4" -i "$KINO_MEDIA/Summer (2026).sv.srt" \
- -map 0 -map 1:s:0 -c:v copy -c:a ac3 -c:s srt -metadata:s:s:0 language=eng "$KINO_MEDIA/Island.S01E03.mkv"
+ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine -t 25 -c:v libx264 -preset ultrafast -threads 5 -c:a aac "$KINO_MEDIA/Films/Summer (2026).mp4"
+printf '1\n00:00:00,000 --> 00:00:15,000\nMy test subtitle\n' > "$KINO_MEDIA/Films/Summer (2026).sv.srt"
+ffmpeg -v error -i "$KINO_MEDIA/Films/Summer (2026).mp4" -i "$KINO_MEDIA/Films/Summer (2026).sv.srt" \
+ -map 0 -map 1:s:0 -c:v copy -c:a ac3 -c:s srt -metadata:s:s:0 language=eng "$KINO_MEDIA/Shows/Island/Island.S01E03.mkv"
 target/debug/kino-server bootstrap > "$work/url"
 target/debug/kino-server > "$work/server.log" 2>&1 & pids+=("$!")
 for _ in {1..100}; do if curl -sf "$KINO_ORIGIN/" >/dev/null;then break;fi;sleep .1;done

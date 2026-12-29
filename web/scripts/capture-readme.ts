@@ -16,7 +16,7 @@ const examples = [
   ['severance-still', 'Severance', 2022, 48, 26, 2, 1],
   ['shogun-still', 'Shōgun', 2024, 61, 43, 1, 4],
   ['blade-still', 'Blade Runner 2049', 2017, 164, 32],
-  ['flow-wide', 'Flow', 2024, 85, 21],
+  ['andor-still', 'Andor', 2022, 40, 21, 1, 1],
 ] as const
 
 const items: Media[] = examples.map(([id, title, year, minutes, watched, season, episode], i) => ({
@@ -24,6 +24,7 @@ const items: Media[] = examples.map(([id, title, year, minutes, watched, season,
   title,
   year,
   season: season ?? null,
+  source_kind: episode != null ? 'series' : 'movies',
   episode: episode ?? null,
   duration: minutes * 60,
   position: watched * 60,
@@ -56,7 +57,8 @@ async function openLibrary(page: Page) {
     const path = url.pathname
     if (url.origin !== origin) return route.abort()
     if (path === '/api/session') return route.fulfill({ json: { account, bootstrapRequired: false } })
-    if (path === '/api/library') return route.fulfill({ json: { items, busy: false } })
+    if (path === '/api/library')
+      return route.fulfill({ json: { items, busy: false, sourceKinds: ['movies', 'series'] } })
     const cover = items.find((m) => path === '/api/assets/' + m.id + '/cover.jpg')
     if (cover) return route.fulfill({ path: resolve(root, 'mock/public/art', cover.id + '.jpg') })
     if (path === '/' || /^\/[\w.-]+\.(js|css|jpg|woff2)$/.test(path))
@@ -65,6 +67,7 @@ async function openLibrary(page: Page) {
   })
   await page.goto(origin)
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor()
+  assert.equal(await page.locator('.watching-card').count(), examples.length)
   return async () => {
     await page.evaluate(async () => {
       await document.fonts.ready
