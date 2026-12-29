@@ -191,9 +191,13 @@
   background: var(--accent);
   color: #171218;
 }
-.watching-card {
+[aria-keyshortcuts='Shift+F10'] {
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
+}
+.mosaic-photo .episode-check {
+  z-index: 1;
 }
 .popup.watch-menu {
   position: fixed;
@@ -275,6 +279,10 @@
   }
 }
 @media (max-width: 650px) {
+  .mosaic-photo .episode-check {
+    left: 12px;
+    right: auto;
+  }
   .mosaic-grid {
     grid-auto-rows: clamp(146px, 38vw, 204px);
   }

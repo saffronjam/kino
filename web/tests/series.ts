@@ -7,7 +7,7 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   const tab = await page
     .context()
     .browser()!
-    .newPage({ storageState: await page.context().storageState() })
+    .newPage({ storageState: await page.context().storageState(), hasTouch: true })
   const items = [
     'First light',
     'The long way home',
@@ -35,6 +35,15 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   }))
   const urls = ['/api/library', '/api/assets/episode-*/cover.jpg*', '/api/play']
   await tab.route(origin + urls[0], (route) => route.fulfill({ json: { items, busy: false } }))
+  await tab.route(origin + '/api/library/watched', (route) => {
+    const { media, watched } = route.request().postDataJSON()
+    for (const item of items) {
+      if (!media.includes(item.id)) continue
+      item.watched = watched
+      item.position = 0
+    }
+    return route.fulfill({ json: {} })
+  })
   await tab.route(origin + urls[1], (route) => route.fulfill({ path: 'mock/public/art/severance-still.jpg' }))
   let attempts = 0
   await tab.route(origin + urls[2], async (route) => {
@@ -74,10 +83,43 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   assert.ok(Math.abs(fill.width - (bar.width * 150) / 4000) < 1)
   if (process.env.KINO_SCREENSHOT)
     await tab.screenshot({ path: '/tmp/kino-episodes-check.jpg', animations: 'disabled' })
+  await tab.setViewportSize({ width: 375, height: 720 })
+  const season = tab.getByRole('button', { name: /^Season 1 .*watched/ })
+  await expect(season).toHaveAttribute('aria-expanded', 'true')
+  await season.tap()
+  await expect(cards).toHaveCount(0)
+  await season.tap()
+  const touch = await tab.context().newCDPSession(tab)
+  const first = (await cards.first().boundingBox())!
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: first.x + 35, y: first.y + 35 }],
+  })
+  const undo = tab.getByRole('menuitem', { name: 'Mark as unwatched' })
+  await expect(undo).toBeVisible()
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await undo.tap()
+  await expect(season).toContainText('0 of 5 watched')
+  await tab.getByRole('button', { name: 'Season 1 actions' }).tap()
+  await tab.getByRole('menuitem', { name: 'Mark season as watched' }).tap()
+  await expect(season).toHaveAttribute('aria-expanded', 'false')
+  await tab.reload()
+  await expect(season).toHaveAttribute('aria-expanded', 'false')
+  await season.tap()
+  await expect(cards.locator('.episode-check')).toHaveCount(5)
+  await expect(cards.locator('.progress')).toHaveCount(0)
+  await tab.getByRole('button', { name: 'Island actions', exact: true }).tap()
+  await tab.getByRole('menuitem', { name: 'Mark series as unwatched' }).tap()
+  await expect(season).toContainText('0 of 5 watched')
+  await tab.setViewportSize({ width: 1280, height: 720 })
+  await expect(season).toHaveCount(0)
   await cards.nth(3).click()
   await expect(tab.locator('.feature h1')).toHaveText(items[3].episode_title)
   await expect(tab.locator('.series-link')).toHaveText('Island')
   await expect(tab.locator('.episode-grid,.mosaic-grid')).toHaveCount(0)
+  await tab.getByRole('button', { name: 'Island S1 E4 actions' }).click()
+  await tab.getByRole('menuitem', { name: 'Mark as watched' }).click()
+  await expect.poll(() => items[3].watched).toBe(true)
   await tab.getByRole('button', { name: 'and 23 more…' }).click()
   await expect(tab.getByRole('dialog')).toContainText('Track 27')
   await tab.keyboard.press('Escape')

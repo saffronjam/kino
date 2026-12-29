@@ -141,6 +141,11 @@ header.over-art::before {
   gap: clamp(10px, 0.87vw, 16px);
   align-items: center;
 }
+.hero .actions .button.watch-actions {
+  padding: 0;
+  aspect-ratio: 1;
+  flex: none;
+}
 .details-body {
   position: relative;
   padding: 0 var(--gutter) 90px;

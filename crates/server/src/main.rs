@@ -141,6 +141,7 @@ fn viewer_routes() -> Router<App> {
     Router::new()
         .route("/library", get(library::list))
         .route("/library/dismiss", post(library::dismiss))
+        .route("/library/watched", post(library::set_watched))
         .route("/assets/{id}/{file}", get(library::asset))
         .route("/play", post(stream::play))
         .route("/heartbeat", post(stream::heartbeat))

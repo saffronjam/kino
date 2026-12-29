@@ -3,8 +3,18 @@ import { Search, X } from 'lucide-react'
 import { episode, type Media } from './api'
 import { cover, titleLink, titles, type Title } from './catalog'
 import { useModalDialog } from './dialog'
+import { useWatchMenu, type ChangeProgress } from './watch-menu'
 
-export function LibrarySearch({ items, close }: { items: Media[]; close: () => void }) {
+export function LibrarySearch({
+  items,
+  close,
+  change,
+}: {
+  items: Media[]
+  close: () => void
+  change: ChangeProgress
+}) {
+  const { bind, menu } = useWatchMenu(change)
   const popup = useModalDialog()
   const list = useRef<HTMLDivElement>(null)
   const [query, search] = useState('')
@@ -51,7 +61,9 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || !results.length) return
-            if (e.key === 'Enter') {
+            if (active && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+              bind(active).onKeyDown?.(e)
+            } else if (e.key === 'Enter') {
               e.preventDefault()
               location.hash = titleLink(active ?? results[0])
               close()
@@ -75,6 +87,7 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
         {results.map((m) => (
           <a
             key={m.id}
+            {...bind(m)}
             id={'result-' + m.id}
             role="option"
             aria-selected={active === m}
@@ -88,6 +101,7 @@ export function LibrarySearch({ items, close }: { items: Media[]; close: () => v
           </a>
         ))}
       </div>
+      {menu}
     </dialog>
   )
 }

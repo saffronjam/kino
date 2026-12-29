@@ -560,6 +560,43 @@ pub async fn dismiss(
         .await?;
     Ok(Json(json!({})))
 }
+pub async fn set_watched(
+    State(a): State<App>,
+    Extension(viewer): Extension<auth::Viewer>,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>> {
+    let watched = v["watched"]
+        .as_bool()
+        .ok_or(Error::Bad("Missing watched state"))?;
+    let media = v["media"]
+        .as_array()
+        .ok_or(Error::Bad("Missing media IDs"))?;
+    require(
+        !media.is_empty() && media.iter().all(Value::is_string),
+        "Invalid media IDs",
+    )?;
+
+    // Apply the whole selection or none of it if the library changed since it was opened.
+    let mut tx = a.db.begin().await?;
+    let result = sqlx::query(
+        "INSERT INTO progress(user,media,position,updated,watched,dismissed)
+         SELECT ?,id,0,unixepoch(),?,0 FROM sourced_media
+         WHERE available=1 AND id IN (SELECT value FROM json_each(?))
+         ON CONFLICT(user,media) DO UPDATE SET position=0, updated=excluded.updated,
+         watched=excluded.watched, dismissed=0",
+    )
+    .bind(viewer.user.id)
+    .bind(watched)
+    .bind(v["media"].to_string())
+    .execute(&mut *tx)
+    .await?;
+    require(
+        result.rows_affected() == media.len() as u64,
+        "Refresh the library and try again",
+    )?;
+    tx.commit().await?;
+    Ok(Json(json!({})))
+}
 pub async fn list(
     State(a): State<App>,
     Extension(viewer): Extension<auth::Viewer>,

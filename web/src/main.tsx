@@ -52,7 +52,8 @@ import { HomeShelves } from '../shared/shelves'
 import { SeriesView } from './series'
 import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
-import { Mosaic, type Dismiss } from './mosaic'
+import { Mosaic } from './mosaic'
+import { useWatchMenu, type ChangeProgress } from './watch-menu'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
 const Player = lazy(() => import('./player'))
@@ -322,7 +323,7 @@ function Browse({
   sourceKinds,
   sourceAdded,
   admin,
-  dismiss,
+  change,
 }: {
   page: string
   items: Media[]
@@ -330,7 +331,7 @@ function Browse({
   sourceKinds?: Library['sourceKinds']
   sourceAdded: (kind: SourceKind) => void
   admin: boolean
-  dismiss: Dismiss
+  change: ChangeProgress
 }) {
   const [adding, setAdding] = useState(false)
   const [genre, filter] = useState('All genres'),
@@ -356,8 +357,8 @@ function Browse({
     <main className="view-body library-content">
       {home ? (
         <HomeShelves watching={active}>
-          <Mosaic heading="Continue watching" items={active} dismiss={dismiss} />
-          <Mosaic items={all.slice(0, 12)} heading="Recently added" />
+          <Mosaic heading="Continue watching" items={active} change={change} resume />
+          <Mosaic items={all.slice(0, 12)} heading="Recently added" change={change} />
         </HomeShelves>
       ) : (
         <div className="view-head">
@@ -381,7 +382,7 @@ function Browse({
           )}
         </div>
       )}
-      {loading ? <LoadingMosaic home={home} /> : !home && <Mosaic items={sorted} />}
+      {loading ? <LoadingMosaic home={home} /> : !home && <Mosaic items={sorted} change={change} />}
       {!loading && !sorted.length && (
         <div className="empty">
           {missing ? (
@@ -423,7 +424,8 @@ function Browse({
     </main>
   )
 }
-function Details({ m }: { m: Media }) {
+function Details({ m, change }: { m: Media; change: ChangeProgress }) {
+  const { bind, more, menu } = useWatchMenu(change)
   const isEpisode = isSeriesItem(m)
   const [expanded, expand] = useState(false)
   return (
@@ -459,7 +461,7 @@ function Details({ m }: { m: Media }) {
             </Dialog>
           )}
           <div className="actions">
-            <a className="button primary" href={'#play/' + m.id}>
+            <a className="button primary" {...bind(m)} href={'#play/' + m.id}>
               <Play fill="currentColor" size={18} />
               {m.position ? 'Resume' : isEpisode ? 'Play episode' : 'Play movie'}
             </a>
@@ -469,6 +471,7 @@ function Details({ m }: { m: Media }) {
                 Restart
               </a>
             )}
+            {more(m, 'button glass')}
           </div>
           {m.position > 0 && (
             <div className="resume-progress">
@@ -483,6 +486,7 @@ function Details({ m }: { m: Media }) {
       <div className="details-body">
         <MovieData m={m} />
       </div>
+      {menu}
     </main>
   )
 }
@@ -594,28 +598,34 @@ function App() {
       clearTimeout(timer)
     }
   }, [acc, route, attempt])
-  async function dismiss(media: string) {
+  const changeProgress: ChangeProgress = async (media, action, resume) => {
+    const dismiss = action === 'dismiss'
+    const watched = action === 'watched'
     try {
       fail('')
       await Promise.all([
-        api('library/dismiss', { media }),
-        new Promise((resolve) =>
-          setTimeout(resolve, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160),
-        ),
+        dismiss ? api('library/dismiss', { media: media[0] }) : api('library/watched', { media, watched }),
+        resume &&
+          !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+          new Promise((resolve) => setTimeout(resolve, 160)),
       ])
+      const ids = new Set(media)
       library(
         (current) =>
           current && {
             ...current,
-            items: current.items.map((item) => (item.id === media ? { ...item, dismissed: true } : item)),
+            items: current.items.map((item) => {
+              if (!ids.has(item.id)) return item
+              return dismiss
+                ? { ...item, dismissed: true }
+                : { ...item, watched, position: 0, dismissed: false }
+            }),
           },
       )
-      // Invalidate any poll that started before the dismissal.
+      // Invalidate any poll that started before the change.
       retry((n) => n + 1)
-      return true
     } catch (e) {
       fail(message(e))
-      return false
     }
   }
   const title = items.find((m) => m.id === id)
@@ -733,11 +743,11 @@ function App() {
       ) : page === 'series' && id && !series && busy ? (
         <LoadingDetails />
       ) : series && 'episodes' in series ? (
-        <SeriesView series={series} />
+        <SeriesView key={series.id} series={series} change={changeProgress} />
       ) : (page === 'title' || page === 'play') && !title && busy ? (
         <LoadingDetails />
       ) : page === 'title' && title ? (
-        <Details key={title.id} m={title} />
+        <Details key={title.id} m={title} change={changeProgress} />
       ) : (
         <Browse
           key={page}
@@ -756,10 +766,10 @@ function App() {
             retry((n) => n + 1)
           }}
           admin={acc.user.admin}
-          dismiss={dismiss}
+          change={changeProgress}
         />
       )}
-      {searchOpen && <LibrarySearch items={items} close={() => showSearch(false)} />}
+      {searchOpen && <LibrarySearch change={changeProgress} items={items} close={() => showSearch(false)} />}
       {(panel === 'account' || accountLink) && (
         <AccountDialog
           key={route}
