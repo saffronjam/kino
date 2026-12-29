@@ -39,7 +39,7 @@ Use the title and year in movie filenames and the series title, first release ye
 - `.kino/media/Movies/Summer (2026)/Summer (2026).jpg`
 - `.kino/media/Series/Island (2024)/Season 01/Island (2024) S01E03.mkv`
 
-The server scans and watches only configured folders. Each folder's type determines whether Kino looks up movies or series. It imports SRT and WebVTT sidecars, extracts embedded text tracks and generates a cover when needed. Seek previews use 160 × 90 frames at ten-second intervals in sheets of 100. Check **Library jobs** for progress and **Review queue** for unmatched or missing files.
+The server scans and watches only configured folders. Each folder's type determines whether Kino looks up movies or series. It imports SRT and WebVTT sidecars, extracts embedded text tracks and generates a cover when needed. Seek previews use 160 × 90 frames at ten-second intervals in sheets of 100. Check **Library jobs** for progress and **Review queue** for issues with available files.
 
 The browser reports its capabilities. Auto selects an available format at playback start. Direct play serves byte ranges. Workers can repackage tracks, convert audio or encode H.264 at a selected size. Workers read assigned ranges through gRPC or use a matching read-only `KINO_SHARED_MEDIA` root. They return fragmented MP4 segments to the server. **Activity** shows the processing path and bytes transferred. **Performance** collects samples while Administration is open.
 

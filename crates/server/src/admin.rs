@@ -257,7 +257,12 @@ pub async fn action(
     )
     .fetch_all(&a.db)
     .await?;
-    let review:Vec<(String,String,String,bool)>=sqlx::query_as("SELECT id,path,info,available FROM sourced_media WHERE available=0 OR json_extract(info,'$.issue')!=''").fetch_all(&a.db).await?;
+    let review: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT id,path,info,available FROM sourced_media
+         WHERE available=1 AND json_extract(info,'$.issue')!=''",
+    )
+    .fetch_all(&a.db)
+    .await?;
     let sources = sources::load(&a.db).await?;
     let rows: Vec<(String, String, String, String, i64)> =
         sqlx::query_as("SELECT id,name,inventory,policy,expires FROM workers WHERE revoked=0")

@@ -1202,7 +1202,7 @@ function Review({
   tmdb: boolean
   preload: boolean
 }) {
-  const [id, path, info, available] = row,
+  const [id, path, info] = row,
     m: Media = JSON.parse(info)
   const [edit, show] = useState(false)
   const [title, setTitle] = useState(m.title)
@@ -1214,7 +1214,7 @@ function Review({
   const [pending, wait] = useState(false)
   const feedback = useRef<HTMLDivElement>(null)
   const lastHeight = useRef<number>(undefined)
-  const eligible = available && m.duration > 0
+  const eligible = m.duration > 0
   // Warm the first rows and any other row the administrator approaches.
   // The dialog reads the row's result directly, including on reopen.
   const prepare = useCallback(() => {
@@ -1282,7 +1282,7 @@ function Review({
         <td>
           <strong>{path}</strong>
         </td>
-        <td className="subtle">{available ? m.issue : 'Media file unavailable'}</td>
+        <td className="subtle">{m.issue}</td>
         <td>
           {eligible && (
             <div className="cell-actions">
@@ -1526,9 +1526,10 @@ export default function Admin({
     job = live?.job
   const running = job?.running,
     connected = live && Object.keys(live.workers).join()
+  // A short scan can start and finish between two live updates.
   useEffect(() => {
     if (running !== undefined) run('')
-  }, [running, connected])
+  }, [job?.id, running, connected])
   const heading = pages.find((p) => p[0] === page)?.[1] ?? ''
   const table = page === 'workers' || (data && ['sources', 'jobs', 'review'].includes(page))
   return (

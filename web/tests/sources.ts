@@ -1,6 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test'
 import { strict as assert } from 'node:assert'
-import { chmodSync, copyFileSync, mkdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import type { Library } from '../src/api'
 
 const options = { timeout: 20000, intervals: [100, 250, 500] }
@@ -263,6 +263,25 @@ export async function checkSources(page: Page, url: string, work: string) {
   await expect(page.getByText('No titles found')).toBeVisible()
   await expect(button('Add folder')).toHaveCount(0)
   assert.deepEqual((await post({})).review, [])
+  // An old path must leave the queue even if it had a real issue before the move.
+  const broken = 'Extra/Broken.mkv'
+  writeFileSync(root + '/' + broken, 'invalid video')
+  await post({ action: 'scan' })
+  await expect.poll(async () => (await post({})).review[0]?.[1], options).toBe(broken)
+  await expect.poll(async () => (await library()).busy, options).toBe(false)
+  await page.goto(url + '/#admin/review')
+  const badge = page.getByRole('link', { name: 'Review queue' }).locator('.count')
+  await expect(badge).toHaveText('1')
+  await expect(page.getByRole('cell', { name: broken })).toBeVisible()
+  renameSync(root + '/' + broken, work + '/moved.mkv')
+  await post({ action: 'scan' })
+  await expect.poll(async () => (await post({})).review, options).toEqual([])
+  await expect(page.getByRole('table', { name: 'Review queue' })).toContainText(
+    'No files need review',
+    options,
+  )
+  await expect(badge).toHaveCount(0)
+  console.log('Moved files disappear from the review queue and badge')
   copyFileSync(root + '/Films/Summer (2026).mp4', root + '/Extra/[Group] Island - 001 - Pilot [1080p].mp4')
   await post({ action: 'scan' })
   await expect.poll(async () => (await library()).items.length, options).toBe(1)

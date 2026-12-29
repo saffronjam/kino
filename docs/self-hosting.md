@@ -60,7 +60,7 @@ Series/Island (2024)/Season 01/Island (2024) S01E03 - Cold Water.mkv
 
 In a **Series** source, Kino also understands names like `Island - 003 - Cold Water.mkv`. A season folder supplies the season number. Otherwise Kino counts through regular TMDB seasons in order, skipping specials. Use explicit season and episode numbers when your files follow a different order.
 
-Under **Administration**, check **Library jobs** for scan progress and **Review queue** for unmatched files. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
+Under **Administration**, check **Library jobs** for scan progress and **Review queue** for issues with available files. After a scan, missing paths disappear from the queue and its count. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
 
 In **Library jobs**, use **Pause** and **Resume** to keep your place. **Cancel** stops the selected scan or refresh, including a paused job, or removes a queued job. Completed changes stay in the library. Other jobs, automatic scans and playback continue. After moving files, scan their new folder to pick them up.
 
