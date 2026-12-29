@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Save, X } from 'lucide-react'
+import { RotateCcw, Save, X } from 'lucide-react'
 import { useModalDialog } from './dialog'
 import { Dropdown } from './dropdown'
 import { CaptionPreview } from './captions'
@@ -94,18 +94,20 @@ export function PreferenceDialog({
           <CaptionPreview cover={cover} prefs={draft} />
         </div>
         <div className="preference-foot">
-          <button className="reset-prefs" onClick={() => set(defaultPreferences)}>
-            Reset defaults
+          <button className="reset-prefs" aria-label="Reset defaults" onClick={() => set(defaultPreferences)}>
+            <RotateCcw size={19} />
+            <span>Reset defaults</span>
           </button>
           <button onClick={close}>Cancel</button>
           <button
             className="button primary"
+            aria-label="Save preferences"
             onClick={() => {
               save(draft)
               close()
             }}
           >
-            <Save size={16} /> Save preferences
+            <Save size={16} /> <span>Save preferences</span>
           </button>
         </div>
       </div>

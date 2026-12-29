@@ -464,7 +464,14 @@ try {
   assert(picker.y >= preview.y + preview.height)
   await page.locator('.preview-still').click()
   await expect(background).toBeHidden()
+  for (const name of ['Reset defaults', 'Save preferences']) {
+    await expect(btn(name).locator('svg')).toBeVisible()
+    await expect(btn(name).locator('span')).toBeHidden()
+    await expect(btn(name)).toHaveCSS('width', '44px')
+  }
   await page.setViewportSize({ width: 1440, height: 940 })
+  await expect(btn('Save preferences').locator('span')).toBeVisible()
+  await expect(btn('Reset defaults').locator('span')).toBeVisible()
   const saved = page.waitForResponse(url + '/api/account')
   await btn('Save preferences').click()
   assert((await saved).ok())

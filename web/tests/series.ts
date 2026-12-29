@@ -92,6 +92,15 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
       await tab.screenshot({ path: '/tmp/kino-episode-' + width + '.jpg', animations: 'disabled' })
     const overflow = await tab.evaluate(() => document.documentElement.scrollHeight - innerHeight)
     assert(overflow <= 0, 'Episode overflow at ' + width + ': ' + overflow)
+    // At fractional screen scales the image and its fade can round to different pixels.
+    const inset = await tab
+      .locator('.backdrop')
+      .evaluate(
+        (backdrop) =>
+          backdrop.getBoundingClientRect().bottom -
+          backdrop.querySelector('img')!.getBoundingClientRect().bottom,
+      )
+    assert(inset >= 1, 'Hero image reaches past its fade at ' + width)
   }
   await tab.setViewportSize({ width: 1280, height: 720 })
   await tab.locator('.series-link').click()

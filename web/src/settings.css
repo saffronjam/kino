@@ -187,6 +187,9 @@
   margin-right: auto;
   color: var(--muted);
 }
+.preference-foot .reset-prefs svg {
+  display: none;
+}
 .preference-foot .button {
   height: 42px;
   font-size: 14px;
@@ -425,12 +428,23 @@
     font-size: 20px;
   }
   .preference-foot {
-    gap: 12px;
-    font-size: 13px;
+    gap: 16px;
   }
+  .preference-foot .reset-prefs,
   .preference-foot .button {
-    font-size: 13px;
-    padding-inline: 12px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .preference-foot .reset-prefs svg,
+  .preference-foot .button svg {
+    display: block;
+    width: 19px;
+    height: 19px;
+  }
+  .preference-foot button span {
+    display: none;
   }
   .pref-field .choice {
     font-size: 13px;
@@ -448,15 +462,6 @@
   }
 }
 @media (max-width: 380px) {
-  .preference-foot {
-    padding-inline: 8px;
-    gap: 9px;
-    font-size: 12px;
-  }
-  .preference-foot .button {
-    font-size: 12px;
-    padding-inline: 8px;
-  }
   .preview-side .switcher button {
     padding: 4px;
     font-size: 11px;
