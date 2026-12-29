@@ -1,4 +1,4 @@
-import { checkInstall } from './pwa'
+import { checkArtwork, checkInstall } from './pwa'
 import { checkSources, setupSources } from './sources'
 import { checkTV } from './tv'
 import { checkSeries } from './series'
@@ -334,9 +334,12 @@ try {
   )
   console.log('Bootstrap, invitation reuse and origin checks passed')
   await setupSources(page, url, work)
+  await checkArtwork(page, url)
   await page.goto(url + '/#home')
   await btn('Profile').click()
   await btn('Sign out').click()
+  await expect(btn('Sign in with passkey')).toBeVisible()
+  assert(!(await page.context().cookies(url)).some((c) => c.name === 'kino'))
   await btn('Sign in with passkey').click()
   await expect(btn('Profile')).toBeVisible()
   await expect(page.locator('main').getByText('Summer', { exact: true })).toBeVisible()
@@ -493,6 +496,11 @@ try {
   await page.keyboard.press('Shift+Tab')
   await expect(jobs).toBeFocused()
   await expect(jobs).toHaveCSS('outline-style', 'solid')
+  const library = async (): Promise<{ items: Media[]; busy: boolean }> =>
+    (await page.request.get(url + '/api/library')).json()
+  const versions = async () => (await library()).items.map((m) => m.art_version)
+  const initial = await versions()
+  assert(initial.every(Boolean))
   for (const action of [scan, refresh]) {
     const rotating = action === scan ? spinner : refresh.locator('svg')
     await action.click()
@@ -511,11 +519,11 @@ try {
     await expect(spinner).toHaveCSS('opacity', '0')
     await expect(spinner).toHaveCSS('animation-play-state', 'paused')
     await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none')
+    await until(async () => !(await library()).busy, 'Library scan stalled')
+    if (action === scan) assert.deepEqual(await versions(), initial)
+    else assert.notDeepEqual(await versions(), initial)
   }
   console.log('Scan fades to a spinner, refresh rotates, and both reset after the job')
-  const library = async (): Promise<{ items: Media[]; busy: boolean }> =>
-    (await page.request.get(url + '/api/library')).json()
-  await until(async () => !(await library()).busy, 'Library scan stalled')
   const media = (await library()).items
   const movie = media.find((m) => m.title === 'Summer')!
   const episode = media.find((m) => m.title === 'Island')!
@@ -523,6 +531,13 @@ try {
   assert.equal(episode.subtitles[0], 'en · track 2')
   await checkSeries(page, url, episode)
   const asset = (m: Media, name: string) => page.request.get(url + '/api/assets/' + m.id + '/' + name)
+  for (const response of [
+    await page.request.get(url + '/api/library'),
+    await asset(movie, 'sub0.vtt'),
+    await asset(movie, 'sheet1.jpg'),
+    await asset(movie, 'sheet999.jpg'),
+  ])
+    assert.equal(response.headers()['cache-control'], 'private, no-store')
   for (const m of [movie, episode]) {
     assert.equal(m.sheets, 1)
     assert((await (await asset(m, 'sub0.vtt')).text()).includes('My test subtitle'))
@@ -863,6 +878,10 @@ try {
   assert.equal((await page.request.get(url + active.url.replace('index.m3u8', 'part0.m4s'))).status(), 200)
   const inspect = btn('Inspect Summer')
   await expect(inspect).toHaveCount(1)
+  await expect(inspect.locator('img')).toHaveAttribute(
+    'src',
+    '/api/assets/' + movie.id + '/cover.jpg?v=' + dismissed.art_version,
+  )
   const details = page.locator('.session-row').filter({ has: inspect }).locator('.disclosure')
   await expect(details).toBeHidden()
   await expect(details).toHaveCSS('transition-property', /grid-template-rows/)

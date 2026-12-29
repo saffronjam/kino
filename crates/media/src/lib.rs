@@ -86,6 +86,7 @@ pub struct Media {
     pub audio: Vec<Track>,
     pub subtitles: Vec<String>,
     pub art: bool,
+    pub art_version: String,
     pub sheets: u32,
     pub issue: String,
 }
@@ -96,6 +97,12 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
 }
 impl Media {
+    // Keep the URL stable across progress updates and unchanged scans.
+    pub fn cover_written(&mut self) {
+        self.art = true;
+        self.art_version = kino_core::id();
+    }
+
     pub fn is_series(&self) -> bool {
         self.source_kind == Some(SourceKind::Series)
     }

@@ -357,28 +357,23 @@ pub async fn finish(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) ->
     if recovery {
         stream::end_access(&a, &user_id, None).await;
     }
+    Ok((
+        [("set-cookie", session_cookie(&a, &token, 2592000))],
+        Json(json!({})),
+    )
+        .into_response())
+}
+fn session_cookie(a: &App, token: &str, max_age: u32) -> String {
     let (prefix, secure) = if a.origin.starts_with("https:") {
         ("__Host-", "; Secure")
     } else {
         ("", "")
     };
-    Ok((
-        [(
-            "set-cookie",
-            format!(
-                "{prefix}kino={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{secure}"
-            ),
-        )],
-        Json(json!({})),
-    )
-        .into_response())
+    format!("{prefix}kino={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}")
 }
-pub async fn account(
-    State(a): State<App>,
-    h: HeaderMap,
-    Json(v): Json<Value>,
-) -> Result<Json<Value>> {
+pub async fn account(State(a): State<App>, h: HeaderMap, Json(v): Json<Value>) -> Result<Response> {
     let u = user(&a, &h).await?;
+    let mut headers = HeaderMap::new();
     let key = field(&v, "id");
     let label = field(&v, "name").trim();
     match field(&v, "action") {
@@ -419,6 +414,10 @@ pub async fn account(
                 .execute(&a.db)
                 .await?;
             stream::end_access(&a, &u.id, Some(login)).await;
+            // Drop this session's cache key as well as revoking the session.
+            if login == u.session {
+                headers.insert("set-cookie", session_cookie(&a, "", 0).parse().unwrap());
+            }
         }
         "prefs" => {
             sqlx::query("UPDATE users SET prefs=? WHERE id=?")
@@ -429,7 +428,7 @@ pub async fn account(
         }
         _ => {}
     }
-    Ok(Json(account_info(&a, &u).await?))
+    Ok((headers, Json(account_info(&a, &u).await?)).into_response())
 }
 async fn account_info(a: &App, u: &User) -> Result<Value> {
     let keys: Vec<(String, String, i64)> =

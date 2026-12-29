@@ -28,6 +28,8 @@ Sign in with a passkey if prompted. Check that the eight characters match your T
 
 The TV shares your library, playback history and subtitle preferences. It has viewer access even when an administrator pairs it. Use **Account → Connected TVs** in the browser to rename a TV or disconnect it and stop playback. You can also disconnect from the TV’s account page.
 
+On TVs with local storage available, Kino reuses up to 64 recently downloaded covers (24 MiB total) for an hour across app restarts. The app checks the pairing before reading them and clears the cache when it detects a disconnect.
+
 ## Preferences
 
 Select the person icon, then press Down. Choose playback quality, preferred subtitles or any subtitle appearance setting with OK. The preview shows the selected style on a dark or bright scene. Use Left and Right on sliders, including the red, green and blue controls for custom colors. OK applies a choice to the preview and Back cancels the current edit.

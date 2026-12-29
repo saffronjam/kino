@@ -33,7 +33,7 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
     width: 1920,
     height: 960,
   }))
-  const urls = ['/api/library', '/api/assets/episode-*/cover.jpg', '/api/play']
+  const urls = ['/api/library', '/api/assets/episode-*/cover.jpg*', '/api/play']
   await tab.route(origin + urls[0], (route) => route.fulfill({ json: { items, busy: false } }))
   await tab.route(origin + urls[1], (route) => route.fulfill({ path: 'mock/public/art/severance-still.jpg' }))
   let attempts = 0

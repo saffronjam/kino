@@ -12,7 +12,8 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
   const tv = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
   const covers: string[] = []
   tv.on('request', (req) => {
-    if (req.url().endsWith('/cover.jpg')) covers.push(req.url())
+    const path = new URL(req.url()).pathname
+    if (path.endsWith('/cover.jpg')) covers.push(path)
   })
   const errors: string[] = []
   tv.on('pageerror', (e) => errors.push(e.message))
@@ -106,10 +107,18 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(viewer.getByText('TV approved', { exact: true })).toBeVisible()
     const current = tv.locator('nav [aria-current]')
     await expect(current).toHaveText('Home', { timeout: 8000 })
+    const movieImages = () => covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length
+    const homeCover = tv.locator('.view .tile').filter({ hasText: 'Summer' }).first().locator('img')
+    await expect(homeCover).toHaveAttribute('src', /^blob:/)
+    const cold = movieImages()
+    assert.equal(cold, 1)
     await checkLargeLibrary(tv, movie)
     await checkShelf(tv, movie)
     await tv.reload()
     await expect(current).toBeFocused()
+    await expect(homeCover).toHaveAttribute('src', /^blob:/)
+    assert.equal(movieImages(), cold)
+    console.log('TV cover reused after app reload and token rotation')
     await key('ArrowDown')
     const home = tv.locator('.view .shelves')
     await expect(home.locator('.tile').first()).toBeFocused()
@@ -126,7 +135,6 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     const art = movieTile.locator('img')
     await expect(art).toHaveAttribute('src', /^blob:/)
     const url = await art.getAttribute('src')
-    const requestsBefore = covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length
     const movieCover = await art.elementHandle()
     await key('ArrowRight')
     await expect(current).toHaveText('Series')
@@ -193,7 +201,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     console.log('TV preference preview, cancel, account sync and persistence passed')
     await expect(current).toHaveText('Movies')
     await expect(art).toHaveAttribute('src', url!)
-    assert.equal(covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length, requestsBefore)
+    assert.equal(movieImages(), cold)
     await key('ArrowRight')
     await key('ArrowDown', 'Enter')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
@@ -303,6 +311,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
       .click()
     await expect(renamed).toHaveCount(0)
     await expect(display).toBeVisible({ timeout: 10000 })
+    await expect.poll(() => tv.evaluate(async () => (await indexedDB.databases()).length)).toBe(0)
     await checkRemote(tv)
     assert.deepEqual(errors, [])
     console.log(

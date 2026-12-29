@@ -37,12 +37,14 @@ export type Media = {
   container: string
   bitrate: number
   art: boolean
+  art_version?: string
   sheets: number
   issue: string
 }
 export type Stream = {
   id: string
   media: string
+  art_version?: string
   job: string
   name: string
   worker: string
@@ -119,7 +121,8 @@ export function message(e: unknown) {
       ? e.message
       : 'Something went wrong'
 }
-export const art = (m: Media) => '/api/assets/' + m.id + '/cover.jpg'
+export const art = (m: Pick<Media, 'id' | 'art_version'>) =>
+  '/api/assets/' + m.id + '/cover.jpg' + (m.art_version ? '?v=' + m.art_version : '')
 export const isSeriesItem = (m: Media) => m.source_kind === 'series'
 export const episode = (m: Media) =>
   m.episode == null ? '' : (m.season == null ? '' : 'S' + m.season + ' ') + 'E' + m.episode

@@ -160,7 +160,7 @@ async fn security(State(a): State<App>, req: Request, next: axum::middleware::Ne
     let api = req.uri().path().starts_with("/api/");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
-    if api {
+    if api && !h.contains_key("cache-control") {
         h.insert("cache-control", "private, no-store".parse().unwrap());
     }
     h.insert("x-content-type-options", "nosniff".parse().unwrap());

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import type { Stream } from './api'
+import { art, type Stream } from './api'
 import { codecLabel, containerLabel } from './media-labels'
 
 export const clock = (s: number) =>
@@ -78,7 +78,7 @@ export function SessionRow({
       >
         <span className="session-media">
           <img
-            src={'/api/assets/' + s.media + '/cover.jpg'}
+            src={art({ id: s.media, art_version: s.art_version })}
             alt=""
             onError={(e) => (e.currentTarget.hidden = true)}
           />

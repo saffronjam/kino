@@ -1,6 +1,43 @@
 import { expect, type Browser, type Page } from '@playwright/test'
 import { strict as assert } from 'node:assert'
 
+// Request interception disables Chromium's HTTP cache. Use an unrouted
+// context and measure transferred bytes, not just resource request events.
+export async function checkArtwork(page: Page, origin: string) {
+  const tab = await page
+    .context()
+    .browser()!
+    .newPage({ storageState: await page.context().storageState() })
+  try {
+    const covers = tab.locator('.mosaic-photo img')
+    async function transfers() {
+      await expect(covers).toHaveCount(2)
+      return covers.evaluateAll(async (images) => {
+        await Promise.all(images.map((el) => (el as HTMLImageElement).decode()))
+        return images.map((el) => {
+          const src = (el as HTMLImageElement).src
+          const entry = performance.getEntriesByName(src)[0] as PerformanceResourceTiming
+          return { src, bytes: entry.transferSize }
+        })
+      })
+    }
+    await tab.goto(origin + '/#home')
+    const first = await transfers()
+    assert(first.every(({ bytes }) => bytes > 300))
+    await tab.reload()
+    assert.deepEqual(
+      await transfers(),
+      first.map(({ src }) => ({ src, bytes: 0 })),
+    )
+    await tab.context().clearCookies()
+    const status = await tab.evaluate(async (src) => (await fetch(src)).status, first[0].src)
+    assert.equal(status, 401)
+    console.log('Private artwork reused on reload and unavailable without a session cookie')
+  } finally {
+    await tab.close()
+  }
+}
+
 export async function checkInstall(browser: Browser, origin: string) {
   const page = await browser.newPage({
     isMobile: true,

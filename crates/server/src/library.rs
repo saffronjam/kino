@@ -361,7 +361,7 @@ async fn scan(
             if ext.starts_with('j') {
                 if sub.metadata()?.len() < 16_000_000 {
                     fs::copy(sub, dir.join("cover.jpg")).await?;
-                    m.art = true;
+                    m.cover_written();
                 }
                 continue;
             }
@@ -415,7 +415,9 @@ async fn scan(
                 "1",
             ])
             .arg(dir.join("cover.jpg"));
-            m.art = a.library.run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists();
+            if a.library.run(&mut c, 45).await.is_ok() && dir.join("cover.jpg").exists() {
+                m.cover_written();
+            }
         }
         update(a, &uid, &m).await?;
         if !m.embedded.is_empty() {
@@ -595,7 +597,7 @@ pub async fn list(
 pub async fn asset(
     State(a): State<App>,
     Param((uid, file)): Param<(String, String)>,
-    _: Extension<auth::Viewer>,
+    Extension(viewer): Extension<auth::Viewer>,
 ) -> Result<Response> {
     let valid = uuid::Uuid::parse_str(&uid).is_ok()
         && (file == "cover.jpg"
@@ -612,16 +614,21 @@ pub async fn asset(
     let Ok(bytes) = fs::read(a.dir.join("assets").join(uid).join(&file)).await else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    Ok((
-        [(
-            "content-type",
-            if file.ends_with("vtt") {
-                "text/vtt"
-            } else {
-                "image/jpeg"
-            },
-        )],
-        bytes,
-    )
-        .into_response())
+    let mime = if file.ends_with("vtt") {
+        "text/vtt"
+    } else {
+        "image/jpeg"
+    };
+    let mut response = ([("content-type", mime)], bytes).into_response();
+    // Only browser artwork is reusable. TV grants, seek sheets and subtitles
+    // keep the API's no-store default.
+    if !viewer.tv && (series || file == "cover.jpg") {
+        let headers = response.headers_mut();
+        headers.insert(
+            "cache-control",
+            "private, max-age=3600, must-revalidate".parse().unwrap(),
+        );
+        headers.insert("vary", "Cookie".parse().unwrap());
+    }
+    Ok(response)
 }

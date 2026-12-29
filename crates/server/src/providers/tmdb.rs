@@ -365,7 +365,7 @@ impl Resolver {
         if let Some(path) = data[key].as_str() {
             let bytes = image(a, "w1280", path, 12_000_000).await?;
             fs::write(dir.join("cover.jpg"), bytes).await?;
-            m.art = true;
+            m.cover_written();
         }
         Ok(())
     }
