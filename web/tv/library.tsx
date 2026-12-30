@@ -1,7 +1,18 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { Check, Play, RotateCcw, ArrowLeft, ArrowDownAZ, SlidersHorizontal, CircleMinus } from 'lucide-react'
+import { useResultsTransition } from '../shared/results'
+import { audioLabel, codecLabel, containerLabel, subtitleLabel } from '../src/media-labels'
+import { actions, type OpenPopup } from './actions'
+import { memo, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react'
+import { Check, Play, RotateCcw, ArrowLeft, Ellipsis, SlidersHorizontal } from 'lucide-react'
 import { duration, episode, isSeriesItem, type Media } from '../src/api'
-import { cover, episodeName, filterTitles, type Title, type Series } from '../src/catalog'
+import {
+  cover,
+  episodeName,
+  filterTitles,
+  artwork,
+  tileSource,
+  type Title,
+  type Series,
+} from '../src/catalog'
 import { HideWatched } from '../shared/hide-watched'
 import { Dropdown } from '../src/dropdown'
 import { WatchProgress } from '../src/watch-progress'
@@ -9,15 +20,19 @@ import type { TVClient } from './client'
 
 // Share one observer per scroll surface. Load the next row before the viewer
 // reaches it, without keeping the whole library decoded.
-const visibility = new WeakMap<Element, (visible: boolean) => void>()
+type Visibility = (visible: boolean, near: boolean, box: DOMRectReadOnly) => void
+const visibility = new WeakMap<Element, Visibility>()
 const observers = new WeakMap<Element, IntersectionObserver>()
-function observe(el: Element, notify: (visible: boolean) => void) {
-  const root = el.closest('.tab-stack > div') || document.documentElement
+function observe(el: Element, notify: Visibility) {
+  const root = el.closest('.tab-stack > div, .episode-surface') || document.documentElement
   let observer = observers.get(root)
   if (!observer) {
     observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting)
+        for (const entry of entries) {
+          const box = entry.boundingClientRect
+          visibility.get(entry.target)?.(entry.isIntersecting, box.top >= innerHeight || box.bottom <= 0, box)
+        }
       },
       { root: root === document.documentElement ? null : root, rootMargin: '350px' },
     )
@@ -31,50 +46,85 @@ function observe(el: Element, notify: (visible: boolean) => void) {
   }
 }
 
-export function Photo({ item, client }: { item: Title; client: TVClient }) {
+export function Photo({
+  item,
+  client,
+  eager = false,
+  size = 'full',
+}: {
+  item: Title
+  client: TVClient
+  eager?: boolean
+  size?: 'full' | 'small' | 'mosaic'
+}) {
   const ref = useRef<HTMLImageElement>(null)
-  const path = cover(item)
+  const active = useRef('')
+  const mosaic = size === 'mosaic'
+  const key = cover(item)
+  const path = key && artwork(key, size === 'small' ? 480 : 'original')
   useLayoutEffect(() => {
     const image = ref.current
-    if (!image || !path) return
+    if (!image || !key || !path) return
     let release: (() => void) | undefined
-    const update = (visible: boolean) => {
+    let rank = 1
+    const update = (visible: boolean, near: boolean, box?: DOMRectReadOnly) => {
       if (visible) {
-        release ??= client.artwork.acquire(path, (src) => {
-          image.src = src
-        })
+        rank = near ? 1 : 2
+        if (release) return
+        active.current = mosaic && box ? tileSource(key, box.width, box.height) : path
+        release = client.artwork.acquire(
+          active.current,
+          (src) => {
+            image.src = src
+          },
+          () => {
+            if (!image.closest('[inert]')) return rank
+            return eager && image.closest('.tab-stack[data-warm]') ? 0.5 : 0
+          },
+        )
       } else {
         image.removeAttribute('src')
         release?.()
         release = undefined
       }
     }
-    if (client.artwork.has(path)) update(true)
+    if (!mosaic && eager && client.artwork.has(path)) update(true, false)
     const stop = observe(image, update)
     return () => {
       stop()
-      update(false)
+      release?.()
     }
-  }, [client, path])
-  return <img alt="" decoding="async" ref={ref} onError={(e) => e.currentTarget.removeAttribute('src')} />
+  }, [client, key, path, eager, mosaic])
+  if (!path) return null
+  return (
+    <img
+      alt=""
+      decoding="async"
+      ref={ref}
+      onError={(e) => {
+        const img = e.currentTarget
+        if (img.src) client.brokenCover(active.current, img.src)
+        img.removeAttribute('src')
+      }}
+    />
+  )
 }
 
-type GridProps = { client: TVClient; items: Title[]; select: (m: Title) => void; restore?: string }
-// Render six rows at a time, including the row to focus when leaving Details.
+type GridProps = { client: TVClient; items: Title[]; select: (m: Title) => void; open: OpenPopup }
 const batch = 24
 export function Gallery({
   client,
   items,
   select,
-  restore,
+  open,
   title,
   watching = false,
-}: GridProps & { title?: string; watching?: boolean }) {
+  grid = false,
+}: GridProps & { title?: string; watching?: boolean; grid?: boolean }) {
   const prefix = title || 'browse'
-  const [limit, extend] = useState(() => {
-    const index = restore ? items.findIndex((m) => prefix + m.id === restore) : -1
-    return Math.max(1, Math.ceil((index + 1) / batch)) * batch
-  })
+  // On the 1080p canvas this covers the first screen and the next row.
+  const firstScreen = grid ? 16 : 9
+  const [limit, extend] = useState(batch)
   const edge = useRef<HTMLButtonElement>(null)
   const more = limit < items.length
   useLayoutEffect(() => {
@@ -87,15 +137,10 @@ export function Gallery({
   return (
     <section>
       {title && <h2>{title}</h2>}
-      <div
-        className={
-          watching
-            ? 'tiles watching' + (items.length >= 3 ? ' mosaic' : '') + (items.length === 3 ? ' trio' : '')
-            : 'tiles'
-        }
-      >
+      <div className={'tiles' + (grid ? '' : ' mosaic') + (watching ? ' watching' : '')}>
         {items.slice(0, limit).map((m, i) => {
           const series = 'episodes' in m
+          const watched = !watching && (series ? m.episodes.every((e) => e.watched) : m.watched)
           const info = series
             ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
             : [
@@ -109,14 +154,22 @@ export function Gallery({
               key={m.id}
               ref={i === limit - 1 ? edge : undefined}
               data-id={prefix + m.id}
+              data-watch=""
+              data-watched={watched}
+              onContextMenu={actions(open, m, watching)}
               className="tile"
               onClick={() => select(m)}
             >
-              <Photo item={m} client={client} />
+              <Photo item={m} client={client} eager={i < firstScreen} size={grid ? 'small' : 'mosaic'} />
               <div>
                 <strong>{m.title}</strong>
                 <small>{info}</small>
               </div>
+              {watched && (
+                <span className="check" role="img" aria-label="Watched">
+                  <Check strokeWidth={3} />
+                </span>
+              )}
               {watching && !series && (
                 <>
                   <span className="play-mark">
@@ -140,32 +193,48 @@ export function Gallery({
   )
 }
 
-export function Browse({ items, client, select, restore, movies }: GridProps & { movies?: boolean }) {
+export function Browse({ items, client, select, open, movies }: GridProps & { movies?: boolean }) {
   const [order, sort] = useState('Recently added')
   const [genre, filter] = useState('All genres')
   const [hideWatched, setHideWatched] = useState(false)
-  if (!items.length) return <p>No titles here yet.</p>
-  const genres = Array.from(new Set(items.flatMap((m) => m.genres || []))).sort()
+  const results = useResultsTransition(genre, order)
+  const genres = useMemo(() => Array.from(new Set(items.flatMap((m) => m.genres || []))).sort(), [items])
   const active = genres.includes(genre) ? genre : 'All genres'
-  const list = filterTitles(items, active, hideWatched)
-  list.sort((a, b) =>
-    order === 'A–Z'
-      ? a.title.localeCompare(b.title)
-      : order === 'Release year'
-        ? (b.year || 0) - (a.year || 0)
-        : b.added - a.added,
-  )
+  // Changing the size of every cover at once can stall Tizen's renderer.
+  // Keep the two movie layouts ready and crossfade their existing layers.
+  const layouts = useMemo(() => {
+    const list = filterTitles(items, active, false)
+    list.sort((a, b) =>
+      order === 'A–Z'
+        ? a.title.localeCompare(b.title)
+        : order === 'Release year'
+          ? (b.year || 0) - (a.year || 0)
+          : b.added - a.added,
+    )
+    const gallery = (titles: Title[]) => (
+      <Gallery items={titles} client={client} select={select} open={open} />
+    )
+    const unseen = movies ? filterTitles(list, 'All genres', true) : list
+    return {
+      all: gallery(list),
+      unseen:
+        unseen.length === list.length ? null : unseen.length ? gallery(unseen) : <p>No unwatched movies</p>,
+    }
+  }, [items, active, order, movies, client, select, open])
+  // Prioritize painting the selected sort/genre. The other layout can
+  // catch up after the transition, or immediately if the viewer toggles.
+  const [standby, prepare] = useState(layouts)
+  useEffect(() => {
+    if (!movies || layouts === standby) return
+    const id = setTimeout(() => prepare(layouts), 450)
+    return () => clearTimeout(id)
+  }, [layouts, standby, movies])
+  const hiding = hideWatched && !!layouts.unseen
+  useLayoutEffect(() => client.artwork.schedule(), [client, hiding])
+  if (!items.length) return <p>No titles here yet.</p>
   return (
     <>
-      <div className="tools">
-        <Dropdown
-          label="Sort by"
-          value={order}
-          options={['Recently added', 'A–Z', 'Release year']}
-          icon={<ArrowDownAZ />}
-          openOnArrow={false}
-          onChange={sort}
-        />
+      <div className="tools browse-tools">
         {genres.length > 0 && (
           <Dropdown
             label="Genre"
@@ -176,54 +245,121 @@ export function Browse({ items, client, select, restore, movies }: GridProps & {
             onChange={filter}
           />
         )}
+        <Dropdown
+          label="Sort by"
+          value={order}
+          options={['Recently added', 'A–Z', 'Release year']}
+          openOnArrow={false}
+          onChange={sort}
+        />
         {movies && <HideWatched checked={hideWatched} onChange={setHideWatched} />}
       </div>
-      {!list.length && <p>No unwatched movies</p>}
-      <Gallery items={list} client={client} select={select} restore={restore} />
+      <div className="result-sets" ref={results}>
+        <div inert={hiding} aria-hidden={hiding}>
+          {hiding ? standby.all : layouts.all}
+        </div>
+        {layouts.unseen && (
+          <div inert={!hiding} aria-hidden={!hiding}>
+            {hiding ? layouts.unseen : standby.unseen}
+          </div>
+        )}
+      </div>
     </>
   )
 }
 
-export function Episodes({
+// The TV renders on a fixed 1920px canvas. Reserve the complete scroll
+// height, but only lay out the rows around the viewport and remote focus.
+const rowHeight = 382
+function episodeRows(show: Series) {
+  const groups = new Map<number | null, Media[]>()
+  for (const m of show.episodes) {
+    const group = groups.get(m.season)
+    if (group) group.push(m)
+    else groups.set(m.season, [m])
+  }
+  let top = 0
+  const rows = []
+  for (const [season, episodes] of groups) {
+    const title = season == null ? 'Episodes' : season ? 'Season ' + season : 'Specials'
+    rows.push({ top, title, episodes, watched: episodes.filter((m) => m.watched).length })
+    top += 88
+    for (let i = 0; i < episodes.length; i += 4) {
+      rows.push({ top, episodes: episodes.slice(i, i + 4) })
+      top += rowHeight
+    }
+    top += 28
+  }
+  return { rows, height: top }
+}
+
+export const Episodes = memo(function Episodes({
   show,
   client,
   select,
   back,
+  open,
 }: {
   show: Series
   client: TVClient
   select: (m: Media) => void
   back: () => void
+  open: OpenPopup
 }) {
-  const seasons = Array.from(new Set(show.episodes.map((m) => m.season)))
+  const { rows, height } = useMemo(() => episodeRows(show), [show])
+  const [offset, setOffset] = useState(0)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pane = ref.current!.closest('.episode-surface')!
+    const onScroll = () => setOffset(Math.floor(pane.scrollTop / rowHeight) * rowHeight)
+    pane.addEventListener('scroll', onScroll)
+    return () => pane.removeEventListener('scroll', onScroll)
+  }, [])
   return (
     <>
       <button className="back" onClick={back}>
         <ArrowLeft /> Series
       </button>
       <h1>{show.title}</h1>
-      {seasons.map((season) => {
-        const list = show.episodes.filter((m) => m.season === season)
-        return (
-          <section key={season}>
-            <h2>
-              {season == null ? 'Episodes' : season ? 'Season ' + season : 'Specials'}
-              <small>
-                {list.filter((m) => m.watched).length} of {list.length} watched
-              </small>
-            </h2>
-            <div className="tiles episodes">
-              {list.map((m) => (
-                <button key={m.id} data-id={m.id} onClick={() => select(m)}>
+      <div className="episode-rows" ref={ref} style={{ height }}>
+        {rows.map((row) => {
+          const { top, episodes } = row
+          if (top < offset - rowHeight * 3 || top > offset + innerHeight + rowHeight * 2) return null
+          if (row.title)
+            return (
+              <h2 key={row.title} style={{ top }}>
+                {row.title}
+                <small>
+                  {row.watched} of {episodes.length} watched
+                </small>
+                <button
+                  className="more-actions"
+                  aria-label={row.title + ' actions'}
+                  aria-haspopup="menu"
+                  onClick={actions(open, { title: row.title, episodes })}
+                >
+                  <Ellipsis />
+                </button>
+              </h2>
+            )
+          return (
+            <div key={episodes[0].id} className="tiles episodes" style={{ top }}>
+              {episodes.map((m) => (
+                <button
+                  key={m.id}
+                  data-id={m.id}
+                  data-watch=""
+                  onContextMenu={actions(open, m)}
+                  onClick={() => select(m)}
+                >
                   <div className="still" data-watched={m.watched}>
-                    <Photo client={client} item={m} />
-                    {m.watched ? (
-                      <span className="check">
-                        <Check />
+                    <Photo client={client} item={m} size="small" eager />
+                    {m.watched && (
+                      <span className="check" role="img" aria-label="Watched">
+                        <Check strokeWidth={3} />
                       </span>
-                    ) : (
-                      <WatchProgress media={m} />
                     )}
+                    <WatchProgress media={m} />
                   </div>
                   <strong>
                     {m.episode_title && m.episode != null ? m.episode + '. ' : ''}
@@ -233,28 +369,45 @@ export function Episodes({
                 </button>
               ))}
             </div>
-          </section>
-        )
-      })}
+          )
+        })}
+      </div>
     </>
   )
+})
+
+function Tracks({ label, values, open }: { label: string; values: string[]; open: OpenPopup }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        <span>{values.length ? values.slice(0, 2).join(', ') : 'None'}</span>
+        {values.length > 2 && (
+          <button aria-haspopup="dialog" onClick={(e) => open({ label, values, anchor: e.currentTarget })}>
+            and {values.length - 2} more…
+          </button>
+        )}
+      </dd>
+    </div>
+  )
 }
+
 export function Details({
   media: m,
   client,
   play,
   back,
-  dismiss,
+  open,
 }: {
   media: Media
   client: TVClient
   play: (start: number) => void
   back: () => void
-  dismiss: () => void
+  open: OpenPopup
 }) {
   return (
     <article className="details">
-      <Photo client={client} item={m} />
+      <Photo client={client} item={m} eager />
       <button className="back" onClick={back}>
         <ArrowLeft /> Back
       </button>
@@ -274,15 +427,35 @@ export function Details({
               Restart
             </button>
           )}
-          {m.position > 0 && !m.dismissed && (
-            <button onClick={dismiss}>
-              <CircleMinus />
-              Remove from Continue watching
-            </button>
-          )}
+          <button
+            className="more-actions"
+            aria-label={m.title + ' actions'}
+            aria-haspopup="menu"
+            onClick={actions(open, m, m.position > 0 && !m.dismissed)}
+          >
+            <Ellipsis />
+          </button>
         </div>
         {m.position > 0 && <small>{duration(m.duration - m.position)} left</small>}
       </div>
+      <footer>
+        <dl>
+          <div>
+            <dt>Video</dt>
+            <dd>
+              {m.width} × {m.height} · {codecLabel(m.video)} · {containerLabel(m.container)}
+            </dd>
+          </div>
+          <div>
+            <dt>Bitrate</dt>
+            <dd>{(m.bitrate / 1e6).toFixed(1)} Mbps</dd>
+          </div>
+        </dl>
+        <dl>
+          <Tracks open={open} label="Audio" values={m.audio.map(audioLabel)} />
+          <Tracks open={open} label="Subtitles" values={m.subtitles.map(subtitleLabel)} />
+        </dl>
+      </footer>
     </article>
   )
 }

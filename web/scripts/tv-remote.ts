@@ -163,6 +163,7 @@ if (mode === 'screenshot') {
       ArrowLeft: 37,
       ArrowRight: 39,
       Enter: 13,
+      ContextMenu: 93,
       Escape: 10009,
       MediaPlayPause: 10252,
     }),

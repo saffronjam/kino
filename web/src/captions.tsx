@@ -1,3 +1,4 @@
+import { ArtworkImage } from './artwork'
 import { useState, type CSSProperties } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import type { Preferences } from './settings'
@@ -97,7 +98,7 @@ export function CaptionPreview({ prefs, cover }: { prefs: Preferences; cover?: s
       </div>
       <div className="preview-still">
         <div className="preview-backdrop" data-bright={bright}>
-          {cover && <img key={cover} alt="" src={cover} onError={(e) => (e.currentTarget.hidden = true)} />}
+          {cover && <ArtworkImage imageKey={cover} size={768} />}
         </div>
         <CaptionsLayer
           prefs={prefs}

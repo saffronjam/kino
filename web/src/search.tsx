@@ -1,3 +1,5 @@
+import type { LibraryEntry } from './library-history'
+import { ArtworkImage } from './artwork'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { episode, type Media } from './api'
@@ -6,10 +8,12 @@ import { useModalDialog } from './dialog'
 import { useWatchMenu, type ChangeProgress } from './watch-menu'
 
 export function LibrarySearch({
+  view,
   items,
   close,
   change,
 }: {
+  view: LibraryEntry
   items: Media[]
   close: () => void
   change: ChangeProgress
@@ -17,8 +21,12 @@ export function LibrarySearch({
   const { bind, menu } = useWatchMenu(change)
   const popup = useModalDialog()
   const list = useRef<HTMLDivElement>(null)
-  const [query, search] = useState('')
-  const [selected, select] = useState<string>()
+  const [query, search] = useState(view.search?.query ?? '')
+  const [selected, select] = useState(view.search?.selected)
+  const restored = useRef(view.search)
+  const remember = (id: string) => {
+    view.search = { query, selected: id, offset: list.current?.scrollTop ?? 0 }
+  }
   const term = query.trim().toLowerCase()
   const results = useMemo((): Title[] => {
     if (!term) return []
@@ -30,6 +38,11 @@ export function LibrarySearch({
   const active = results[index]
   const activeId = active && 'result-' + active.id
   useLayoutEffect(() => {
+    if (restored.current && list.current) {
+      list.current.scrollTop = restored.current.offset
+      restored.current = undefined
+      return
+    }
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
     else list.current?.scrollTo(0, 0)
   }, [activeId, term])
@@ -65,8 +78,8 @@ export function LibrarySearch({
               bind(active).onKeyDown?.(e)
             } else if (e.key === 'Enter') {
               e.preventDefault()
+              remember((active ?? results[0]).id)
               location.hash = titleLink(active ?? results[0])
-              close()
             } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault()
               const next =
@@ -92,10 +105,10 @@ export function LibrarySearch({
             role="option"
             aria-selected={active === m}
             tabIndex={-1}
-            onClick={close}
+            onClick={() => remember(m.id)}
             href={titleLink(m)}
           >
-            {cover(m) && <img alt="" src={cover(m)} />}
+            <ArtworkImage imageKey={cover(m)} size={480} />
             {m.title}{' '}
             {'episodes' in m ? '· Series' : [episode(m), m.episode_title].filter(Boolean).join(' · ')}
           </a>

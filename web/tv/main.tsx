@@ -1,3 +1,6 @@
+import { ActionPopup, popupKey, type Popup } from './actions'
+import { watchGestures } from './platforms/platform'
+import type { ChangeProgress } from '../src/watch-menu'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -20,12 +23,21 @@ import './tv.css'
 
 declare const KINO_ORIGIN: string
 declare const KINO_SAMSUNG: boolean
+// Start the bundled variable font alongside authentication. Laying out every
+// tab using Tizen's fallback font first causes a second layout and paint.
+const fontReady = document.fonts.load('550 26px DM').catch(() => undefined)
 const platform = KINO_SAMSUNG ? samsung(window as unknown as SamsungWindow) : browser
 const sections = ['Home', 'Movies', 'Series'] as const
 const utilities = ['Search', 'Account'] as const
 const nav = [...sections, ...utilities] as const
 type Section = (typeof nav)[number]
-type Entry = { page: Section | 'Details' | 'Episodes' | 'Confirm'; id?: string; focus?: string }
+type Entry = {
+  page: Section | 'Details' | 'Episodes' | 'Confirm'
+  id?: string
+  focus?: string
+  offset?: number
+  index?: number
+}
 function App() {
   const [connected, setConnected] = useState<boolean>()
   const [client] = useState(() => new TVClient(KINO_ORIGIN, platform.storage, () => setConnected(false)))
@@ -34,8 +46,20 @@ function App() {
   return <Library client={client} />
 }
 
+// Making a grid inert drops focus. Keep its painted selection until focus
+// returns so revealing it doesn't animate every visible thumbnail again.
+function retainSelection(active: HTMLElement) {
+  if (!active.matches('.tile, .episodes button')) return
+  const group = active.closest('.episode-rows, .shelves') ?? active.closest('.tiles')
+  group?.setAttribute('data-retained', '')
+  active.setAttribute('data-retained', '')
+}
+
 function Library({ client }: { client: TVClient }) {
   const [history, setHistory] = useState<Entry[]>([{ page: 'Home' }])
+  const [lastSeries, keepSeries] = useState<string>()
+  const [popup, open] = useState<Popup>()
+  const lastTile = useRef<{ node: HTMLElement; next: Element | null; previous: Element | null } | null>(null)
   const [query, search] = useState('')
   const [data, load] = useState<{ profile: Profile; items: Media[]; sourceKinds: Catalog['sourceKinds'] }>()
   const [error, fail] = useState('')
@@ -53,14 +77,34 @@ function Library({ client }: { client: TVClient }) {
   const selected = current.id
     ? items?.find((m) => m.id === current.id) || catalog.find((m) => m.id === current.id)
     : undefined
-  const playing = start !== undefined
+  const playing = start !== undefined && !!selected && !('episodes' in selected)
+  const episodes = history.some((entry) => entry.page === 'Episodes')
+  const show = lastSeries && catalog.find((m) => m.id === lastSeries)
+  const nested = history.length > 1
+  const root = useRef<HTMLDivElement>(null)
+  const fingerprint = useRef<string>('')
+  useEffect(watchGestures, [])
+  useEffect(() => {
+    const online = () => client.artwork.reconnect()
+    window.addEventListener('online', online)
+    return () => window.removeEventListener('online', online)
+  }, [client])
   const refresh = useCallback(async () => {
     const n = ++generation.current
     try {
-      const [profile, library] = await Promise.all([client.profile(), client.api<Catalog>('library')])
+      const [profile, library] = await Promise.all([
+        client.profile(),
+        client.api<Catalog>('library'),
+        fontReady,
+      ])
       if (profile.version !== 1) throw Error('Update Kino TV to connect to this server.')
       if (generation.current === n) {
-        load({ profile, items: library.items, sourceKinds: library.sourceKinds })
+        const next = JSON.stringify([profile, library.items, library.sourceKinds])
+        client.artwork.resumeFailed()
+        if (next !== fingerprint.current) {
+          fingerprint.current = next
+          load({ profile, items: library.items, sourceKinds: library.sourceKinds })
+        }
         fail('')
       }
     } catch (e) {
@@ -74,45 +118,57 @@ function Library({ client }: { client: TVClient }) {
       if (!document.hidden) void refresh()
     }, 30000)
     const unsubscribe = platform.lifecycle((active) => {
-      if (active) void refresh()
+      if (active) {
+        client.artwork.reconnect()
+        void refresh()
+      }
     })
     return () => {
       invalidate()
       clearInterval(timer)
       unsubscribe()
     }
-  }, [playing, refresh, invalidate])
+  }, [playing, refresh, invalidate, client])
   const push = useCallback((entry: Entry) => {
-    const focus = (document.activeElement as HTMLElement)?.dataset.id
-    setHistory((stack) => [...stack.slice(0, -1), { ...stack[stack.length - 1], focus }, entry])
+    const active = document.activeElement as HTMLElement
+    const pane = active.closest<HTMLElement>('.view')
+    const index = pane ? Array.from(pane.querySelectorAll('[data-id]:not([inert] *)')).indexOf(active) : -1
+    const saved = { focus: active.dataset.id, offset: pane?.scrollTop, index }
+    retainSelection(active)
+    setHistory((stack) => [...stack.slice(0, -1), { ...stack[stack.length - 1], ...saved }, entry])
   }, [])
   const select = useCallback(
     (m: Title) => {
+      if ('episodes' in m) keepSeries(m.id)
       push({ page: 'episodes' in m ? 'Episodes' : 'Details', id: m.id })
     },
     [push],
   )
-  function back() {
-    if (history.length > 1) setHistory(history.slice(0, -1))
-    else if (section !== 'Home') setHistory([{ page: 'Home' }])
-    else platform.exit()
-  }
-  async function dismiss(media: string) {
+  const back = useCallback(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.closest('.episode-surface.view')) retainSelection(active)
+    if (!nested && section === 'Home') platform.leave()
+    else setHistory((stack) => (stack.length > 1 ? stack.slice(0, -1) : [{ page: 'Home' }]))
+  }, [nested, section])
+  const change: ChangeProgress = async (media, action) => {
+    const dismiss = action === 'dismiss'
+    const watched = action === 'watched'
     try {
-      await client.api('library/dismiss', { media })
+      if (dismiss) await client.api('library/dismiss', { media: media[0] })
+      else await client.api('library/watched', { media, watched })
       invalidate()
-      // Details replaces Home on TV. Restore the old layout before removing
-      // the tile so its neighbours can animate from their original positions.
-      if (section === 'Home' && history.length === 2) {
+      fingerprint.current = ''
+      if (dismiss && section === 'Home' && history.length === 2) {
         flushSync(() => setHistory((stack) => (stack[1] === current ? [stack[0]] : stack)))
-      } else if (document.activeElement?.matches('.details .tools button:last-child')) {
-        document.querySelector<HTMLElement>('[data-start]')?.focus()
       }
+      const ids = new Set(media)
       load(
         (previous) =>
           previous && {
             ...previous,
-            items: previous.items.map((item) => (item.id === media ? { ...item, dismissed: true } : item)),
+            items: previous.items.map((item) =>
+              !ids.has(item.id) ? item : dismiss ? { ...item, dismissed: true } : { ...item, watched },
+            ),
           },
       )
     } catch (e) {
@@ -120,31 +176,75 @@ function Library({ client }: { client: TVClient }) {
     }
   }
   const ready = !!data
-  useLayoutEffect(() => {
-    if (playing) return
-    if (history.length === 1 && !current.focus && ready) {
-      document.querySelector('.tab-stack .view')?.scrollTo(0, 0)
-      window.scrollTo(0, 0)
-      document.querySelector<HTMLElement>('nav [aria-current]')?.focus({ preventScroll: true })
-      return
+  // Decode the other tabs' first screens one image at a time after the
+  // foreground has settled. Opening details or starting playback stops this.
+  useEffect(() => {
+    const stack = root.current?.querySelector<HTMLElement>('.tab-stack')
+    if (!stack || !ready || nested || playing || section === 'Account') return
+    let timer: ReturnType<typeof setTimeout>
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        stack.dataset.warm = ''
+        client.artwork.schedule()
+      }, 450)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      delete stack.dataset.warm
+      client.artwork.schedule()
     }
-    const target =
-      current.focus &&
-      Array.from(document.querySelectorAll<HTMLElement>('.view [data-id]')).find(
-        (el) => el.dataset.id === current.focus,
-      )
+  }, [ready, nested, playing, client, section])
+  useLayoutEffect(() => {
+    client.artwork.schedule()
+    if (playing || !ready) return
+    const pane = root.current?.querySelector<HTMLElement>('.view')
+    if (!pane) return
+    const tiles = pane.querySelectorAll<HTMLElement>('[data-id]:not([inert] *)')
+    const target = current.focus
+      ? Array.from(tiles).find((el) => el.dataset.id === current.focus)
+      : pane.querySelector<HTMLElement>('button[data-retained]')
+    const fallback =
+      current.index !== undefined && current.index >= 0 && tiles[Math.min(current.index, tiles.length - 1)]
     const node =
       target ||
-      document.querySelector<HTMLElement>('[data-start],.episodes button') ||
-      document.querySelector<HTMLElement>('[aria-current="page"]') ||
-      document.querySelector<HTMLElement>(focusable)
-    window.scrollTo(0, 0)
+      fallback ||
+      pane.querySelector<HTMLElement>('[data-start],.episodes button') ||
+      (!nested ? root.current?.querySelector<HTMLElement>('nav [aria-current="page"]') : null) ||
+      pane.querySelector<HTMLElement>(focusable)
+    if (current.offset !== undefined) pane.scrollTop = current.offset
+    else if (!nested) pane.scrollTop = 0
     node?.focus({ preventScroll: true })
-    node?.scrollIntoView({ block: 'nearest' })
-  }, [current, history.length, playing, ready])
+    pane.querySelectorAll('[data-retained]').forEach((el) => el.removeAttribute('data-retained'))
+    if (fallback && !target) node?.scrollIntoView({ block: 'nearest' })
+  }, [current, nested, playing, ready, client])
+  useLayoutEffect(() => {
+    // A watch action or background refresh can remove the focused card.
+    const previous = lastTile.current
+    if (
+      !previous ||
+      (previous.node.isConnected && !previous.node.closest('[inert]')) ||
+      playing ||
+      popup ||
+      document.activeElement !== document.body
+    )
+      return
+    const pane = root.current?.querySelector('.view')
+    const neighbor = [previous.next, previous.previous].find(
+      (el) => el && pane?.contains(el) && !el.closest('[inert]'),
+    )
+    const next =
+      (neighbor instanceof HTMLButtonElement
+        ? neighbor
+        : neighbor?.querySelector<HTMLElement>('[data-id]')) ||
+      pane?.querySelector<HTMLElement>('[data-id]:not([inert] *),[data-start],.hide-watched') ||
+      root.current?.querySelector<HTMLElement>('nav [aria-current]')
+    next?.focus({ preventScroll: true })
+  }, [items, playing, popup])
   useEffect(() => {
     if (playing) return
     return platform.subscribe((key) => {
+      if (popup) return popupKey(key, () => open(undefined))
       if (current.page === 'Account' && handlePicker(key)) return
       // The listbox handles standard keys. Samsung's Return key arrives as
       // platform Back, and must dismiss only the open menu.
@@ -160,8 +260,9 @@ function Library({ client }: { client: TVClient }) {
         if (page) setHistory([{ page }])
       } else if (header && (key === 'down' || key === 'select')) {
         const target =
-          document.querySelector<HTMLElement>('.view input,.view .tile,.view [data-pref="quality"]') ??
-          document.querySelector<HTMLElement>('.view .hide-watched')
+          document.querySelector<HTMLElement>(
+            '.view input,.view .tile:not([inert] *),.view [data-pref="quality"]',
+          ) ?? document.querySelector<HTMLElement>('.view .hide-watched')
         target?.focus()
       } else if (key === 'back') back()
       else if (key === 'play' || key === 'toggle') {
@@ -173,12 +274,12 @@ function Library({ client }: { client: TVClient }) {
         } else if (selected && !('episodes' in selected)) play(selected.position)
       } else {
         if (header) return
-        const pane = document.querySelector<HTMLElement>('.tab-stack .view')
+        const pane = root.current?.querySelector<HTMLElement>('.view')
         const before = document.activeElement
-        move(key, pane || document.body)
+        if (pane) move(key, pane)
         if (
           key === 'up' &&
-          (document.activeElement?.closest('nav') || (pane && document.activeElement === before))
+          (document.activeElement?.closest('nav') || (!nested && pane && document.activeElement === before))
         ) {
           pane?.scrollTo(0, 0)
           document.querySelector<HTMLElement>('nav [aria-current]')?.focus()
@@ -188,9 +289,8 @@ function Library({ client }: { client: TVClient }) {
   })
   // Keep the library grids mounted, including Search. A query change only
   // needs to reconcile the search results, not the other tabs.
-  const restore = current.focus === 'query' ? undefined : current.focus
   const pages = useMemo(() => {
-    const common = { client, select, restore }
+    const common = { client, select, open }
     const watching = continueWatching(items || [])
     const movies = catalog.filter((m) => !('episodes' in m))
     const series = catalog.filter((m) => 'episodes' in m)
@@ -216,7 +316,7 @@ function Library({ client }: { client: TVClient }) {
           <Browse {...common} items={series} />
         ),
     }
-  }, [items, catalog, client, select, restore, sourceKinds])
+  }, [items, catalog, client, select, open, sourceKinds])
   const searchPage = useMemo(() => {
     const term = query.trim().toLowerCase()
     const results = term ? catalog.filter((m) => m.title.toLowerCase().includes(term)) : catalog
@@ -230,11 +330,35 @@ function Library({ client }: { client: TVClient }) {
           value={query}
           onChange={(e) => search(e.target.value)}
         />
-        <Gallery client={client} select={select} restore={restore} items={results} />
+        <Gallery client={client} select={select} open={open} grid items={results} />
         {!results.length && <p>No titles found</p>}
       </>
     )
-  }, [query, catalog, client, select, restore])
+  }, [query, catalog, client, select, open])
+  const accountPage = useMemo(() => {
+    if (!data) return null
+    const { profile } = data
+    return (
+      <Account
+        profile={profile}
+        host={new URL(client.origin).host}
+        prefs={{ ...defaultPreferences, ...profile.prefs }}
+        disconnect={() => push({ page: 'Confirm' })}
+        save={async (next) => {
+          await client.savePreferences(profile, next)
+          invalidate()
+          fingerprint.current = ''
+          load(
+            (previous) =>
+              previous && {
+                ...previous,
+                profile: { ...previous.profile, prefs: next, localPreferences: !profile.canSavePreferences },
+              },
+          )
+        }}
+      />
+    )
+  }, [client, data, push, invalidate])
   if (!data)
     return (
       <main className="center">
@@ -254,124 +378,135 @@ function Library({ client }: { client: TVClient }) {
     )
   const { profile } = data
   const prefs = { ...defaultPreferences, ...profile.prefs }
-  if (playing && selected && !('episodes' in selected))
-    return (
-      <Player
-        platform={platform}
-        client={client}
-        media={selected}
-        start={start}
-        prefs={prefs}
-        back={() => play(undefined)}
-      />
-    )
-  const panels = {
-    ...pages,
-    Search: searchPage,
-    Account: current.page === 'Account' && (
-      <Account
-        profile={profile}
-        host={new URL(client.origin).host}
-        prefs={prefs}
-        disconnect={() => push({ page: 'Confirm' })}
-        save={async (next) => {
-          await client.savePreferences(profile, next)
-          invalidate()
-          load(
-            (previous) =>
-              previous && {
-                ...previous,
-                profile: {
-                  ...previous.profile,
-                  prefs: next,
-                  localPreferences: !profile.canSavePreferences,
-                },
-              },
-          )
-        }}
-      />
-    ),
-  }
+  const panels = { ...pages, Search: searchPage, Account: accountPage }
   return (
-    <main className={current.page === 'Details' && selected ? 'library hero' : 'library'}>
-      {history.length === 1 && (
-        <header>
-          <Brand />
-          <nav aria-label="Library">
-            <div className="library-tabs" data-current={section}>
-              {sections.map((page) => (
+    <>
+      {playing && (
+        <Player
+          platform={platform}
+          client={client}
+          media={selected}
+          start={start}
+          prefs={prefs}
+          back={() => play(undefined)}
+        />
+      )}
+      <div
+        ref={root}
+        className="tv-browser"
+        onFocusCapture={(e) => {
+          const target = e.target as HTMLElement
+          if (target.dataset.id) {
+            const slot = target.closest('.resume-slot') || target
+            lastTile.current = {
+              node: target,
+              next: slot.nextElementSibling,
+              previous: slot.previousElementSibling,
+            }
+          }
+        }}
+        inert={playing}
+        aria-hidden={playing}
+      >
+        <main className="library" inert={nested} aria-hidden={nested}>
+          <header>
+            <Brand />
+            <nav aria-label="Library">
+              <div className="library-tabs" data-current={section}>
+                {sections.map((page) => (
+                  <button
+                    key={page}
+                    aria-current={page === section ? 'page' : undefined}
+                    onClick={() => setHistory([{ page }])}
+                  >
+                    {page}
+                  </button>
+                ))}
+              </div>
+              {utilities.map((page) => (
                 <button
                   key={page}
+                  aria-label={page}
                   aria-current={page === section ? 'page' : undefined}
-                  onClick={() => setHistory([{ page }])}
+                  onClick={() => setHistory([{ page, focus: page === 'Search' ? 'query' : undefined }])}
                 >
-                  {page}
+                  {page === 'Account' ? <UserRound /> : <Search />}
                 </button>
               ))}
-            </div>
-            {utilities.map((page) => (
-              <button
+            </nav>
+          </header>
+          <div className="tab-stack">
+            {nav.map((page) => (
+              <div
                 key={page}
-                aria-label={page}
-                aria-current={page === section ? 'page' : undefined}
-                onClick={() => setHistory([{ page, focus: page === 'Search' ? 'query' : undefined }])}
+                className={page === section ? (nested ? 'underlay' : 'view') : undefined}
+                inert={page !== section}
+                aria-hidden={page !== section}
               >
-                {page === 'Account' ? <UserRound /> : <Search />}
-              </button>
-            ))}
-          </nav>
-        </header>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {history.length === 1 ? (
-        <div className="tab-stack">
-          {nav.map((page) => (
-            <div
-              key={page}
-              className={page === current.page ? 'view' : undefined}
-              inert={page !== current.page}
-              aria-hidden={page !== current.page}
-            >
-              {panels[page]}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div key={current.page} className="view nested">
-          {current.page === 'Confirm' ? (
-            <div className="center">
-              <h2>Disconnect this TV?</h2>
-              <p>You’ll need to pair again to watch as {profile.name}.</p>
-              <div className="tools">
-                <button onClick={back}>
-                  <ArrowLeft />
-                  Cancel
-                </button>
-                <button onClick={() => client.logout().catch((e) => fail(message(e)))}>
-                  <LogOut />
-                  Disconnect
-                </button>
+                {panels[page]}
               </div>
-            </div>
-          ) : !selected ? (
-            <button onClick={back}>
-              <ArrowLeft />
-              This title is unavailable
-            </button>
-          ) : 'episodes' in selected ? (
-            <Episodes client={client} select={select} back={back} show={selected} />
-          ) : (
-            <Details
-              client={client}
-              back={back}
-              play={play}
-              media={selected}
-              dismiss={() => dismiss(selected.id)}
-            />
-          )}
-        </div>
-      )}
-    </main>
+            ))}
+          </div>
+        </main>
+        {/* Reuse the last virtualized grid. Recreating the image elements
+            forces Tizen to decode the same cached blobs on every visit. */}
+        {show && 'episodes' in show && (
+          <div
+            key={show.id}
+            data-cached={!episodes || undefined}
+            className={'episode-surface nested' + (current.page === 'Episodes' ? ' view' : '')}
+            inert={current.page !== 'Episodes'}
+            aria-hidden={current.page !== 'Episodes'}
+          >
+            <Episodes client={client} select={select} back={back} open={open} show={show} />
+          </div>
+        )}
+        {nested && !(current.page === 'Episodes' && show) && (
+          <div className="view nested">
+            {current.page === 'Confirm' ? (
+              <div className="center">
+                <h2>Disconnect this TV?</h2>
+                <p>You’ll need to pair again to watch as {profile.name}.</p>
+                <div className="tools">
+                  <button onClick={back}>
+                    <ArrowLeft />
+                    Cancel
+                  </button>
+                  <button onClick={() => client.logout().catch((e) => fail(message(e)))}>
+                    <LogOut />
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+            ) : !selected || 'episodes' in selected ? (
+              <button onClick={back}>
+                <ArrowLeft />
+                This title is unavailable
+              </button>
+            ) : (
+              <Details client={client} back={back} play={play} media={selected} open={open} />
+            )}
+          </div>
+        )}
+        {error && (
+          <p className="tv-alert" role="alert">
+            {error}
+          </p>
+        )}
+        {popup && (
+          <ActionPopup
+            popup={popup}
+            close={() => open(undefined)}
+            change={change}
+            play={(m) => {
+              flushSync(() => open(undefined))
+              if (current.page !== 'Details') select(m)
+              play(m.position)
+            }}
+          />
+        )}
+      </div>
+    </>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)

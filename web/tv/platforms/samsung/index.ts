@@ -9,7 +9,7 @@ export type SamsungWindow = {
   }
   tizen: {
     tvinputdevice: { registerKey(name: string): void }
-    application: { getCurrentApplication(): { exit(): void } }
+    application: { getCurrentApplication(): { hide(): void } }
   }
 }
 const codes: Record<number, Key> = {
@@ -54,7 +54,7 @@ export function samsung(win: SamsungWindow): Platform {
     storage: localStorage,
     subscribe: (fn) => keyboard(fn, codes),
     lifecycle,
-    exit: () => tizen.application.getCurrentApplication().exit(),
+    leave: () => tizen.application.getCurrentApplication().hide(),
     async capabilities(m) {
       // AVPlay probes the actual file on open. Retry through the server on unsupported profiles.
       const direct =

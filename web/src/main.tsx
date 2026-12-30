@@ -1,3 +1,6 @@
+import { useLibraryHistory, type Filters } from './library-history'
+import { useResultsTransition } from '../shared/results'
+import { ArtworkImage } from './artwork'
 import { useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -32,7 +35,6 @@ import {
   type SourceKind,
   api,
   isSeriesItem,
-  art,
   duration,
   episode,
   passkey,
@@ -58,7 +60,8 @@ import { useWatchMenu, type ChangeProgress } from './watch-menu'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
 const Player = lazy(() => import('./player'))
-const Admin = lazy(() => import('./admin'))
+const loadAdmin = () => import('./admin')
+const Admin = lazy(loadAdmin)
 function signInMessage(e: unknown) {
   if (e instanceof Error) {
     if (e.name === 'NotAllowedError' || e.name === 'AbortError') return 'Sign-in cancelled or timed out'
@@ -319,6 +322,8 @@ function LoadingDetails() {
 }
 function Browse({
   page,
+  initialFilters,
+  saveFilters,
   items,
   busy,
   sourceKinds,
@@ -327,6 +332,8 @@ function Browse({
   change,
 }: {
   page: string
+  initialFilters?: Filters
+  saveFilters: (filters: Filters) => void
   items: Media[]
   busy: boolean
   sourceKinds?: Library['sourceKinds']
@@ -335,9 +342,16 @@ function Browse({
   change: ChangeProgress
 }) {
   const [adding, setAdding] = useState(false)
-  const [hideWatched, setHideWatched] = useState(false)
-  const [genre, filter] = useState('All genres'),
-    [order, sort] = useState('Recently added')
+  const [filters, setFilters] = useState(
+    initialFilters ?? { hideWatched: false, genre: 'All genres', order: 'Recently added' },
+  )
+  const { hideWatched, genre, order } = filters
+  const results = useResultsTransition(genre, order, hideWatched)
+  function update(patch: Partial<Filters>) {
+    const next = { ...filters, ...patch }
+    setFilters(next)
+    saveFilters(next)
+  }
   const series = page === 'series',
     home = page === 'home'
   const active = home ? continueWatching(items) : []
@@ -370,55 +384,59 @@ function Browse({
                 value={genre}
                 options={['All genres', ...genres]}
                 icon={<SlidersHorizontal size={16} />}
-                onChange={filter}
+                onChange={(genre) => update({ genre })}
               />
               <Dropdown
                 label="Sort by"
                 value={order}
                 options={['Recently added', 'Title', 'Release year']}
-                onChange={sort}
+                onChange={(order) => update({ order })}
               />
-              {!series && <HideWatched checked={hideWatched} onChange={setHideWatched} />}
+              {!series && (
+                <HideWatched checked={hideWatched} onChange={(hideWatched) => update({ hideWatched })} />
+              )}
             </div>
           )}
         </div>
       )}
-      {loading ? <LoadingMosaic home={home} /> : !home && <Mosaic items={sorted} change={change} />}
-      {!loading && !sorted.length && (
-        <div className="empty">
-          {missing ? (
-            <>
-              {series ? <Tv /> : <Film />}
-              <h2>No source exists</h2>
-              {admin && (
-                <button className="button primary" onClick={() => setAdding(true)}>
-                  <Plus size={18} /> Add folder
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <Clapperboard />
-              <h2>
-                {home
-                  ? 'Your library is empty'
-                  : hideWatched && all.length
-                    ? 'No unwatched movies'
-                    : 'No titles found'}
-              </h2>
-              {!all.length &&
-                admin &&
-                (sourceKinds?.length === 0 ? (
-                  <button className="button primary" onClick={() => (location.hash = 'admin/sources')}>
-                    <FolderOpen size={18} /> Set up library sources
+      <div ref={results}>
+        {loading ? <LoadingMosaic home={home} /> : !home && <Mosaic items={sorted} change={change} />}
+        {!loading && !sorted.length && (
+          <div className="empty">
+            {missing ? (
+              <>
+                {series ? <Tv /> : <Film />}
+                <h2>No source exists</h2>
+                {admin && (
+                  <button className="button primary" onClick={() => setAdding(true)}>
+                    <Plus size={18} /> Add folder
                   </button>
-                ) : (
-                  <a href="#admin/jobs">View library jobs</a>
-                ))}
-            </>
-          )}
-        </div>
-      )}
+                )}
+              </>
+            ) : (
+              <>
+                <Clapperboard />
+                <h2>
+                  {home
+                    ? 'Your library is empty'
+                    : hideWatched && all.length
+                      ? 'No unwatched movies'
+                      : 'No titles found'}
+                </h2>
+                {!all.length &&
+                  admin &&
+                  (sourceKinds?.length === 0 ? (
+                    <button className="button primary" onClick={() => (location.hash = 'admin/sources')}>
+                      <FolderOpen size={18} /> Set up library sources
+                    </button>
+                  ) : (
+                    <a href="#admin/jobs">View library jobs</a>
+                  ))}
+              </>
+            )}
+          </div>
+        )}
+      </div>
       {adding && admin && (
         <FolderPicker
           initialKind={kind}
@@ -439,7 +457,7 @@ function Details({ m, change }: { m: Media; change: ChangeProgress }) {
   return (
     <main className={isEpisode ? 'movie-view episode-view' : 'movie-view'}>
       <section className="hero">
-        <div className="backdrop">{m.art && <img src={art(m)} alt="" />}</div>
+        <div className="backdrop">{<ArtworkImage imageKey={m.cover} />}</div>
         <div className="feature">
           <h1>{isEpisode ? episodeName(m) : m.title}</h1>
           {isEpisode && (
@@ -509,14 +527,17 @@ function LoadingScreen() {
 function App() {
   const [acc, account] = useState<Account | null>(),
     [needsBootstrap, setup] = useState(false),
-    [route, navigate] = useState(location.hash.slice(1) || 'home'),
     [catalog, library] = useState<Library>(),
     [libraryError, libraryFailed] = useState(''),
     [attempt, retry] = useState(0),
     [error, fail] = useState('')
   const [panel, setPanel] = useState<'account' | 'preferences'>(),
-    [menu, open] = useState(false),
-    [searchOpen, showSearch] = useState(false)
+    [menu, open] = useState(false)
+  const { view, navigate, searchOpen, showSearch, saveFilters } = useLibraryHistory(acc?.user.id)
+  const route = view.route
+  useEffect(() => {
+    if (acc?.user.admin) void loadAdmin().catch(() => {})
+  }, [acc?.user.admin])
   const profile = useRef<HTMLDivElement>(null)
   const [destination, id, start] = route.split('/')
   const accountLink = destination === 'account' || destination === 'pair'
@@ -552,8 +573,6 @@ function App() {
       navigate(location.hash.slice(1) || 'home')
       open(false)
       setPanel(undefined)
-      showSearch(false)
-      window.scrollTo(0, 0)
     }
     const exit = () => {
       setPanel(undefined)
@@ -582,16 +601,20 @@ function App() {
       document.removeEventListener('keydown', keyDown, true)
       delete document.documentElement.dataset.pointerFocus
     }
-  }, [refresh])
+  }, [refresh, navigate])
+  const title = items.find((m) => m.id === id)
+  const outsideLibrary = (page === 'play' && !!title) || (page === 'admin' && !!acc?.user.admin)
   useEffect(() => {
-    if (!acc) return
+    if (!acc || outsideLibrary) return
     let valid = true
     let timer: number
     async function load() {
       try {
         const result = await api<Library>('library')
         if (!valid) return
-        library(result)
+        library((previous) =>
+          previous && JSON.stringify(previous) === JSON.stringify(result) ? previous : result,
+        )
         libraryFailed('')
         timer = window.setTimeout(load, result.busy ? 3000 : 30000)
       } catch (e) {
@@ -605,7 +628,7 @@ function App() {
       valid = false
       clearTimeout(timer)
     }
-  }, [acc, route, attempt])
+  }, [acc, outsideLibrary, route, attempt])
   const changeProgress: ChangeProgress = async (media, action) => {
     const dismiss = action === 'dismiss'
     const watched = action === 'watched'
@@ -634,7 +657,6 @@ function App() {
       fail(message(e))
     }
   }
-  const title = items.find((m) => m.id === id)
   const series =
     page === 'series' && id ? titles(items).find((m) => m.id === id && 'episodes' in m) : undefined
   if (acc === undefined) return <LoadingScreen />
@@ -656,11 +678,18 @@ function App() {
     return <Admin page={id || 'activity'} user={acc.user.id} serverVersion={acc.serverVersion} />
   if (page === 'play' && title)
     return (
-      <Player key={title.id} m={title} prefs={acc.prefs} restart={start === 'start'} admin={acc.user.admin} />
+      <Player
+        fromLibrary={view.fromLibrary}
+        key={title.id}
+        m={title}
+        prefs={acc.prefs}
+        restart={start === 'start'}
+        admin={acc.user.admin}
+      />
     )
   return (
     <div className="library-view">
-      <header className={page === 'title' && title?.art ? 'over-art' : 'solid'}>
+      <header className={page === 'title' && title?.cover ? 'over-art' : 'solid'}>
         <Brand />
         <nav className="library-tabs" data-current={page}>
           {[
@@ -751,7 +780,7 @@ function App() {
       ) : page === 'series' && id && !series && busy ? (
         <LoadingDetails />
       ) : series && 'episodes' in series ? (
-        <SeriesView key={series.id} series={series} change={changeProgress} />
+        <SeriesView seasonsState={view.seasons} key={series.id} series={series} change={changeProgress} />
       ) : (page === 'title' || page === 'play') && !title && busy ? (
         <LoadingDetails />
       ) : page === 'title' && title ? (
@@ -759,6 +788,8 @@ function App() {
       ) : (
         <Browse
           key={page}
+          initialFilters={view.filters}
+          saveFilters={saveFilters}
           page={['movies', 'series'].includes(page) ? page : 'home'}
           items={items}
           busy={busy}
@@ -777,7 +808,17 @@ function App() {
           change={changeProgress}
         />
       )}
-      {searchOpen && <LibrarySearch change={changeProgress} items={items} close={() => showSearch(false)} />}
+      {searchOpen && (
+        <LibrarySearch
+          change={changeProgress}
+          items={items}
+          view={view}
+          close={() => {
+            view.search = undefined
+            showSearch(false)
+          }}
+        />
+      )}
       {(panel === 'account' || accountLink) && (
         <AccountDialog
           key={route}
@@ -789,7 +830,7 @@ function App() {
       )}
       {panel === 'preferences' && (
         <PreferenceDialog
-          cover={items.find((m) => m.art) ? art(items.find((m) => m.art)!) : undefined}
+          cover={items.find((m) => m.cover)?.cover ?? undefined}
           value={acc.prefs}
           close={closePanel}
           save={(prefs) =>

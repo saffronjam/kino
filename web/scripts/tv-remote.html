@@ -444,6 +444,41 @@
         input('/key', key)
       }
       for (const [key, button] of buttons) button.onclick = () => press(key)
+      const enter = buttons.get('Enter')
+      let holding
+      function cancelHold() {
+        clearTimeout(holding)
+        holding = undefined
+        enter.removeAttribute('data-lit')
+      }
+      function hold() {
+        if (!connected || holding !== undefined) return
+        enter.setAttribute('data-lit', '')
+        holding = setTimeout(() => {
+          holding = undefined
+          input('/key', 'ContextMenu')
+        }, 500)
+      }
+      function release() {
+        const short = holding !== undefined
+        cancelHold()
+        if (short) press('Enter')
+      }
+      enter.onpointerdown = (e) => {
+        if (e.button !== 0) return
+        enter.setPointerCapture(e.pointerId)
+        hold()
+      }
+      enter.onpointerup = release
+      enter.onpointercancel = cancelHold
+      enter.oncontextmenu = (e) => e.preventDefault()
+      enter.onclick = (e) => {
+        if (!e.detail) press('Enter')
+      }
+      window.onblur = cancelHold
+      window.onkeyup = (e) => {
+        if (e.key === 'Enter' && (holding !== undefined || enter.hasAttribute('data-lit'))) release()
+      }
       window.onkeydown = (e) => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
         if (
@@ -455,7 +490,8 @@
         const key = e.key === ' ' ? 'MediaPlayPause' : e.key
         if (!buttons.has(key)) return
         e.preventDefault()
-        if (!e.repeat || key.startsWith('Arrow')) press(key)
+        if (key === 'Enter' && !e.repeat) hold()
+        else if (!e.repeat || key.startsWith('Arrow')) press(key)
       }
     </script>
   </body>

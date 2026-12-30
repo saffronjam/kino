@@ -80,7 +80,7 @@ export const browser: Platform = {
   storage: localStorage,
   subscribe: keyboard,
   lifecycle,
-  exit: () => window.close(),
+  leave: () => window.close(),
   capabilities: (m) => capabilities(m, document.createElement('video')),
   players: () => [htmlPlayer],
 }

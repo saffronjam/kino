@@ -213,7 +213,9 @@ pub async fn action(
                     .map_err(|_| Error::Bad("Could not load TMDB matches"))?;
                 return Ok(Json(json!(results)));
             }
+            let _writing = a.library.artwork_writes.read().await;
             m.identified = true;
+            m.backdrop = None;
             m.tmdb = v["tmdb"].as_u64();
             m.issue.clear();
             if m.tmdb.is_some() {
@@ -222,9 +224,10 @@ pub async fn action(
                     "TMDB is not configured",
                 )?;
                 providers::tmdb::Resolver::default()
-                    .metadata(&a, &mut m, &a.dir.join("assets").join(key))
+                    .metadata(&a, &mut m)
                     .await
                     .map_err(|_| Error::Bad("Could not load this title from TMDB"))?;
+                library::artwork::prepare(&a, &m, &mut Default::default(), None).await?;
             }
             let saved = sqlx::query("UPDATE media SET info=? WHERE id=? AND info=?")
                 .bind(serde_json::to_string(&m)?)

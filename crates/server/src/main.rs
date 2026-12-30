@@ -148,6 +148,7 @@ fn viewer_routes() -> Router<App> {
         .route("/library/dismiss", post(library::dismiss))
         .route("/library/watched", post(library::set_watched))
         .route("/assets/{id}/{file}", get(library::asset))
+        .route("/artwork/{key}/{file}", get(library::artwork::serve))
         .route("/play", post(stream::play))
         .route("/heartbeat", post(stream::heartbeat))
 }
@@ -270,6 +271,7 @@ async fn main() -> anyhow::Result<()> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
     });
+    library::artwork::initialize(&app.dir, &app.db).await?;
     let router = Router::new()
         .route("/api/session", get(auth::session))
         .route("/api/link", post(auth::check_link))

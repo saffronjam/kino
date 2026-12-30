@@ -124,7 +124,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     if (sub >= 0)
       client
         .asset('assets/' + m.id + '/sub' + sub + '.vtt')
-        .then((blob) => blob.text())
+        .then(({ blob }) => blob.text())
         .then((text) => {
           if (active) subtitle(vtt(text))
         })

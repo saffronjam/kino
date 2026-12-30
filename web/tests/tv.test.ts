@@ -213,3 +213,93 @@ test('TV preferences stay with the pairing on a read-only server and transfer on
     server.stop(true)
   }
 })
+
+test('TV artwork prioritizes visible tiles, cancels unused work and limits parallel loads', async () => {
+  const requests: string[] = []
+  const pending = new Map<string, () => void>()
+  const cache = new Artwork(
+    (path, signal) =>
+      new Promise<Blob>((resolve, reject) => {
+        requests.push(path)
+        pending.set(path, () => resolve(new Blob([path])))
+        signal.addEventListener('abort', () => {
+          pending.delete(path)
+          reject(Error('aborted'))
+        })
+      }),
+  )
+  const shown = new Set<string>()
+  const acquire = (path: string, rank: number) =>
+    cache.acquire(
+      path,
+      () => shown.add(path),
+      () => rank,
+    )
+  acquire('hidden', 0)
+  acquire('overscan', 1)
+  const cancel = acquire('first', 2)
+  for (const name of ['two', 'three', 'four', 'five']) acquire(name, 2)
+  await Bun.sleep(0)
+  expect(requests).toEqual(['first', 'two', 'three', 'four'])
+  cancel()
+  await Bun.sleep(90)
+  expect(pending.has('first')).toBe(false)
+  expect(requests.at(-1)).toBe('five')
+  for (const finish of pending.values()) finish()
+  await Bun.sleep(0)
+  expect(requests.at(-1)).toBe('overscan')
+  expect(shown.size).toBe(4)
+  expect(requests).not.toContain('hidden')
+  cache.clear()
+})
+
+test('TV artwork recovers from transport and decode failures without remounting', async () => {
+  let calls = 0
+  const cache = new Artwork(async () => {
+    if (!calls++) throw Error('offline')
+    return new Blob(['image'])
+  })
+  const urls: string[] = []
+  cache.acquire('image', (url) => urls.push(url))
+  await Bun.sleep(0)
+  expect(urls.length).toBe(0)
+  cache.reconnect()
+  await Bun.sleep(0)
+  expect(urls.length).toBe(1)
+  expect(cache.broken('image', urls[0])).toBe(true)
+  expect(cache.broken('image', urls[0])).toBe(false)
+  cache.reconnect()
+  await Bun.sleep(0)
+  expect(urls.length).toBe(2)
+  expect(urls[0]).not.toBe(urls[1])
+  cache.clear()
+})
+
+test('hidden TV tiles share a download and wait to decode until visible', async () => {
+  let loads = 0
+  let priority = 0
+  const shown: string[] = []
+  const cache = new Artwork(async () => {
+    loads++
+    return new Blob(['image'])
+  })
+  cache.acquire(
+    'A',
+    (url) => shown.push(url),
+    () => priority,
+  )
+  cache.acquire(
+    'A',
+    (url) => shown.push(url),
+    () => 2,
+  )
+  await Bun.sleep(0)
+  expect(shown).toHaveLength(1)
+  priority = 2
+  cache.schedule()
+  await Bun.sleep(0)
+  expect(shown).toHaveLength(2)
+  expect(shown[1]).toBe(shown[0])
+  expect(loads).toBe(1)
+  cache.clear()
+})

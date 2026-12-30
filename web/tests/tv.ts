@@ -12,8 +12,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
   const tv = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
   const covers: string[] = []
   tv.on('request', (req) => {
-    const path = new URL(req.url()).pathname
-    if (path.endsWith('/cover.jpg')) covers.push(path)
+    if (new URL(req.url()).pathname.startsWith('/api/tv/artwork/' + movie.cover + '/')) covers.push(req.url())
   })
   const errors: string[] = []
   tv.on('pageerror', (e) => errors.push(e.message))
@@ -109,17 +108,25 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(viewer.getByText('TV approved', { exact: true })).toBeVisible()
     const current = tv.locator('nav [aria-current]')
     await expect(current).toHaveText('Home', { timeout: 8000 })
-    const movieImages = () => covers.filter((path) => path.endsWith(movie.id + '/cover.jpg')).length
-    const homeCover = tv.locator('.view .tile').filter({ hasText: 'Summer' }).first().locator('img')
+    await expect(tv.locator('[inert] .tv-prefs .preview-backdrop')).toHaveCount(1)
+    const checkCovers = () => {
+      assert(covers.length > 0)
+      assert.equal(covers.length, new Set(covers).size, 'Each size should only be downloaded once')
+    }
+    const homeCover = tv
+      .locator('.view .tile:not([inert] *)')
+      .filter({ hasText: 'Summer' })
+      .first()
+      .locator('img')
     await expect(homeCover).toHaveAttribute('src', /^blob:/)
-    const cold = movieImages()
-    assert.equal(cold, 1)
+    checkCovers()
+    await checkArtworkPressure(tv, movie)
     await checkLargeLibrary(tv, movie)
     await checkShelf(tv, movie)
     await tv.reload()
     await expect(current).toBeFocused()
     await expect(homeCover).toHaveAttribute('src', /^blob:/)
-    assert.equal(movieImages(), cold)
+    checkCovers()
     console.log('TV cover reused after app reload and token rotation')
     await key('ArrowDown')
     const home = tv.locator('.view .shelves')
@@ -132,7 +139,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(current).toHaveText('Movies')
     await expect(current).toHaveCSS('outline-style', 'none')
     await expect(current).toHaveCSS('color', 'rgb(255, 255, 255)')
-    const movieTile = tv.locator('.view .tile').first()
+    const movieTile = tv.locator('.view .tile:not([inert] *)').first()
     await expect(movieTile).toContainText('Summer')
     const art = movieTile.locator('img')
     await expect(art).toHaveAttribute('src', /^blob:/)
@@ -213,18 +220,20 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     console.log('TV preference preview, cancel, account sync and persistence passed')
     await expect(current).toHaveText('Movies')
     await expect(art).toHaveAttribute('src', url!)
-    assert.equal(movieImages(), cold)
+    checkCovers()
     await key('ArrowRight')
     await key('ArrowDown', 'Enter')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
     await expect(tv.locator('.episodes button').first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await expect(tv.locator('.episodes button').first()).toHaveCSS('color', 'rgb(250, 250, 250)')
+    await expect(tv.locator('.episodes .still img').first()).toHaveJSProperty('naturalWidth', 480)
     await key('Enter')
     await expect(tv.locator('.details h1')).toBeVisible()
+    await expect(tv.locator('.details > img')).toHaveJSProperty('naturalWidth', 1280)
     await key('Escape')
     await expect(tv.locator('.episodes button').first()).toBeFocused()
     await key('Escape')
-    await expect(tv.locator('.view .tile').first()).toBeFocused()
+    await expect(tv.locator('.view .tile:not([inert] *)').first()).toBeFocused()
     await key('ArrowUp', 'ArrowUp')
     await expect(current).toBeFocused()
     await key('ArrowLeft')
@@ -238,7 +247,8 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
       width: 1920,
       height: 1080,
     })
-    await expect(tv.locator('header')).toHaveCount(0)
+    await expect(tv.locator('.library[inert]')).toHaveAttribute('aria-hidden', 'true')
+    assert(await tv.evaluate(() => !!document.elementFromPoint(16, 16)?.closest('.details')))
     await key('Enter')
     const video = tv.locator('video')
     await expect
@@ -272,7 +282,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await key('ArrowLeft')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(from, 0)
     await key('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter')
-    await expect(tv.getByText('Playback quality')).toBeVisible()
+    await expect(tv.getByRole('heading', { name: 'Playback quality' })).toBeVisible()
     const quality = tv.getByRole('button', { name: 'Quality', exact: true })
     await expect(quality).toHaveAttribute('aria-expanded', 'true')
     await key('Escape')
@@ -345,7 +355,7 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
     year: 2000 + (i % 20),
     watched: i % 2 === 0,
     position: i === 1 ? 5 : 0,
-    art: false,
+    cover: null,
   }))
   const endpoint = '**/api/tv/library'
   await tv.route(endpoint, (route) =>
@@ -354,7 +364,7 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await tv.reload()
   await expect(tv.locator('nav [aria-current]')).toBeFocused()
   await tv.keyboard.press('ArrowRight')
-  const tiles = tv.locator('.view .tile')
+  const tiles = tv.locator('.view .tile:not([inert] *)')
   await expect(tiles.first()).toContainText('Movie 0')
   assert((await tiles.count()) < 40)
   const sort = tv.getByRole('combobox', { name: 'Sort by' })
@@ -368,6 +378,10 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await expect(tv.getByRole('combobox')).toHaveCount(0)
   await key('ArrowLeft')
   await key('ArrowDown', 'ArrowUp')
+  await expect(tv.locator('nav [aria-current]')).toBeFocused()
+  await key('ArrowDown', 'ArrowRight', 'ArrowUp')
+  await expect(genre).toBeFocused()
+  await key('ArrowRight')
   await expect(sort).toBeFocused()
   await key('Enter', 'ArrowUp')
   await expect(tv.getByRole('option', { selected: true })).toHaveText('Recently added')
@@ -375,14 +389,33 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await key('Enter')
   await expect(sort).toHaveText('Release year')
   await expect(tiles.first()).toContainText('Movie 19')
-  await key('ArrowRight', 'Enter', 'ArrowDown', 'Escape')
+  await key('ArrowLeft', 'Enter', 'ArrowDown', 'Escape')
   await expect(genre).toBeFocused()
   await expect(genre).toHaveText('All genres')
   await expect(tv.getByRole('listbox')).toHaveCount(0)
   await key('Enter', 'ArrowUp', 'Enter')
   await expect(genre).toHaveText('Drama')
   await expect(tiles.first()).toContainText('Movie 18')
-  await key('ArrowRight', 'Enter')
+  await expect(tiles.first().getByRole('img', { name: 'Watched' })).toBeVisible()
+  await tiles.nth(12).scrollIntoViewIfNeeded()
+  await tiles.nth(12).focus()
+  await expect(tiles.nth(12)).toHaveCSS('transform', /^matrix\(1\.035/)
+  const offset = await tv.locator('.view').evaluate((el) => el.scrollTop)
+  await key('Enter')
+  await expect(tv.locator('.details footer')).toContainText('Bitrate')
+  await expect(tv.locator('.details footer')).toContainText('Subtitles')
+  const covered = tv.locator('.underlay .result-sets > div:not([inert]) .tile')
+  await expect(covered.nth(12)).toHaveCSS('visibility', 'visible')
+  await expect(covered.nth(12)).toHaveCSS('transform', /^matrix\(1\.035/)
+  await expect(covered.nth(11)).toHaveCSS('opacity', '0.42')
+  await key('Escape')
+  await expect(tiles.nth(12)).toBeFocused()
+  assert.equal(await tiles.nth(12).evaluate((el) => el.getAnimations().length), 0)
+  assert.equal(await tv.locator('.view').evaluate((el) => el.scrollTop), offset)
+  await expect(genre).toHaveText('Drama')
+  await expect(sort).toHaveText('Release year')
+  await genre.focus()
+  await key('ArrowRight', 'ArrowRight', 'Enter')
   await expect(hideWatched).toHaveAttribute('aria-pressed', 'true')
   await expect(tiles).toHaveCount(0)
   await key('ArrowUp', 'ArrowDown')
@@ -401,7 +434,7 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await expect(tiles.nth(38)).toBeFocused()
   await expect(tiles.nth(38)).toBeInViewport()
   await tv.keyboard.press('ArrowDown')
-  await expect(tiles.nth(42)).toBeFocused()
+  await expect(tiles.nth(39)).toBeFocused()
   await tv.unroute(endpoint)
 }
 
@@ -426,6 +459,10 @@ async function checkRemote(page: Page) {
   }
   for (const name of commands) await page.keyboard.press(name === 'MediaPlayPause' ? 'Space' : name)
   await expect.poll(() => keys).toEqual([...commands, ...commands])
+  await page.keyboard.down('Enter')
+  await expect.poll(() => keys.at(-1)).toBe('ContextMenu')
+  await page.keyboard.up('Enter')
+  assert.equal(keys.length, commands.length * 2 + 1)
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 840 })
     const screen = (await page.locator('#screen').boundingBox())!
@@ -444,7 +481,7 @@ async function checkShelf(tv: Page, movie: Media) {
     title: 'Movie ' + n,
     position: 5,
     updated: n,
-    art: false,
+    cover: null,
     dismissed: false,
   }))
   const headers = { 'access-control-allow-origin': '*' }
@@ -457,7 +494,8 @@ async function checkShelf(tv: Page, movie: Media) {
   await expect(watching).toHaveCount(2)
   for (const count of [1, 0]) {
     await watching.first().click()
-    await tv.getByRole('button', { name: 'Remove from Continue watching' }).click()
+    await tv.locator('.details .more-actions').click()
+    await tv.getByRole('menuitem', { name: 'Remove from Continue watching' }).click()
     await expect(home).toBeVisible()
     await expect(watching).toHaveCount(count)
     const target = count ? home.locator('.resume-motion') : home.locator('section')
@@ -470,4 +508,183 @@ async function checkShelf(tv: Page, movie: Media) {
   }
   await tv.unroute(endpoint)
   await tv.unroute(endpoint + '/dismiss')
+}
+
+// Exercise the real preview, including its private IndexedDB store, with a
+// series large enough to evict the previous in-memory working set.
+async function checkArtworkPressure(tv: Page, movie: Media) {
+  const headers = { 'access-control-allow-origin': '*' }
+  const endpoint = '**/api/tv/library'
+  const asset = '**/api/tv/artwork/cache-*/*.jpg'
+  const episodes: Media[] = Array.from({ length: 300 }, (_, i) => ({
+    ...movie,
+    id: 'cache-' + i,
+    source_kind: 'series',
+    title: 'Island',
+    tmdb: 123,
+    season: 1 + Math.floor(i / 30),
+    episode: (i % 30) + 1,
+    backdrop: null,
+    cover: 'cache-' + i,
+    position: i === 1 ? 2 : 0,
+    watched: false,
+  }))
+  const items = [
+    { ...movie, id: 'cache-home', cover: 'cache-home-first', position: 0, watched: false },
+    ...episodes,
+  ]
+  const home: string[] = []
+  let libraryReads = 0,
+    failed = false,
+    busy = 0,
+    peak = 0
+  const downloaded = new Set<string>()
+  const body = await Bun.file('web/src/assets/lake.jpg').arrayBuffer()
+  await tv.route(endpoint, (route) => {
+    libraryReads++
+    return route.fulfill({ headers, json: { items } })
+  })
+  await tv.route(endpoint + '/watched', (route) => {
+    const change = route.request().postDataJSON()
+    for (const item of items) if (change.media.includes(item.id)) item.watched = change.watched
+    return route.fulfill({ headers, json: {} })
+  })
+  await tv.route(asset, async (route) => {
+    const url = new URL(route.request().url())
+    const id = url.pathname.split('/').at(-2)!
+    if (id.startsWith('cache-home-')) home.push(url.pathname.slice('/api/tv/artwork/cache-home-'.length))
+    peak = Math.max(peak, ++busy)
+    await Bun.sleep(16)
+    busy--
+    downloaded.add(id)
+    if (id === 'cache-1' && !failed) {
+      failed = true
+      return route.fulfill({ headers, status: 503 })
+    }
+    return route.fulfill({ headers, contentType: 'image/jpeg', body: Buffer.from(body) })
+  })
+  await tv.reload()
+  const tile = tv.locator('.view .tile:not([inert] *)').first()
+  const movieTile = tv.locator('.view .tile[data-id$=cache-home]')
+  await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  await movieTile.focus()
+  await tv.keyboard.down('Enter')
+  await expect(tv.getByRole('menuitem', { name: 'Mark as watched' })).toBeVisible()
+  // Some remotes repeat OK without setting KeyboardEvent.repeat after focus changes.
+  await tv.evaluate(() =>
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  )
+  await tv.keyboard.up('Enter')
+  await expect(tv.getByRole('menu')).toBeVisible()
+  await tv.keyboard.press('ArrowDown')
+  await tv.keyboard.press('Enter')
+  await expect(movieTile.locator('.check')).toBeVisible()
+  await expect(movieTile).toBeFocused()
+  await tv.locator('nav button').filter({ hasText: 'Series' }).click()
+  await tile.click()
+  const rows = tv.locator('.episodes button')
+  await expect(rows.first()).toBeFocused()
+  await expect(rows.nth(1).locator('img')).toHaveAttribute('src', /^blob:/)
+  assert(failed)
+  // Back should only reveal the cached grid, without animating every row again.
+  await tv.keyboard.press('Enter')
+  await expect(tv.locator('.details h1')).toBeVisible()
+  await expect(rows.first()).toHaveCSS('visibility', 'visible')
+  await expect(rows.first()).toHaveCSS('transform', /^matrix\(1\.035/)
+  await expect(rows.nth(5)).toHaveCSS('opacity', '0.42')
+  const surface = tv.locator('.episode-surface')
+  await expect(surface).toHaveCSS('opacity', '0.55', { pseudo: 'after' })
+  await tv.keyboard.press('Escape')
+  await expect(rows.first()).toBeFocused()
+  assert.equal(await rows.nth(5).evaluate((el) => el.getAnimations().length), 0)
+  await expect(surface).toHaveCSS('transition-property', 'opacity', { pseudo: 'after' })
+  await expect(surface).toHaveCSS('opacity', '0', { pseudo: 'after' })
+  // Follow the full Series → Home → launcher → Series path. A blob cache
+  // hit alone doesn't preserve decoded pixels when the grid is unmounted.
+  await tv.keyboard.press('ArrowRight')
+  await expect(rows.nth(1)).toBeFocused()
+  const firstFive = await rows.locator('img').evaluateAll(async (images: HTMLImageElement[]) => {
+    await Promise.all(images.slice(0, 5).map((image) => image.decode()))
+    return images.slice(0, 5).map((image) => image.src)
+  })
+  const originals = await surface.evaluateHandle((el) =>
+    Array.from(el.querySelectorAll<HTMLImageElement>('.episodes img')).slice(0, 5),
+  )
+  await tv.evaluate(() => {
+    window.close = () => window.dispatchEvent(new Event('pagehide'))
+  })
+  for (let i = 0; i < 3; i++) await tv.keyboard.press('Escape')
+  await expect(tv.locator('nav [aria-current]')).toHaveText('Home')
+  await tv.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await tv.keyboard.press('ArrowRight')
+  await tv.keyboard.press('ArrowRight')
+  await tv.keyboard.press('ArrowDown')
+  await tv.keyboard.press('Enter')
+  await expect(rows.nth(1)).toBeFocused()
+  assert.deepEqual(
+    await tv.evaluate(
+      (images) =>
+        images.map(
+          (image, i) =>
+            document.querySelectorAll('.view .episodes img')[i] === image && image.complete && image.src,
+        ),
+      originals,
+    ),
+    firstFive,
+  )
+  await originals.dispose()
+  await tv.getByRole('button', { name: 'Season 1 actions', exact: true }).click()
+  await tv.getByRole('menuitem', { name: 'Mark season as watched' }).click()
+  await expect(tv.locator('.episode-rows h2').first()).toContainText('30 of 30')
+  await expect(rows.nth(1).locator('.watch-progress')).toBeVisible()
+  assert(!items[31].watched)
+  for (let n = 1; n <= 13; n++) {
+    await tv.locator('.episode-surface').evaluate((el, n) => (el.scrollTop = 850 * n), n)
+    await expect.poll(() => downloaded.size, { intervals: [20, 40, 60] }).toBeGreaterThan(n * 6)
+    assert((await rows.count()) < 40)
+  }
+  assert(peak <= 4, 'Peak concurrent thumbnail requests: ' + peak)
+  await tv.keyboard.press('Escape')
+  await tv.locator('nav button').filter({ hasText: 'Home' }).click()
+  await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  // The Home mosaic and Search use different versions of the same cover.
+  const cached = ['first/1024.jpg', 'first/480.jpg']
+  assert.deepEqual(home, cached)
+  // Simulate a later cold start where IndexedDB opens after first paint.
+  const slow = await tv.addInitScript(() => {
+    const now = Date.now
+    Date.now = () => now() + 2 * 60 * 60 * 1000
+    const open = indexedDB.open.bind(indexedDB)
+    indexedDB.open = (...args) => {
+      const request = open(...args)
+      request.addEventListener('success', (e) => {
+        const ready = request.onsuccess
+        request.onsuccess = null
+        setTimeout(() => ready?.call(request, e), 400)
+      })
+      return request
+    }
+  })
+  libraryReads = 0
+  await tv.reload()
+  await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  await slow.dispose()
+  assert.deepEqual(home, cached)
+  assert.equal(libraryReads, 1)
+  await tv.evaluate(() => {
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('pageshow'))
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect.poll(() => libraryReads).toBe(2)
+  assert.deepEqual(home, cached)
+  // A new cover version must bypass the cached image.
+  items[0].cover = 'cache-home-second'
+  await tv.reload()
+  await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  assert.deepEqual(home, [...cached, cached[0].replace('first', 'second')])
+  await tv.unroute(asset)
+  await tv.unroute(endpoint)
+  await tv.unroute(endpoint + '/watched')
+  console.log('TV bounded cover requests, warm return, retry, long OK and bulk watch actions passed')
 }

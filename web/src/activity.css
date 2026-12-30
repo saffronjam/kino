@@ -1,5 +1,6 @@
 /* Administration uses a separate shell from the media browser. */
 .admin {
+  animation: library-in var(--library-fade);
   --rail: clamp(222px,17vw,270px);
   --inset: clamp(28px,3.8vw,88px);
   --line: #292b30;

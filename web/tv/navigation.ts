@@ -22,7 +22,7 @@ export const focusable = 'button:not(:disabled), input:not(:disabled), [data-rem
 export function move(key: Key, root: HTMLElement) {
   const el = document.activeElement
   const all = Array.from(root.querySelectorAll<HTMLElement>(focusable)).filter(
-    (node) => node.getClientRects().length,
+    (node) => !node.closest('[inert]') && node.getClientRects().length,
   )
   if (!(el instanceof HTMLElement) || !all.includes(el)) {
     all[0]?.focus()
@@ -37,11 +37,19 @@ export function move(key: Key, root: HTMLElement) {
   }
   if (!['left', 'right', 'up', 'down'].includes(key)) return
   const box = el.getBoundingClientRect()
+  const upFromTile = key === 'up' && el.matches('.tile')
   let best: HTMLElement | undefined,
     score = Infinity
   for (const candidate of all) {
     if (el === candidate) continue
-    const cost = distance(box, candidate.getBoundingClientRect(), key)
+    const rect = candidate.getBoundingClientRect()
+    if (
+      upFromTile &&
+      (rect.left >= box.right || rect.right <= box.left) &&
+      candidate.closest('.browse-tools')
+    )
+      continue
+    const cost = distance(box, rect, key)
     if (cost < score) {
       score = cost
       best = candidate

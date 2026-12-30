@@ -172,15 +172,27 @@
   border-radius: 22px;
   aspect-ratio: 16/9;
 }
-.tv-prefs .preview-backdrop {
+.tv-prefs .preview-backdrop,
+.tv-prefs .preview-backdrop::before {
   position: absolute;
   inset: 0;
-  background: #35485a url('../src/assets/lake.jpg') center bottom / cover;
-  filter: brightness(0.5);
-  transition: filter 240ms ease;
 }
-.tv-prefs .preview-backdrop[data-bright='true'] {
+.tv-prefs .preview-backdrop::before {
+  content: '';
+  background: #35485a url('../src/assets/lake.jpg') center bottom / cover;
   filter: brightness(1.35) contrast(0.82);
+}
+.tv-prefs .preview-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: black;
+  opacity: 0.68;
+  will-change: opacity;
+  transition: opacity 240ms ease;
+}
+.tv-prefs .preview-backdrop[data-bright='true']::after {
+  opacity: 0;
 }
 .preview-still .captions {
   font-size: 1.2vw;

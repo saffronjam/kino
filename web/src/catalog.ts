@@ -1,4 +1,4 @@
-import { art, isSeriesItem, type Media } from './api'
+import { isSeriesItem, type Media } from './api'
 
 export type Series = Pick<Media, 'id' | 'title' | 'year' | 'genres' | 'added'> & {
   episodes: Media[]
@@ -41,11 +41,22 @@ export function continueWatching(items: Media[]) {
 }
 
 export const titleLink = (m: Title) => ('episodes' in m ? '#series/' : '#title/') + m.id
+export function artwork(key: string, width: 480 | 768 | 1024 | 'original' = 'original') {
+  return '/api/artwork/' + key + '/' + width + '.jpg'
+}
+
+// object-fit: cover may crop the sides of the 16:9 image on tall tiles.
+export function tileSource(key: string, width: number, height: number, density = 1) {
+  const needed = Math.max(width, (height * 16) / 9) * density
+  return artwork(
+    key,
+    ([480, 768, 1024] as const).find((w) => w >= needed),
+  )
+}
+
 export function cover(m: Title) {
-  if (!('episodes' in m)) return m.art ? art(m) : undefined
-  const show = m.episodes.find((e) => e.series_art && e.tmdb)
-  const fallback = m.episodes.find((e) => e.art)
-  return show ? '/api/assets/series/' + show.tmdb + '.jpg' : fallback && art(fallback)
+  if (!('episodes' in m)) return m.cover
+  return m.episodes.find((e) => e.backdrop)?.backdrop ?? m.episodes.find((e) => e.cover)?.cover
 }
 
 const episodeOrder = (a: Media, b: Media) =>
@@ -71,4 +82,17 @@ export function titles(items: Media[]) {
   }
   for (const group of groups.values()) group.episodes.sort(episodeOrder)
   return results
+}
+
+export type WatchTarget = Title | { title: string; episodes: Media[] }
+
+export function watchOptions(item: WatchTarget) {
+  const group = 'episodes' in item
+  const items = group ? item.episodes : [item]
+  return {
+    items,
+    subject: group ? ('id' in item ? ' series' : ' season') : '',
+    canWatch: items.some((m) => !m.watched),
+    canUnwatch: items.some((m) => m.watched),
+  }
 }

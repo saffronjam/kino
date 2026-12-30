@@ -1,10 +1,10 @@
 import { checkArtwork, checkInstall } from './pwa'
 import { checkSources, setupSources } from './sources'
 import { checkTV } from './tv'
-import { checkSeries } from './series'
+import { checkLibraryReturn, checkSeries } from './series'
 import { checkLoading } from './loading'
 import { chromium, expect, type Page } from '@playwright/test'
-import { readFileSync, unlinkSync } from 'node:fs'
+import { readFileSync, statSync, unlinkSync } from 'node:fs'
 import type { Media } from '../src/api'
 import { strict as assert } from 'node:assert'
 const work = process.argv[2]
@@ -533,7 +533,35 @@ try {
   await expect(jobs).toHaveCSS('outline-style', 'solid')
   const library = async (): Promise<{ items: Media[]; busy: boolean }> =>
     (await page.request.get(url + '/api/library')).json()
-  const versions = async () => (await library()).items.map((m) => m.art_version)
+  const versions = async () => (await library()).items.map((m) => m.cover)
+  const firstCover = (await library()).items[0]
+  const key = firstCover.cover!
+  assert.match(key, /^[a-f0-9]{64}$/)
+  const coverDir = work + '/server/artwork/' + key.slice(0, 2) + '/' + key
+  const imageURL = '/api/artwork/' + key + '/'
+  const coverSize = async (width?: number) =>
+    page.evaluate(
+      async (url) => {
+        const img = new Image()
+        img.src = url
+        await img.decode()
+        return [img.naturalWidth, img.naturalHeight]
+      },
+      imageURL + (width || 'original') + '.jpg',
+    )
+  assert.deepEqual(await coverSize(), [1280, 720])
+  for (const width of [480, 768, 1024]) {
+    assert.deepEqual(await coverSize(width), [width, (width * 9) / 16])
+    assert(statSync(coverDir + '/' + width + '.jpg').size < statSync(coverDir + '/original.jpg').size)
+  }
+  const image = (size: string) => page.request.get(url + imageURL + size + '.jpg')
+  assert.match((await image('480')).headers()['cache-control'], /private.*immutable/)
+  assert.equal((await image('481')).status(), 404)
+  const savedThumbnail = statSync(coverDir + '/768.jpg').mtimeMs
+  unlinkSync(coverDir + '/480.jpg')
+  const fallback = await image('480')
+  assert.equal(fallback.headers()['cache-control'], 'private, no-store')
+  assert.deepEqual(await fallback.body(), await (await image('original')).body())
   const initial = await versions()
   assert(initial.every(Boolean))
   for (const action of [scan, refresh]) {
@@ -555,8 +583,11 @@ try {
     await expect(spinner).toHaveCSS('animation-play-state', 'paused')
     await expect(refresh.locator('svg')).toHaveCSS('animation-name', 'none')
     await until(async () => !(await library()).busy, 'Library scan stalled')
-    if (action === scan) assert.deepEqual(await versions(), initial)
-    else assert.notDeepEqual(await versions(), initial)
+    if (action === scan) {
+      assert.deepEqual(await versions(), initial)
+      assert.equal(statSync(coverDir + '/768.jpg').mtimeMs, savedThumbnail)
+      assert(statSync(coverDir + '/480.jpg').size > 0)
+    } else assert.deepEqual(await versions(), initial)
   }
   console.log('Scan fades to a spinner, refresh rotates, and both reset after the job')
   const media = (await library()).items
@@ -565,6 +596,7 @@ try {
   assert.equal(movie.subtitles[0], 'sv')
   assert.equal(episode.subtitles[0], 'en · track 2')
   await checkSeries(page, url, episode)
+  await checkLibraryReturn(page, url, movie)
   const asset = (m: Media, name: string) => page.request.get(url + '/api/assets/' + m.id + '/' + name)
   for (const response of [
     await page.request.get(url + '/api/library'),
@@ -967,10 +999,7 @@ try {
   assert.equal((await page.request.get(url + active.url.replace('index.m3u8', 'part0.m4s'))).status(), 200)
   const inspect = btn('Inspect Summer')
   await expect(inspect).toHaveCount(1)
-  await expect(inspect.locator('img')).toHaveAttribute(
-    'src',
-    '/api/assets/' + movie.id + '/cover.jpg?v=' + dismissed.art_version,
-  )
+  await expect(inspect.locator('img')).toHaveAttribute('src', '/api/artwork/' + dismissed.cover + '/480.jpg')
   const details = page.locator('.session-row').filter({ has: inspect }).locator('.disclosure')
   await expect(details).toBeHidden()
   await expect(details).toHaveCSS('transition-property', /grid-template-rows/)

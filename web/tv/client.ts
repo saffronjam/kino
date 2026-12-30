@@ -1,4 +1,4 @@
-import { Artwork } from './artwork'
+import { Artwork, MissingArtwork } from './artwork'
 import { CoverStore } from './cover-store'
 import type { Platform } from './platforms/platform'
 import type { Preferences } from '../src/settings'
@@ -17,9 +17,13 @@ export type Profile = {
 
 export class TVClient {
   private covers?: CoverStore
-  readonly artwork = new Artwork((path) =>
-    this.covers ? this.covers.load(path, () => this.asset(path)) : this.asset(path),
-  )
+  readonly artwork = new Artwork((path, signal) => {
+    const download = () => this.asset(path, signal)
+    return this.covers ? this.covers.load(path, download, signal) : download().then((r) => r.blob)
+  })
+  brokenCover(path: string, url: string) {
+    if (this.artwork.broken(path, url)) this.covers?.forget(path)
+  }
   private access = ''
   private expiry = 0
   private rotating?: Promise<void>
@@ -53,18 +57,18 @@ export class TVClient {
     this.expiry = 0
     this.signedOut()
   }
-  private async request(path: string, body?: unknown, access?: string) {
+  private async request(path: string, body?: unknown, access?: string, signal?: AbortSignal) {
     const headers = new Headers()
     if (access) headers.set('Authorization', 'Bearer ' + access)
     if (body !== undefined) headers.set('Content-Type', 'application/json')
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 12000)
+    const controller = signal ? undefined : new AbortController()
+    const timer = controller && setTimeout(() => controller.abort(), 12000)
     try {
       return await fetch(this.origin + '/api/tv/' + path, {
         method: body === undefined ? 'GET' : 'POST',
         body: JSON.stringify(body),
         headers,
-        signal: controller.signal,
+        signal: signal ?? controller?.signal,
         credentials: 'omit',
         redirect: 'error',
         cache: 'no-store',
@@ -117,13 +121,13 @@ export class TVClient {
     const tokens = await this.result<Tokens>(res)
     if (this.storage.getItem(this.key) === refresh) this.save(tokens)
   }
-  private async authorized(path: string, body?: unknown) {
+  private async authorized(path: string, body?: unknown, signal?: AbortSignal) {
     if (Date.now() >= this.expiry) await this.renew()
     const token = this.access
-    let r = await this.request(path, body, token)
+    let r = await this.request(path, body, token, signal)
     if (r.status === 401 && this.paired) {
       if (this.access === token) await this.renew()
-      r = await this.request(path, body, this.access)
+      r = await this.request(path, body, this.access, signal)
     }
     return r
   }
@@ -154,10 +158,22 @@ export class TVClient {
       this.storage.setItem(this.key + '.prefs', JSON.stringify({ name: profile.name, prefs }))
     }
   }
-  async asset(path: string) {
-    const r = await this.authorized(path.replace(/^\/api\//, ''))
-    if (!r.ok) throw Error('Asset unavailable')
-    return r.blob()
+  async asset(path: string, signal?: AbortSignal) {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (signal?.aborted) abort()
+    signal?.addEventListener('abort', abort)
+    const timer = setTimeout(abort, 12000)
+    try {
+      const r = await this.authorized(path.replace(/^\/api\//, ''), undefined, controller.signal)
+      if (r.status >= 400 && r.status < 500 && ![408, 429].includes(r.status)) throw new MissingArtwork()
+      if (!r.ok) throw Error('Asset unavailable')
+      const blob = await r.blob()
+      return { blob, cacheable: !r.headers.get('cache-control')?.includes('no-store') }
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+    }
   }
   async logout() {
     await this.api('logout', {})

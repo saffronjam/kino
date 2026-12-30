@@ -1,6 +1,8 @@
+import type { LibraryEntry } from './library-history'
+import { ArtworkImage } from './artwork'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
-import { art, duration, type Media } from './api'
+import { duration, type Media } from './api'
 import { episodeName, type Series, titleLink } from './catalog'
 import { useWatchMenu, type ChangeProgress } from './watch-menu'
 import { WatchProgress } from './watch-progress'
@@ -13,9 +15,7 @@ function EpisodeCard({ m, bind, more }: { m: Media } & Actions) {
     <article className="episode-entry">
       <a className="episode-card" href={titleLink(m)} {...bind(m)}>
         <div className="episode-thumbnail">
-          {m.art && (
-            <img alt="" loading="lazy" src={art(m)} onError={(e) => (e.currentTarget.hidden = true)} />
-          )}
+          <ArtworkImage lazy imageKey={m.cover} size="tile" />
           {m.watched && <Check className="episode-check" role="img" aria-label="Watched" strokeWidth={3} />}
           <WatchProgress media={m} />
         </div>
@@ -31,28 +31,35 @@ function EpisodeCard({ m, bind, more }: { m: Media } & Actions) {
 }
 
 function Season({
+  seasonsState,
   title,
   episodes,
   mobile,
   bind,
   more,
 }: {
+  seasonsState: LibraryEntry['seasons']
   title: string
   episodes: Media[]
   mobile: boolean
 } & Actions) {
   const watched = episodes.filter((e) => e.watched).length
   const complete = watched === episodes.length
-  const [folded, fold] = useState(complete)
+  const saved = seasonsState.get(title)
+  const [folded, fold] = useState(saved?.complete === complete ? saved.folded : complete)
+  const wasComplete = useRef(complete)
   const collapsed = mobile && folded
   const grid = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   // Preserve a manual expansion across library polls until completion actually changes.
   useLayoutEffect(() => {
+    if (wasComplete.current === complete) return
+    wasComplete.current = complete
+    seasonsState.delete(title)
     if (complete && document.getElementById(grid)?.contains(document.activeElement))
       toggle.current?.focus({ preventScroll: true })
     fold(complete)
-  }, [complete, grid])
+  }, [complete, grid, seasonsState, title])
   const group = { title, episodes }
   const heading = (
     <>
@@ -73,7 +80,10 @@ function Season({
               aria-controls={grid}
               aria-expanded={!collapsed}
               {...bind(group)}
-              onClick={() => fold(!folded)}
+              onClick={() => {
+                seasonsState.set(title, { complete, folded: !folded })
+                fold(!folded)
+              }}
             >
               <ChevronDown size={18} />
               {heading}
@@ -91,7 +101,15 @@ function Season({
   )
 }
 
-export function SeriesView({ series, change }: { series: Series; change: ChangeProgress }) {
+export function SeriesView({
+  series,
+  change,
+  seasonsState,
+}: {
+  series: Series
+  change: ChangeProgress
+  seasonsState: LibraryEntry['seasons']
+}) {
   const { bind, more, menu } = useWatchMenu(change)
   const [viewport] = useState(() => matchMedia('(max-width: 720px)'))
   const [mobile, setMobile] = useState(viewport.matches)
@@ -114,6 +132,7 @@ export function SeriesView({ series, change }: { series: Series; change: ChangeP
       </div>
       {[...seasons].map(([season, episodes]) => (
         <Season
+          seasonsState={seasonsState}
           key={season ?? 'unknown'}
           title={season == null ? 'Episodes' : season ? 'Season ' + season : 'Specials'}
           episodes={episodes}

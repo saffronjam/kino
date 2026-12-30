@@ -2,6 +2,92 @@ import { expect, type Page } from '@playwright/test'
 import { strict as assert } from 'node:assert'
 import type { Media } from '../src/api'
 
+export async function checkLibraryReturn(page: Page, origin: string, movie: Media) {
+  const tab = await page
+    .context()
+    .browser()!
+    .newPage({
+      storageState: await page.context().storageState(),
+      serviceWorkers: 'block',
+    })
+  const items = Array.from({ length: 60 }, (_, i) => ({
+    ...movie,
+    id: 'film-' + i,
+    title: 'Film ' + i,
+    watched: i % 5 === 0,
+    genres: [i % 2 ? 'Drama' : 'Action'],
+    cover: i === 0 ? 'film-0' : null,
+  }))
+  await tab.route(origin + '/api/library', (r) => r.fulfill({ json: { items, busy: false } }))
+  let attempts = 0
+  await tab.route(origin + '/api/artwork/film-0/*.jpg', (r) =>
+    ++attempts === 1
+      ? r.fulfill({ status: 503 })
+      : r.fulfill({ path: 'mock/public/art/severance-still.jpg' }),
+  )
+
+  // Stall the first admin chunk. Navigation must retain the library until it is ready.
+  const gate = Promise.withResolvers<void>()
+  let preloaded = false
+  await tab.route(origin + '/admin-*.js', async (r) => {
+    preloaded = true
+    await gate.promise
+    await r.continue()
+  })
+  try {
+    await tab.goto(origin + '/#movies', { waitUntil: 'domcontentloaded' })
+    const tiles = tab.locator('.mosaic-photo')
+    await expect.poll(() => preloaded).toBe(true)
+    await expect.poll(() => attempts).toBe(2)
+    await expect(tiles.first().locator('img')).toBeVisible()
+    const genre = tab.getByRole('combobox', { name: 'Genre' })
+    const sort = tab.getByRole('combobox', { name: 'Sort by' })
+    const hide = tab.locator('.hide-watched')
+    await genre.click()
+    await tab.getByRole('option', { name: 'Drama' }).click()
+    await sort.click()
+    await tab.getByRole('option', { name: 'Title' }).click()
+    await hide.click()
+    await expect(tiles).toHaveCount(24)
+    const tile = tiles.nth(18)
+    await tile.scrollIntoViewIfNeeded()
+    const offset = await tab.evaluate(() => scrollY)
+    assert(offset > 0)
+    await tile.click()
+    await expect(tab.locator('.feature')).toBeVisible()
+    await tab.goBack()
+    await expect(tile).toBeFocused()
+    await expect(genre).toHaveText('Drama')
+    await expect(sort).toHaveText('Title')
+    await expect(hide).toHaveAttribute('aria-pressed', 'true')
+    assert.equal(await tab.evaluate(() => scrollY), offset)
+    await tab.getByRole('button', { name: 'Search', exact: true }).click()
+    const query = tab.getByRole('combobox', { name: 'Search your library' })
+    await query.fill('Film 4')
+    const result = tab.locator('.search-results a').nth(3)
+    await result.click()
+    await expect(tab.locator('.feature')).toBeVisible()
+    await tab.goBack()
+    await expect(query).toHaveValue('Film 4')
+    await expect(result).toHaveAttribute('aria-selected', 'true')
+    await tab.keyboard.press('Escape')
+    await tab.locator('.avatar').click()
+    await tab.getByRole('link', { name: 'Administration' }).click()
+    await expect(tab).toHaveURL(/#admin\/activity$/)
+    await tab.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    await expect(tab.locator('.library-view')).toBeVisible()
+    await expect(tab.locator('.loading-screen')).toHaveCount(0)
+    gate.resolve()
+    await expect(tab.locator('.admin')).toHaveCSS('animation-name', 'library-in')
+  } finally {
+    gate.resolve()
+    await tab.close()
+  }
+  console.log('Desktop image retry, filtered Back, Search and cold administration transition passed')
+}
+
 // Use a second tab so the playback and admin test sessions remain untouched.
 export async function checkSeries(page: Page, origin: string, media: Media) {
   const tab = await page
@@ -17,6 +103,7 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   ].map((name, i) => ({
     ...media,
     id: 'episode-' + i,
+    cover: 'episode-' + i,
     title: 'Island',
     tmdb: 123,
     season: 1,
@@ -33,7 +120,7 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
     width: 1920,
     height: 960,
   }))
-  const urls = ['/api/library', '/api/assets/episode-*/cover.jpg*', '/api/play']
+  const urls = ['/api/library', '/api/artwork/episode-*/*.jpg', '/api/play']
   await tab.route(origin + urls[0], (route) => route.fulfill({ json: { items, busy: false } }))
   await tab.route(origin + '/api/library/watched', (route) => {
     const { media, watched } = route.request().postDataJSON()
@@ -108,6 +195,13 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   await expect(season).toHaveAttribute('aria-expanded', 'false')
   await season.tap()
   await expect(cards.locator('.episode-check')).toHaveCount(5)
+  await cards.nth(3).scrollIntoViewIfNeeded()
+  const before = await tab.evaluate(() => scrollY)
+  await cards.nth(3).tap()
+  await expect(tab.locator('.feature h1')).toHaveText(items[3].episode_title)
+  await tab.goBack()
+  await expect(season).toHaveAttribute('aria-expanded', 'true')
+  await expect.poll(() => tab.evaluate(() => scrollY)).toBe(before)
   await expect(progress).toBeVisible()
   await tab.getByRole('button', { name: 'Island actions', exact: true }).tap()
   await tab.getByRole('menuitem', { name: 'Mark series as unwatched' }).tap()

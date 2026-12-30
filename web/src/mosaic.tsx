@@ -1,3 +1,4 @@
+import { ArtworkImage } from './artwork'
 import { useState } from 'react'
 import { Check, Play } from 'lucide-react'
 import { duration, episode } from './api'
@@ -32,14 +33,11 @@ export function Mosaic({
       {heading && <h2>{heading}</h2>}
       <div className="mosaic-grid">
         {items.map((m) => {
-          const photo = cover(m)
           const series = 'episodes' in m
           const links = (
             <>
               <a className="mosaic-photo" href={titleLink(m)} {...bind(m)}>
-                {photo && (
-                  <img alt="" loading="lazy" src={photo} onError={(e) => (e.currentTarget.hidden = true)} />
-                )}
+                <ArtworkImage lazy imageKey={cover(m)} size="tile" />
                 <div>
                   <strong>{m.title}</strong>
                   <small>

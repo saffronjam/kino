@@ -28,11 +28,13 @@ import { capabilities } from '../shared/capabilities'
 export { capabilities } from '../shared/capabilities'
 export { bufferedAhead, vtt } from '../shared/playback'
 export default function Player({
+  fromLibrary,
   m,
   prefs,
   restart,
   admin,
 }: {
+  fromLibrary?: boolean
   m: Media
   prefs: Preferences
   restart: boolean
@@ -73,7 +75,8 @@ export default function Player({
     ),
     [cues, setCues] = useState<Cue[]>([])
   const back = () => {
-    location.hash = 'title/' + m.id
+    if (fromLibrary) history.back()
+    else location.hash = 'title/' + m.id
   }
   useEffect(() => {
     let alive = true

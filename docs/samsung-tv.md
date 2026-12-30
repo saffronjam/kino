@@ -28,7 +28,7 @@ Sign in with a passkey if prompted. Check that the eight characters match your T
 
 The TV shares your library, playback history and subtitle preferences. It has viewer access even when an administrator pairs it. Use **Account → Connected TVs** in the browser to rename a TV or disconnect it and stop playback. You can also disconnect from the TV’s account page.
 
-On TVs with local storage available, Kino reuses up to 64 recently downloaded covers (24 MiB total) for an hour across app restarts. The app checks the pairing before reading them and clears the cache when it detects a disconnect.
+On TVs with local storage available, Kino keeps up to 512 recently used covers (64 MiB total) across restarts. Kino requests small images for episode rows and selects larger sizes for the mosaic. The cache key includes the image content and size. Replacing a cover updates it automatically. Returning to the last series also reuses its visible episode rows while Kino remains in memory. Kino checks the pairing before reading the cache and clears it when it detects a disconnect.
 
 ## Preferences
 
@@ -44,12 +44,14 @@ Select the person icon, then press Down. Choose playback quality, preferred subt
 | Down or OK in the top bar | Enter the current section |
 | Click Search or press OK on it | Start typing in the search field |
 | Arrows, then OK | Focus a tile and open it |
+| Hold OK on a tile | Open actions for the movie, episode or series. Choose the menu beside a season to update the whole season |
 | Play/Pause | Play a focused movie or episode, then pause or resume |
 | Up during playback | Focus the timeline |
 | Up from the timeline | Hide the controls, even while paused |
 | Left / Right on the timeline or with controls hidden | Skip ten seconds. Repeated presses combine into a single seek |
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
-| Back | Close the open menu, leave playback or go back a page. Back at Home exits Kino |
+| Back | Close the open menu, leave playback or go back a page. At Home, send Kino to the background for a quick return |
+| Hold Back | Close Kino completely |
 
 ## View the TV from your computer
 
@@ -67,7 +69,7 @@ Both commands remember the last inspector port for each TV. They check that Kino
 
 If there is no saved session, the commands launch Kino in debug mode. Close Kino first if you opened it normally on the TV. To attach to a session started elsewhere, append `--port` and its inspector port once.
 
-Keep pairing codes and QR screenshots private. Stop the local remote with Ctrl+C and exit Kino on the TV to end the debug session.
+Keep pairing codes and QR screenshots private. Stop the local remote with Ctrl+C and hold Back in Kino on the TV to end the debug session.
 
 ## Development
 

@@ -42,7 +42,7 @@ const items: Media[] = examples.map(([id, title, year, minutes, watched, season,
   audio: [{ index: 1, language: 'eng', codec: 'aac', channels: 2 }],
   subtitles: ['English', 'Swedish'],
   dismissed: false,
-  art: true,
+  cover: id,
   sheets: 0,
   issue: '',
 }))
@@ -59,7 +59,7 @@ async function openLibrary(page: Page) {
     if (path === '/api/session') return route.fulfill({ json: { account, bootstrapRequired: false } })
     if (path === '/api/library')
       return route.fulfill({ json: { items, busy: false, sourceKinds: ['movies', 'series'] } })
-    const cover = items.find((m) => path === '/api/assets/' + m.id + '/cover.jpg')
+    const cover = items.find((m) => path.startsWith('/api/artwork/' + m.cover + '/'))
     if (cover) return route.fulfill({ path: resolve(root, 'mock/public/art', cover.id + '.jpg') })
     if (path === '/' || /^\/[\w.-]+\.(js|css|jpg|woff2)$/.test(path))
       return route.fulfill({ path: resolve(root, 'web/dist', path.slice(1) || 'index.html') })

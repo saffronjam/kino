@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod artwork;
 mod control;
 pub(crate) mod sources;
 use kino_media::{Media, SourceKind, ffmpeg, input, inspect, naming};
@@ -60,6 +61,7 @@ pub struct Jobs {
 #[derive(Default)]
 pub struct Library {
     pub jobs: Mutex<Jobs>,
+    pub artwork_writes: RwLock<()>,
     checks: Mutex<HashMap<String, health::Check>>,
     requested: Notify,
     changed: Notify,
@@ -204,11 +206,11 @@ fn discover(root: PathBuf, sources: Vec<sources::Source>) -> Discovery {
     }
     found
 }
-async fn assets_present(dir: &Path, m: &Media) -> anyhow::Result<bool> {
+async fn assets_present(a: &App, dir: &Path, m: &Media) -> anyhow::Result<bool> {
     if m.duration == 0. {
         return Ok(true);
     }
-    if !m.art || !fs::try_exists(dir.join("cover.jpg")).await? {
+    if !artwork::present(&a.dir, m).await? {
         return Ok(false);
     }
     for i in 0..m.subtitles.len() {
@@ -301,6 +303,7 @@ async fn scan(
     let cfg = a.settings.read().await.clone();
     let mut previews = Vec::new();
     let mut resolver = providers::tmdb::Resolver::default();
+    let mut prepared = HashSet::new();
     for (i, (p, kind)) in paths.iter().enumerate() {
         let kind = *kind;
         stage(a, action.label(), i, p).await?;
@@ -332,12 +335,13 @@ async fn scan(
             && version == last
             && m.source_kind == Some(kind)
             && !refresh
-            && assets_present(&dir, m).await?
+            && assets_present(a, &dir, m).await?
         {
             sqlx::query("UPDATE media SET available=1 WHERE id=? AND available=0")
                 .bind(&uid)
                 .execute(&a.db)
                 .await?;
+            artwork::prepare(a, m, &mut prepared, Some((i, p))).await?;
             if cfg.previews && m.duration > 0. && !previews_present(&dir, m).await? {
                 previews.push((uid, path, dir, m.clone(), p.clone()));
             }
@@ -378,8 +382,7 @@ async fn scan(
                 .to_lowercase();
             if ext.starts_with('j') {
                 if sub.metadata()?.len() < 16_000_000 {
-                    fs::copy(sub, dir.join("cover.jpg")).await?;
-                    m.cover_written();
+                    m.cover = Some(artwork::store(&a.dir, &fs::read(sub).await?).await?);
                 }
                 continue;
             }
@@ -418,15 +421,16 @@ async fn scan(
         let label = path.strip_prefix(&a.media)?.display().to_string();
         stage(a, "Match metadata", i, &label).await?;
         if a.library
-            .interruptible(resolver.metadata(a, &mut m, &dir))
+            .interruptible(resolver.metadata(a, &mut m))
             .await?
             .is_err()
         {
             m.issue = "Metadata lookup failed".into();
         }
-        if !m.art {
+        if m.cover.is_none() {
             stage(a, "Extract cover", i, &label).await?;
             let mut c = ffmpeg();
+            let frame = a.dir.join("artwork-tmp").join(format!("{}.jpg", id()));
             c.args(["-ss", &(m.duration * 0.2).min(300.).to_string()]);
             input(&mut c, &path);
             c.args([
@@ -441,11 +445,15 @@ async fn scan(
                 "-update",
                 "1",
             ])
-            .arg(dir.join("cover.jpg"));
-            if a.library.run(&mut c, 45).await? && dir.join("cover.jpg").exists() {
-                m.cover_written();
+            .arg(&frame);
+            let result = a.library.run(&mut c, 45).await;
+            if matches!(result, Ok(true)) && fs::try_exists(&frame).await? {
+                m.cover = Some(artwork::store(&a.dir, &fs::read(&frame).await?).await?);
             }
+            let _ = fs::remove_file(frame).await;
+            result?;
         }
+        artwork::prepare(a, &m, &mut prepared, Some((i, &label))).await?;
         update(a, &uid, &m).await?;
         if !m.embedded.is_empty() {
             stage(a, "Extract subtitle tracks", i, &label).await?;
@@ -532,6 +540,9 @@ async fn scan(
             m.issue.clear();
         }
         update(a, &uid, &m).await?;
+    }
+    if !matches!(action, ScanAction::Source(_)) {
+        artwork::collect(a).await?;
     }
     let mut job = a.library.jobs.lock().await;
     job.total = total;
@@ -674,21 +685,16 @@ pub async fn list(
 pub async fn asset(
     State(a): State<App>,
     Param((uid, file)): Param<(String, String)>,
-    Extension(viewer): Extension<auth::Viewer>,
 ) -> Result<Response> {
     let valid = uuid::Uuid::parse_str(&uid).is_ok()
-        && (file == "cover.jpg"
-            || [("sheet", ".jpg"), ("sub", ".vtt")].iter().any(|(s, e)| {
-                file.strip_prefix(s)
-                    .and_then(|x| x.strip_suffix(e))
-                    .is_some_and(|n| n.parse::<u32>().is_ok())
-            }));
-    let series = uid == "series"
-        && file
-            .strip_suffix(".jpg")
-            .is_some_and(|id| id.parse::<u64>().is_ok());
-    require(valid || series, "Unknown asset")?;
-    let Ok(bytes) = fs::read(a.dir.join("assets").join(uid).join(&file)).await else {
+        && [("sheet", ".jpg"), ("sub", ".vtt")].iter().any(|(s, e)| {
+            file.strip_prefix(s)
+                .and_then(|x| x.strip_suffix(e))
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        });
+    require(valid, "Unknown asset")?;
+    let path = a.dir.join("assets").join(uid).join(&file);
+    let Ok(bytes) = fs::read(path).await else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let mime = if file.ends_with("vtt") {
@@ -696,16 +702,5 @@ pub async fn asset(
     } else {
         "image/jpeg"
     };
-    let mut response = ([("content-type", mime)], bytes).into_response();
-    // Only browser artwork is reusable. TV grants, seek sheets and subtitles
-    // keep the API's no-store default.
-    if !viewer.tv && (series || file == "cover.jpg") {
-        let headers = response.headers_mut();
-        headers.insert(
-            "cache-control",
-            "private, max-age=3600, must-revalidate".parse().unwrap(),
-        );
-        headers.insert("vary", "Cookie".parse().unwrap());
-    }
-    Ok(response)
+    Ok(([("content-type", mime)], bytes).into_response())
 }

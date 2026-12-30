@@ -1,6 +1,7 @@
+import { ArtworkImage } from './artwork'
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { art, type Stream } from './api'
+import { type Stream } from './api'
 import { codecLabel, containerLabel } from './media-labels'
 
 export const clock = (s: number) =>
@@ -77,11 +78,7 @@ export function SessionRow({
         aria-label={'Inspect ' + s.title}
       >
         <span className="session-media">
-          <img
-            src={art({ id: s.media, art_version: s.art_version })}
-            alt=""
-            onError={(e) => (e.currentTarget.hidden = true)}
-          />
+          <ArtworkImage imageKey={s.cover} size={480} />
           <span>
             <strong>{s.title}</strong>
             <small>{s.name}</small>

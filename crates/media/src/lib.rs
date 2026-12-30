@@ -71,7 +71,7 @@ pub struct Media {
     pub season: Option<u32>,
     pub episode: Option<u32>,
     pub episode_title: String,
-    pub series_art: bool,
+    pub backdrop: Option<String>,
     pub overview: String,
     pub genres: Vec<String>,
     pub tmdb: Option<u64>,
@@ -85,8 +85,7 @@ pub struct Media {
     pub container: String,
     pub audio: Vec<Track>,
     pub subtitles: Vec<String>,
-    pub art: bool,
-    pub art_version: String,
+    pub cover: Option<String>,
     pub sheets: u32,
     pub issue: String,
 }
@@ -97,12 +96,6 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
 }
 impl Media {
-    // Keep the URL stable across progress updates and unchanged scans.
-    pub fn cover_written(&mut self) {
-        self.art = true;
-        self.art_version = kino_core::id();
-    }
-
     pub fn is_series(&self) -> bool {
         self.source_kind == Some(SourceKind::Series)
     }

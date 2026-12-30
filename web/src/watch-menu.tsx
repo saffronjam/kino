@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent } from 'react'
 import { CircleCheck, CircleMinus, Ellipsis, EyeOff, Play } from 'lucide-react'
-import { episode, type Media } from './api'
-import type { Title } from './catalog'
+import { episode } from './api'
+import { watchOptions, type WatchTarget } from './catalog'
 
 export type ChangeProgress = (media: string[], action: 'dismiss' | 'watched' | 'unwatched') => Promise<void>
-type WatchTarget = Title | { title: string; episodes: Media[] }
 type Selection = {
   item: WatchTarget
   resume: boolean
@@ -55,8 +54,7 @@ function WatchMenu({
   const menu = useRef<HTMLDivElement>(null)
   const { item, resume, trigger, x, y, held } = selection
   const group = 'episodes' in item
-  const items = group ? item.episodes : [item]
-  const subject = group ? ('id' in item ? ' series' : ' season') : ''
+  const { items, subject, canWatch, canUnwatch } = watchOptions(item)
 
   useLayoutEffect(() => {
     const popup = menu.current!
@@ -119,12 +117,12 @@ function WatchMenu({
           <CircleMinus size={17} /> Remove from Continue watching
         </button>
       )}
-      {items.some((m) => !m.watched) && (
+      {canWatch && (
         <button role="menuitem" tabIndex={-1} type="button" onClick={() => apply('watched')}>
           <CircleCheck size={17} /> Mark{subject} as watched
         </button>
       )}
-      {items.some((m) => m.watched) && (
+      {canUnwatch && (
         <button role="menuitem" tabIndex={-1} type="button" onClick={() => apply('unwatched')}>
           <EyeOff size={17} /> Mark{subject} as unwatched
         </button>

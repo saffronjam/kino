@@ -1,8 +1,8 @@
 use super::*;
+use crate::library::artwork;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::{StreamExt, TryStreamExt, stream};
 use std::collections::HashMap;
-use tokio::fs;
 
 const API: &str = "https://api.themoviedb.org/3";
 const LIMIT: usize = 6;
@@ -186,6 +186,7 @@ fn episode_matches(expected: &str, name: &str) -> bool {
 // for every episode, so a series does not need a new request per file.
 #[derive(Default)]
 pub struct Resolver {
+    backdrops: HashMap<u64, Option<String>>,
     seasons: HashMap<(u64, u32), Vec<Value>>,
     shows: HashMap<u64, Value>,
     searches: HashMap<(String, Option<u32>), Vec<Value>>,
@@ -311,7 +312,7 @@ impl Resolver {
         Ok(None)
     }
 
-    pub async fn metadata(&mut self, a: &App, m: &mut Media, dir: &Path) -> Result<()> {
+    pub async fn metadata(&mut self, a: &App, m: &mut Media) -> Result<()> {
         if m.is_series() && m.episode.is_none() {
             m.issue = "Check episode number".into();
             return Ok(());
@@ -339,17 +340,17 @@ impl Resolver {
             };
             m.season = Some(s);
             m.episode = Some(e);
-            let folder = a.dir.join("assets/series");
-            let backdrop = folder.join(format!("{id}.jpg"));
-            m.series_art = fs::try_exists(&backdrop).await?;
-            if !m.series_art
-                && let Some(path) = v["backdrop_path"].as_str()
-                && let Ok(bytes) = image(a, "w1280", path, 12_000_000).await
-            {
-                fs::create_dir_all(folder).await?;
-                fs::write(backdrop, bytes).await?;
-                m.series_art = true;
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.backdrops.entry(id) {
+                let key = if let Some(path) = v["backdrop_path"].as_str()
+                    && let Ok(bytes) = image(a, "w1280", path, 12_000_000).await
+                {
+                    Some(artwork::store(&a.dir, &bytes).await?)
+                } else {
+                    None
+                };
+                slot.insert(key);
             }
+            m.backdrop = self.backdrops[&id].clone();
             let Some(episode) = self.episode(a, &token, id, s, e).await? else {
                 m.issue = "Episode missing on TMDB".into();
                 return Ok(());
@@ -364,8 +365,7 @@ impl Resolver {
         m.overview = field(&data, "overview").into();
         if let Some(path) = data[key].as_str() {
             let bytes = image(a, "w1280", path, 12_000_000).await?;
-            fs::write(dir.join("cover.jpg"), bytes).await?;
-            m.cover_written();
+            m.cover = Some(artwork::store(&a.dir, &bytes).await?);
         }
         Ok(())
     }

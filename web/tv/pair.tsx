@@ -23,7 +23,7 @@ export function PairScreen({
   useEffect(
     () =>
       platform.subscribe((key) => {
-        if (key === 'back') platform.exit()
+        if (key === 'back') platform.leave()
         if (key === 'select') document.querySelector<HTMLButtonElement>('.tv-retry')?.click()
       }),
     [platform],

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Media } from '../src/api'
-import { continueWatching, filterTitles, titles } from '../src/catalog'
+import { continueWatching, filterTitles, titles, tileSource, cover } from '../src/catalog'
 
 const first = {
   id: 'a',
@@ -78,4 +78,14 @@ test('unnumbered files in a Series folder stay with the series', () => {
   const playing = { ...first, position: 30, updated: 6 }
   expect(titles([extra, playing])).toHaveLength(1)
   expect(continueWatching([extra, playing])).toEqual([playing])
+})
+
+test('select the smallest cover that fills the tile at device resolution', () => {
+  const key = 'abc'
+  expect(tileSource(key, 411, 231)).toBe('/api/artwork/abc/480.jpg')
+  expect(tileSource(key, 300, 400)).toBe('/api/artwork/abc/768.jpg')
+  expect(tileSource(key, 411, 231, 2)).toBe('/api/artwork/abc/1024.jpg')
+  expect(tileSource(key, 1100, 620)).toBe('/api/artwork/abc/original.jpg')
+  expect(cover(titles([{ ...first, cover: key, backdrop: 'def' }])[0])).toBe('def')
+  expect(cover(titles([{ ...first, cover: key }])[0])).toBe(key)
 })

@@ -35,7 +35,7 @@ export interface Platform {
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
   subscribe(listener: Listener): () => void
   lifecycle(onVisibility: (active: boolean) => void): () => void
-  exit(): void
+  leave(): void
   capabilities(media: Media): Promise<Caps>
   players(media: Media, hls: boolean, start: number): PlayerFactory[]
 }
@@ -71,9 +71,87 @@ export function keyboard(fn: Listener, codes: Record<number, Key> = {}) {
   window.addEventListener('keydown', handle)
   return () => window.removeEventListener('keydown', handle)
 }
+// A short OK activates the title on release. Consume repeats and the final
+// keyup even if opening the menu moved focus while the key was still down.
+export function watchGestures() {
+  let target: HTMLElement | null = null
+  let held = false
+  let timer: ReturnType<typeof setTimeout>
+  function cancel() {
+    clearTimeout(timer)
+    target = null
+  }
+  function show() {
+    if (target && document.activeElement === target) {
+      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    }
+    cancel()
+  }
+  function down(e: KeyboardEvent) {
+    if (
+      e.key === 'ContextMenu' &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.hasAttribute('data-watch')
+    ) {
+      e.preventDefault()
+      target = document.activeElement
+      show()
+      return
+    }
+    if (e.key !== 'Enter' && e.keyCode !== 13) {
+      cancel()
+      return
+    }
+    const node = document.activeElement
+    if (!held && (!(node instanceof HTMLElement) || !node.hasAttribute('data-watch'))) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.repeat || held || !(node instanceof HTMLElement)) return
+    held = true
+    target = node
+    timer = setTimeout(show, 500)
+  }
+  function up(e: KeyboardEvent) {
+    if (e.key !== 'Enter' && e.keyCode !== 13) return
+    if (!held) return
+    e.preventDefault()
+    const node = target
+    reset()
+    if (node && node === document.activeElement) {
+      node.click()
+    }
+  }
+  function reset() {
+    held = false
+    cancel()
+  }
+  window.addEventListener('keydown', down, true)
+  window.addEventListener('keyup', up, true)
+  window.addEventListener('blur', reset)
+  window.addEventListener('pagehide', reset)
+  document.addEventListener('visibilitychange', reset)
+  document.addEventListener('focusout', cancel)
+  return () => {
+    cancel()
+    window.removeEventListener('keydown', down, true)
+    window.removeEventListener('keyup', up, true)
+    window.removeEventListener('blur', reset)
+    window.removeEventListener('pagehide', reset)
+    document.removeEventListener('visibilitychange', reset)
+    document.removeEventListener('focusout', cancel)
+  }
+}
 export function lifecycle(fn: (active: boolean) => void) {
-  const change = () => fn(!document.hidden)
-  const hide = () => fn(false)
+  // The initial pageshow is not a resume. Some TVs also deliver both
+  // pageshow and visibilitychange when returning to the same instance.
+  let visible = !document.hidden
+  const update = (active: boolean) => {
+    if (active === visible) return
+    visible = active
+    fn(active)
+  }
+  const change = () => update(!document.hidden)
+  const hide = () => update(false)
   document.addEventListener('visibilitychange', change)
   window.addEventListener('pagehide', hide)
   window.addEventListener('pageshow', change)
