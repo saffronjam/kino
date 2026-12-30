@@ -18,6 +18,7 @@ export class Artwork {
   private running = 0
   private scheduled = false
   private warming?: ReturnType<typeof setTimeout>
+  private fade?: Animation
 
   constructor(
     private load: (path: string, signal: AbortSignal) => Promise<Blob>,
@@ -37,7 +38,7 @@ export class Artwork {
     this.entries.delete(path)
     this.entries.set(path, entry)
     const current = entry
-    const shown = !!current.url && priority() >= 1
+    const shown = !this.fade && !!current.url && priority() >= 1
     current.users.set(show, { priority, shown })
     if (current.url && shown) show(current.url)
     else this.schedule()
@@ -49,6 +50,18 @@ export class Artwork {
       }
       this.trim()
     }
+  }
+
+  // Keep loading bytes during a tab crossfade, but don't replace pixels
+  // on the moving layers. On Tizen that can stall the compositor for 100ms.
+  deferPaint(fade: Animation) {
+    this.fade = fade
+    const resume = () => {
+      if (this.fade !== fade) return
+      this.fade = undefined
+      this.schedule()
+    }
+    fade.finished.then(resume, resume)
   }
 
   private priority(entry: Cover) {
@@ -78,6 +91,7 @@ export class Artwork {
       let warm: (() => void) | undefined
       for (const [path, entry] of this.entries) {
         if (entry.url) {
+          if (this.fade) continue
           // A single download may feed Home, both Movies grids and Search.
           // Avoid decoding and repainting all four surfaces at once.
           const url = entry.url
@@ -201,6 +215,7 @@ export class Artwork {
     this.entries.delete(path)
   }
   clear() {
+    this.fade = undefined
     clearTimeout(this.warming)
     this.warming = undefined
     for (const [path, entry] of this.entries) this.remove(path, entry)

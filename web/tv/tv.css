@@ -231,12 +231,23 @@ nav > button:focus {
 .tab-stack > div::-webkit-scrollbar {
   display: none;
 }
+.tv-browser[inert],
 .tab-stack > [inert],
 .episode-surface[data-cached] {
   /* At zero, Tizen discards the layer and stalls on the first frame.
      Keep it composited below one 8-bit alpha step. */
   opacity: 0.001;
   pointer-events: none;
+}
+/* Keep the standby grid and utilities out of the first frame. Preserve
+   their geometry so the image observers can keep their existing covers. */
+.tab-stack > [data-parked],
+.tab-stack[data-single-grid] .result-sets > [inert],
+.episode-surface[data-parked] {
+  visibility: hidden;
+  opacity: 0;
+  will-change: auto;
+  transition: none;
 }
 section,
 .tiles {
@@ -605,10 +616,6 @@ h2 small {
   position: fixed;
   inset: 0;
 }
-.tv-browser[inert] {
-  visibility: hidden;
-  pointer-events: none;
-}
 /* An opaque surface keeps the grid underneath ready to reveal. Hiding
    the grid makes Tizen repaint every visible thumbnail on Back. */
 .nested {
@@ -915,6 +922,40 @@ h2 small {
 }
 .controls aside button[aria-pressed='true']:not(:focus) {
   color: var(--accent);
+}
+.controls .playback-info {
+  width: 650px;
+  padding: 32px 36px;
+  font-size: 24px;
+  background: #17171af5;
+  border: 1px solid #ffffff20;
+}
+.playback-info h2 {
+  margin-bottom: 12px;
+  font-size: 32px;
+}
+.playback-info p {
+  color: #dedee0;
+}
+.playback-info dl {
+  margin: 24px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.playback-info dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+.playback-info dt {
+  flex: none;
+  color: var(--muted);
+}
+.playback-info dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .captions {
   position: absolute;

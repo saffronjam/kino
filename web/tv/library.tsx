@@ -79,7 +79,10 @@ export function Photo({
           },
           () => {
             if (!image.closest('[inert]')) return rank
-            return eager && image.closest('.tab-stack[data-warm]') ? 0.5 : 0
+            if (!eager || !image.closest('.tab-stack[data-warm]')) return 0
+            // Give the first screen of each library tab the same priority
+            // as overscan. The alternate watched grid can trickle in later.
+            return rank === 2 && image.closest('.result-sets > div:not([inert])') ? 1 : 0.5
           },
         )
       } else {
@@ -124,7 +127,9 @@ export function Gallery({
   const prefix = title || 'browse'
   // On the 1080p canvas this covers the first screen and the next row.
   const firstScreen = grid ? 16 : 9
-  const [limit, extend] = useState(batch)
+  // Two mosaic groups cover the TV and its overscan. Add larger batches
+  // only when the viewer gets close to the end of those rows.
+  const [limit, extend] = useState(grid ? batch : 12)
   const edge = useRef<HTMLButtonElement>(null)
   const more = limit < items.length
   useLayoutEffect(() => {

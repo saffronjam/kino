@@ -18,14 +18,14 @@ import {
 import Hls from 'hls.js'
 import { type Media, api, episode, message } from './api'
 import { CaptionsLayer, type Cue } from './captions'
-import { average, clock, Facts, formats } from './playback'
+import { clock, PlaybackFacts } from './playback'
 import { audioLabel, subtitleLabel } from './media-labels'
 import { BusyIcon } from './busy-icon'
 import type { Preferences } from './settings'
 
 import { type Plan, labels, vtt, bufferedAhead } from '../shared/playback'
-import { capabilities } from '../shared/capabilities'
-export { capabilities } from '../shared/capabilities'
+import { capabilities as probe } from '../shared/capabilities'
+export const capabilities = (m: Media, video: HTMLVideoElement) => probe(m, video, Hls.isSupported())
 export { bufferedAhead, vtt } from '../shared/playback'
 export default function Player({
   fromLibrary,
@@ -553,17 +553,7 @@ export default function Player({
               <X size={17} />
             </button>
           </div>
-          <p>{s.pipeline.decision}</p>
-          <Facts
-            rows={{
-              Mode: s.mode,
-              ...formats(s),
-              'Browser buffer': browserBuffer.toFixed(1) + ' s',
-              'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
-              'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
-              Subtitles: m.subtitles[sub] ? subtitleLabel(m.subtitles[sub]) : 'Off',
-            }}
-          />
+          <PlaybackFacts stream={s} buffer={browserBuffer} subtitle={m.subtitles[sub]} />
           {admin && (
             <a className="activity-link" href="#admin/activity" target="_blank" rel="noreferrer">
               Server activity

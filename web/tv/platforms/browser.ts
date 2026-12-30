@@ -1,7 +1,28 @@
-import Hls from 'hls.js'
+import type Hls from 'hls.js'
 import { bufferedAhead } from '../../shared/playback'
 import { capabilities } from '../../shared/capabilities'
 import { keyboard, lifecycle, type Engine, type Platform, type VideoEvents } from './platform'
+
+// Samsung normally uses AVPlay. Parse the bundled HLS fallback only if
+// the HTML engine actually needs it, or the browser preview probes it.
+let library: Promise<typeof Hls> | undefined
+function loadHls() {
+  return (library ??= new Promise<typeof Hls>((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = 'hls.min.js'
+    const failed = () => {
+      library = undefined
+      reject(Error('Could not load the HLS player'))
+    }
+    script.onload = () => {
+      const player = (window as Window & { Hls?: typeof Hls }).Hls
+      if (player) resolve(player)
+      else failed()
+    }
+    script.onerror = failed
+    document.head.append(script)
+  }))
+}
 
 export function htmlPlayer(host: HTMLElement, events: VideoEvents): Engine {
   const el = document.createElement('video')
@@ -24,11 +45,13 @@ export function htmlPlayer(host: HTMLElement, events: VideoEvents): Engine {
   return {
     name: 'HTML video',
     async open(url, adaptive, start, remaining) {
+      const Hls = adaptive ? await loadHls() : undefined
+      if (closed) return
       const metadata = new Promise<void>((resolve, reject) => {
         rejectPending = reject
         el.onloadedmetadata = () => resolve()
       })
-      if (adaptive && Hls.isSupported()) {
+      if (Hls?.isSupported()) {
         hls = new Hls({
           startPosition: 0,
           liveSyncDurationCount: 25,
@@ -81,6 +104,7 @@ export const browser: Platform = {
   subscribe: keyboard,
   lifecycle,
   leave: () => window.close(),
-  capabilities: (m) => capabilities(m, document.createElement('video')),
+  capabilities: async (m) =>
+    capabilities(m, document.createElement('video'), (await loadHls()).isSupported()),
   players: () => [htmlPlayer],
 }

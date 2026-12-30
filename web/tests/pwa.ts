@@ -9,7 +9,8 @@ export async function checkArtwork(page: Page, origin: string) {
     .browser()!
     .newPage({ storageState: await page.context().storageState() })
   try {
-    const covers = tab.locator('.mosaic-photo img')
+    // The tile's ResizeObserver chooses its URL after the first layout.
+    const covers = tab.locator('.mosaic-photo img[src]')
     async function transfers() {
       await expect(covers).toHaveCount(2)
       return covers.evaluateAll(async (images) => {

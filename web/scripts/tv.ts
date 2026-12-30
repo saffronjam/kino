@@ -17,6 +17,9 @@ if (
 const out = preview ? 'dist-tv-preview' : 'dist-tv'
 rmSync(out, { force: true, recursive: true })
 mkdirSync(out)
+// Packaged file: pages can load local classic scripts without an ES module server.
+copyFileSync('node_modules/hls.js/dist/hls.min.js', out + '/hls.min.js')
+copyFileSync('node_modules/hls.js/LICENSE', out + '/hls.LICENSE.txt')
 await build({
   entryPoints: ['tv/main.tsx'],
   bundle: true,
@@ -39,6 +42,7 @@ writeFileSync(
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=1920">
 <title>Kino</title><link rel="stylesheet" href="app.css">
+<link rel="preload" href="app.js" as="script">
 ${preview ? '' : '<script src="$WEBAPIS/webapis/webapis.js"></script>'}
 </head><body><div id="root"></div><script src="app.js"></script></body></html>`,
 )

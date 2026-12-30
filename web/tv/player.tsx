@@ -3,6 +3,7 @@ import { Activity, ArrowLeft, Check, ClosedCaption, Pause, Play, SlidersHorizont
 import { episode, isSeriesItem, type Media } from '../src/api'
 import { episodeName } from '../src/catalog'
 import { audioLabel, subtitleLabel } from '../src/media-labels'
+import { PlaybackFacts } from '../src/playback'
 import { CaptionsLayer, type Cue } from '../src/captions'
 import type { Preferences } from '../src/settings'
 import { labels, vtt, type Plan } from '../shared/playback'
@@ -27,7 +28,7 @@ const clock = (time: number) =>
 
 export function Player({ platform, client, media: m, start, prefs, back }: Props) {
   const [request, open] = useState({ position: start, quality: prefs.quality, audio: 0 })
-  const [info, show] = useState<{ plan: Plan; engine: string; quality: string }>()
+  const [info, show] = useState<{ plan: Plan; engine: string; quality: string; buffer?: number }>()
   const [error, fail] = useState(''),
     [loading, wait] = useState(true),
     [paused, pause] = useState(false)
@@ -81,9 +82,9 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       host.current!,
       { ...request, previous: previous.current },
       {
-        info: (plan, engine, quality) => {
+        info: (plan, engine, quality, buffer) => {
           previous.current = plan.stream.id
-          show({ plan, engine, quality })
+          show({ plan, engine, quality, buffer })
         },
         position: time,
         waiting: (value) => {
@@ -193,6 +194,8 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       }
       if (!displayed) wakeTimeline.current = ['up', 'left', 'right', 'rewind', 'forward'].includes(key)
       wake()
+      // Reveal the playhead before treating a direction as a seek.
+      if (!displayed && (key === 'left' || key === 'right')) return
       if (key === 'play' || key === 'pause' || key === 'toggle') {
         toggle(key === 'toggle' ? !paused : key === 'pause')
         return
@@ -283,7 +286,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
           displayed && (
             <div className="controls">
               {panel && (
-                <aside aria-label={panel}>
+                <aside aria-label={panel} className={panel === 'Info' ? 'playback-info' : undefined}>
                   {panel === 'Subtitles' ? (
                     <>
                       <h2>Subtitles</h2>
@@ -314,16 +317,15 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
                   ) : (
                     <>
                       <h2>Playback info</h2>
-                      <p>
-                        {info?.engine} · {s?.mode}
-                      </p>
-                      <p>
-                        {m.width} × {m.height} · {m.video.toUpperCase()} · {m.container.toUpperCase()}
-                      </p>
-                      {s?.worker && (
-                        <p>
-                          {s.pipeline.encoder} · {s.speed.toFixed(1)}× · {Math.round(s.buffer)} s ahead
-                        </p>
+                      {s && info ? (
+                        <PlaybackFacts
+                          stream={s}
+                          engine={info.engine}
+                          buffer={info.buffer}
+                          subtitle={subError ? 'Unavailable' : m.subtitles[sub]}
+                        />
+                      ) : (
+                        <p>Opening stream…</p>
                       )}
                     </>
                   )}

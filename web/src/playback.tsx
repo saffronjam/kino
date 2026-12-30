@@ -2,7 +2,7 @@ import { ArtworkImage } from './artwork'
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { type Stream } from './api'
-import { codecLabel, containerLabel } from './media-labels'
+import { codecLabel, containerLabel, subtitleLabel } from './media-labels'
 
 export const clock = (s: number) =>
   new Date(Math.max(0, s) * 1000).toISOString().slice(s < 3600 ? 14 : 11, 19)
@@ -46,6 +46,35 @@ export function formats(s: Stream) {
     'Decode & scale': p.filters,
     'Tone mapping': p.hdr && !p.copy_video ? 'HDR → SDR' : '',
   }
+}
+
+export function PlaybackFacts({
+  stream: s,
+  engine,
+  buffer,
+  subtitle,
+}: {
+  stream: Stream
+  engine?: string
+  buffer?: number
+  subtitle?: string
+}) {
+  return (
+    <>
+      <p>{engine ? s.pipeline.decision.replace(/\bbrowser\b/g, 'TV') : s.pipeline.decision}</p>
+      <Facts
+        rows={{
+          Mode: s.mode,
+          Player: engine || '',
+          ...formats(s),
+          [engine ? 'TV buffer' : 'Browser buffer']: buffer === undefined ? '' : buffer.toFixed(1) + ' s',
+          'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
+          'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
+          Subtitles: subtitle ? subtitleLabel(subtitle) : 'Off',
+        }}
+      />
+    </>
+  )
 }
 
 export function SessionRow({

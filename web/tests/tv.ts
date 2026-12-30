@@ -108,6 +108,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(viewer.getByText('TV approved', { exact: true })).toBeVisible()
     const current = tv.locator('nav [aria-current]')
     await expect(current).toHaveText('Home', { timeout: 8000 })
+    await expect(tv.locator('script[src="hls.min.js"]')).toHaveCount(0)
     await expect(tv.locator('[inert] .tv-prefs .preview-backdrop')).toHaveCount(1)
     const checkCovers = () => {
       assert(covers.length > 0)
@@ -272,13 +273,19 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     const controls = tv.locator('.controls')
     await expect(controls).toBeHidden()
     await expect(video).toHaveJSProperty('paused', true)
-    await key('ArrowUp')
-    await expect(seek).toBeFocused()
     const from = await video.evaluate((v: HTMLVideoElement) => v.currentTime)
+    await key('ArrowRight')
+    await expect(seek).toBeFocused()
+    await expect(seek).toHaveAttribute('aria-valuenow', String(Math.floor(from)))
     await key('ArrowRight')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(from + 10, 0)
     await expect(video).toHaveJSProperty('paused', true)
     await expect(tv.locator('.spinner')).toHaveCount(0)
+    await key('ArrowUp')
+    await expect(controls).toBeHidden()
+    await key('ArrowLeft')
+    await expect(seek).toBeFocused()
+    await expect(seek).toHaveAttribute('aria-valuenow', String(Math.floor(from + 10)))
     await key('ArrowLeft')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(from, 0)
     await key('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter')
@@ -290,6 +297,19 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await key('ArrowRight', 'Enter')
     const info = tv.getByRole('button', { name: 'Info' })
     await expect(tv.getByText('Playback info')).toBeVisible()
+    const stats = tv.locator('.playback-info')
+    const fact = (name: string) =>
+      stats
+        .locator('dl div')
+        .filter({ has: tv.getByText(name, { exact: true }) })
+        .locator('dd')
+    await expect(fact('Mode')).toHaveText('Direct play')
+    await expect(fact('Player')).toHaveText('HTML video')
+    await expect(fact('Source')).toHaveText('720p · H.264 · MP4')
+    await expect(fact('Output')).toHaveText('Video unchanged')
+    await expect(fact('TV buffer')).toHaveText(/\d+\.\d s/)
+    await expect(fact('Server buffer')).toHaveCount(0)
+    await expect(stats.locator('p')).toHaveText('Your TV can play the original file.')
     await expect(tv.locator('aside button')).toHaveCount(0)
     await expect(info).toBeFocused()
     await key('Enter')
@@ -302,6 +322,16 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect
       .poll(() => video.evaluate((v: HTMLVideoElement) => v.videoHeight), { timeout: 15000 })
       .toBe(480)
+    await expect(tv.locator('script[src="hls.min.js"]')).toHaveCount(1)
+    await key('ArrowRight', 'Enter')
+    await expect(fact('Mode')).toHaveText('Transcode')
+    await expect(fact('Output')).toHaveText('480p · H.264 · 1.5 Mbps')
+    for (const label of ['Encoder', 'Audio', 'Transcode speed', 'Decode & scale', 'Subtitles'])
+      await expect(fact(label)).not.toBeEmpty()
+    await expect(fact('Server buffer')).toHaveText(/\d+\.\d s/)
+    await expect(fact('Average delivery')).toHaveText(/Mbps/, { timeout: 7500 })
+    assert(await stats.evaluate((el) => el.scrollHeight <= el.clientHeight))
+    await key('Escape', 'ArrowLeft')
     await expect(video).toHaveJSProperty('paused', true)
     await key('Space')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3)
@@ -312,8 +342,24 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(tv.locator('.details [data-start]')).toBeFocused()
     await key('Enter')
     await expect(tv.locator('.player')).toBeVisible()
+    // Keep the library painted but inaccessible under the player. Tizen
+    // otherwise rebuilds every thumbnail when the viewer presses Back.
+    const library = tv.locator('.tv-browser[inert]')
+    await expect(library).toHaveAttribute('aria-hidden', 'true')
+    await expect(library).toHaveCSS('visibility', 'visible')
+    await expect(library).toHaveCSS('opacity', '0.001')
     await expect(controls).toBeVisible()
     await expect(controls).toBeHidden({ timeout: 8000 })
+    const playingAt = await video.evaluate((v: HTMLVideoElement) => v.currentTime)
+    await key('ArrowRight')
+    await expect(seek).toBeFocused()
+    await expect(video).toHaveJSProperty('paused', false)
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(playingAt + 0.5)
+    assert((await video.evaluate((v: HTMLVideoElement) => v.currentTime)) < playingAt + 5)
+    await key('ArrowUp')
+    await expect(controls).toBeHidden()
     await key('ArrowUp')
     await expect(seek).toBeFocused()
     await key('ArrowUp')
@@ -361,12 +407,19 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await tv.route(endpoint, (route) =>
     route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { items } }),
   )
+  // Hold background preparation. Home must paint on its own and an
+  // immediate remote press must still open Movies without waiting for idle.
+  const busy = await tv.addInitScript(() => {
+    window.requestIdleCallback = () => 0
+  })
   await tv.reload()
+  await busy.dispose()
   await expect(tv.locator('nav [aria-current]')).toBeFocused()
+  await expect(tv.locator('.tab-stack > [inert] > *')).toHaveCount(0)
   await tv.keyboard.press('ArrowRight')
   const tiles = tv.locator('.view .tile:not([inert] *)')
   await expect(tiles.first()).toContainText('Movie 0')
-  assert((await tiles.count()) < 40)
+  await expect(tiles).toHaveCount(12)
   const sort = tv.getByRole('combobox', { name: 'Sort by' })
   const genre = tv.getByRole('combobox', { name: 'Genre' })
   const hideWatched = tv.getByRole('button', { name: 'Hide watched movies' })
@@ -397,6 +450,7 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await expect(genre).toHaveText('Drama')
   await expect(tiles.first()).toContainText('Movie 18')
   await expect(tiles.first().getByRole('img', { name: 'Watched' })).toBeVisible()
+  await tiles.nth(11).scrollIntoViewIfNeeded()
   await tiles.nth(12).scrollIntoViewIfNeeded()
   await tiles.nth(12).focus()
   await expect(tiles.nth(12)).toHaveCSS('transform', /^matrix\(1\.035/)
@@ -427,7 +481,8 @@ async function checkLargeLibrary(tv: Page, movie: Media) {
   await expect(tiles.first()).toContainText('Movie 1')
   await hideWatched.click()
   await expect(tiles.first()).toContainText('Movie 0')
-  await tiles.last().scrollIntoViewIfNeeded()
+  await tiles.nth(11).scrollIntoViewIfNeeded()
+  await tiles.nth(35).scrollIntoViewIfNeeded()
   await tiles.nth(38).click()
   await expect(tv.locator('.details h1')).toHaveText('Movie 38')
   await tv.keyboard.press('Escape')
@@ -567,6 +622,10 @@ async function checkArtworkPressure(tv: Page, movie: Media) {
   const tile = tv.locator('.view .tile:not([inert] *)').first()
   const movieTile = tv.locator('.view .tile[data-id$=cache-home]')
   await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  // Wait for both utilities to mount before testing their suspension.
+  await expect(tv.locator('.tab-stack > [data-parked]')).toHaveCount(2)
+  await expect(tv.locator('.tab-stack .tv-prefs')).toBeHidden()
+  await expect(tv.locator('.tab-stack[data-single-grid]')).toHaveCount(1)
   await movieTile.focus()
   await tv.keyboard.down('Enter')
   await expect(tv.getByRole('menuitem', { name: 'Mark as watched' })).toBeVisible()
@@ -611,10 +670,20 @@ async function checkArtworkPressure(tv: Page, movie: Media) {
     Array.from(el.querySelectorAll<HTMLImageElement>('.episodes img')).slice(0, 5),
   )
   await tv.evaluate(() => {
-    window.close = () => window.dispatchEvent(new Event('pagehide'))
+    window.close = () => {
+      document.body.dataset.background = 'true'
+      window.dispatchEvent(new Event('pagehide'))
+    }
   })
   for (let i = 0; i < 3; i++) await tv.keyboard.press('Escape')
+  await expect(tv.locator('body')).toHaveAttribute('data-background', 'true')
   await expect(tv.locator('nav [aria-current]')).toHaveText('Home')
+  // Keep the library panels ready. The utilities can be restored after
+  // the user has stopped switching tabs.
+  await expect(tv.locator('.tab-stack > [data-parked]')).toHaveCount(2)
+  await expect(tv.locator('.tab-stack > div:nth-child(2)')).toHaveCSS('visibility', 'visible')
+  await expect(tv.locator('.tab-stack > div:nth-child(3)')).toHaveCSS('visibility', 'visible')
+  await expect(surface).toHaveCSS('visibility', 'hidden')
   await tv.evaluate(() => window.dispatchEvent(new Event('pageshow')))
   await tv.keyboard.press('ArrowRight')
   await tv.keyboard.press('ArrowRight')
@@ -649,7 +718,7 @@ async function checkArtworkPressure(tv: Page, movie: Media) {
   await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
   // The Home mosaic and Search use different versions of the same cover.
   const cached = ['first/1024.jpg', 'first/480.jpg']
-  assert.deepEqual(home, cached)
+  await expect.poll(() => home).toEqual(cached)
   // Simulate a later cold start where IndexedDB opens after first paint.
   const slow = await tv.addInitScript(() => {
     const now = Date.now
@@ -668,6 +737,10 @@ async function checkArtworkPressure(tv: Page, movie: Media) {
   libraryReads = 0
   await tv.reload()
   await expect(movieTile.locator('img')).toHaveAttribute('src', /^blob:/)
+  await expect(tv.locator('.tab-stack input[type=search] + section .tile img').first()).toHaveAttribute(
+    'src',
+    /^blob:/,
+  )
   await slow.dispose()
   assert.deepEqual(home, cached)
   assert.equal(libraryReads, 1)

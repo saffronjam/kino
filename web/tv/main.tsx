@@ -1,7 +1,7 @@
 import { ActionPopup, popupKey, type Popup } from './actions'
 import { watchGestures } from './platforms/platform'
 import type { ChangeProgress } from '../src/watch-menu'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { ArrowLeft, LogOut, Search, UserRound } from 'lucide-react'
@@ -53,6 +53,100 @@ function retainSelection(active: HTMLElement) {
   const group = active.closest('.episode-rows, .shelves') ?? active.closest('.tiles')
   group?.setAttribute('data-retained', '')
   active.setAttribute('data-retained', '')
+}
+
+// Mount Home first. Keep the three library tabs painted across short trips
+// to Samsung Home. Repainting them on resume can block a whole crossfade.
+function useTabs(section: Entry['page'], background: boolean, episodes: boolean) {
+  type Surface = Section | 'alternate'
+  const [tabs, setTabs] = useState<Partial<Record<Surface, 'warm' | 'parked'>>>({ Home: 'warm' })
+  const [visible, setVisible] = useState(!document.hidden)
+  const [keepEpisodes, setKeepEpisodes] = useState(false)
+  useEffect(() => {
+    if (episodes && visible) setKeepEpisodes(true)
+  }, [episodes, visible])
+  const park = useCallback(() => {
+    setKeepEpisodes(false)
+    setTabs((previous) => {
+      const parked = { ...previous }
+      for (const page of utilities) if (parked[page]) parked[page] = 'parked'
+      delete parked.alternate
+      return parked
+    })
+  }, [])
+  const pending = useRef(0)
+  useEffect(() => {
+    const cancelLeave = () => {
+      cancelAnimationFrame(pending.current)
+      pending.current = 0
+    }
+    const unsubscribe = platform.lifecycle((active) => {
+      cancelLeave()
+      // Tizen can suspend JS as soon as the visibility event returns.
+      flushSync(() => {
+        setVisible(active)
+        if (!active) park()
+      })
+    })
+    return () => {
+      cancelLeave()
+      unsubscribe()
+    }
+  }, [park])
+  const leave = useCallback(() => {
+    if (pending.current) return
+    // Drop the extra layers before Tizen suspends the app.
+    flushSync(park)
+    pending.current = requestAnimationFrame(() => {
+      pending.current = requestAnimationFrame(() => {
+        pending.current = 0
+        platform.leave()
+      })
+    })
+  }, [park])
+  useEffect(() => {
+    if (!visible) return
+    const active = nav.find((page) => page === section)
+    if (active && tabs[active] !== 'warm') {
+      setTabs((previous) => ({ ...previous, [active]: 'warm' }))
+      return
+    }
+    // At Home only prepare the two neighboring libraries. Mount the
+    // utilities for layout and cache hits, but avoid rasterizing them
+    // until the user moves in their direction. A direct visit always wins.
+    const next =
+      sections.find((page) => tabs[page] !== 'warm') ??
+      (section === 'Movies' && !tabs.alternate ? 'alternate' : undefined) ??
+      utilities.find((page) => !tabs[page] || (section !== 'Home' && tabs[page] !== 'warm'))
+    if (!next || !background) return
+    const state = section === 'Home' && (next === 'Search' || next === 'Account') ? 'parked' : 'warm'
+    // Prepare the adjacent mosaic early on a cold launch. Search and
+    // Account can wait for a break in navigation, including on resume.
+    const delay = next === 'Movies' ? 0 : next === 'Series' ? 420 : 750
+    let idle = 0
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      cancelIdleCallback(idle)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        idle = requestIdleCallback(
+          () => {
+            startTransition(() => setTabs((previous) => ({ ...previous, [next]: state })))
+          },
+          { timeout: next === 'Movies' ? 45 : 500 },
+        )
+      }, delay)
+    }
+    const frame = requestAnimationFrame(schedule)
+    window.addEventListener('keydown', schedule)
+    return () => {
+      window.removeEventListener('keydown', schedule)
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      cancelIdleCallback(idle)
+    }
+  }, [tabs, visible, section, background])
+  return { tabs, leave, keepEpisodes }
 }
 
 function Library({ client }: { client: TVClient }) {
@@ -144,12 +238,21 @@ function Library({ client }: { client: TVClient }) {
     },
     [push],
   )
+  const ready = !!data
+  const { tabs, leave, keepEpisodes } = useTabs(section, ready && !nested && !playing && !popup, episodes)
+  useLayoutEffect(() => {
+    const pane = root.current?.querySelector('.tab-stack > .view')
+    const fade = pane
+      ?.getAnimations()
+      .find((a) => a instanceof CSSTransition && a.transitionProperty === 'opacity')
+    if (fade) client.artwork.deferPaint(fade)
+  }, [section, client])
   const back = useCallback(() => {
     const active = document.activeElement
     if (active instanceof HTMLElement && active.closest('.episode-surface.view')) retainSelection(active)
-    if (!nested && section === 'Home') platform.leave()
+    if (!nested && section === 'Home') leave()
     else setHistory((stack) => (stack.length > 1 ? stack.slice(0, -1) : [{ page: 'Home' }]))
-  }, [nested, section])
+  }, [leave, nested, section])
   const change: ChangeProgress = async (media, action) => {
     const dismiss = action === 'dismiss'
     const watched = action === 'watched'
@@ -175,18 +278,20 @@ function Library({ client }: { client: TVClient }) {
       fail(message(e))
     }
   }
-  const ready = !!data
-  // Decode the other tabs' first screens one image at a time after the
-  // foreground has settled. Opening details or starting playback stops this.
+  // On launch, get the adjacent mosaic ready as soon as Home has painted.
+  // A tab change, opening details or starting playback stops background work.
   useEffect(() => {
     const stack = root.current?.querySelector<HTMLElement>('.tab-stack')
     if (!stack || !ready || nested || playing || section === 'Account') return
     let timer: ReturnType<typeof setTimeout>
     const frame = requestAnimationFrame(() => {
-      timer = setTimeout(() => {
-        stack.dataset.warm = ''
-        client.artwork.schedule()
-      }, 450)
+      timer = setTimeout(
+        () => {
+          stack.dataset.warm = ''
+          client.artwork.schedule()
+        },
+        section === 'Home' ? 0 : 450,
+      )
     })
     return () => {
       cancelAnimationFrame(frame)
@@ -435,15 +540,16 @@ function Library({ client }: { client: TVClient }) {
               ))}
             </nav>
           </header>
-          <div className="tab-stack">
+          <div className="tab-stack" data-single-grid={!tabs.alternate || undefined}>
             {nav.map((page) => (
               <div
                 key={page}
                 className={page === section ? (nested ? 'underlay' : 'view') : undefined}
+                data-parked={(page !== section && tabs[page] !== 'warm') || undefined}
                 inert={page !== section}
                 aria-hidden={page !== section}
               >
-                {panels[page]}
+                {(page === section || tabs[page]) && panels[page]}
               </div>
             ))}
           </div>
@@ -454,6 +560,7 @@ function Library({ client }: { client: TVClient }) {
           <div
             key={show.id}
             data-cached={!episodes || undefined}
+            data-parked={(!episodes && !keepEpisodes) || undefined}
             className={'episode-surface nested' + (current.page === 'Episodes' ? ' view' : '')}
             inert={current.page !== 'Episodes'}
             aria-hidden={current.page !== 'Episodes'}

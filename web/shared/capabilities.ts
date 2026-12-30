@@ -1,6 +1,5 @@
-import Hls from 'hls.js'
 import type { Media } from '../src/api'
-export async function capabilities(m: Media, video: HTMLVideoElement) {
+export async function capabilities(m: Media, video: HTMLVideoElement, hlsSupported: boolean) {
   const codecs: Record<string, string> = {
     h264: 'avc1.640028',
     hevc: 'hvc1.1.6.L120.B0',
@@ -75,7 +74,7 @@ export async function capabilities(m: Media, video: HTMLVideoElement) {
   }
   return {
     direct,
-    hls: Hls.isSupported() || Boolean(video.canPlayType('application/vnd.apple.mpegurl')),
+    hls: hlsSupported || Boolean(video.canPlayType('application/vnd.apple.mpegurl')),
     maxHeight,
   }
 }

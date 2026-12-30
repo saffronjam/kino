@@ -275,6 +275,33 @@ test('TV artwork recovers from transport and decode failures without remounting'
   cache.clear()
 })
 
+test('TV covers load during a fade and paint after the latest transition ends or cancels', async () => {
+  const first = Promise.withResolvers<Animation>()
+  const second = Promise.withResolvers<Animation>()
+  const shown: string[] = []
+  let loads = 0
+  const cache = new Artwork(async () => {
+    loads++
+    return new Blob(['image'])
+  })
+  cache.deferPaint({ finished: first.promise } as Animation)
+  cache.acquire('A', (url) => shown.push(url))
+  await Bun.sleep(0)
+  expect(loads).toBe(1)
+  expect(shown).toHaveLength(0)
+  cache.deferPaint({ finished: second.promise } as Animation)
+  first.reject()
+  cache.acquire('A', (url) => shown.push(url))
+  await Bun.sleep(0)
+  expect(shown).toHaveLength(0)
+  second.resolve({} as Animation)
+  await Bun.sleep(0)
+  expect(shown).toHaveLength(2)
+  expect(shown[0]).toBe(shown[1])
+  expect(loads).toBe(1)
+  cache.clear()
+})
+
 test('hidden TV tiles share a download and wait to decode until visible', async () => {
   let loads = 0
   let priority = 0

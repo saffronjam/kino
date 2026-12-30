@@ -7,7 +7,7 @@ export type Request = { position: number; quality: string; audio: number; previo
 type Callbacks = {
   position: (value: number) => void
   waiting: (loading: boolean) => void
-  info: (plan: Plan, engine: string, quality: string) => void
+  info: (plan: Plan, engine: string, quality: string, buffer?: number) => void
   error: (text: string) => void
   end: () => void
 }
@@ -79,7 +79,7 @@ export function begin(
         await attach({ ...next, options: plan.options })
       } else {
         plan = { ...next, options: plan.options }
-        if (engine) notify.info(plan, engine.name, quality)
+        if (engine) notify.info(plan, engine.name, quality, engine.buffered())
       }
     } finally {
       working = false
@@ -139,6 +139,7 @@ export function begin(
         if (!active()) return
         ready = true
         if (paused) engine.pause()
+        notify.info(plan, engine.name, quality, engine.buffered())
         notify.waiting(false)
         return
       } catch {

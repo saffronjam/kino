@@ -8,7 +8,10 @@ export type SamsungWindow = {
     productinfo?: { isUdPanelSupported: () => boolean }
   }
   tizen: {
-    tvinputdevice: { registerKey(name: string): void }
+    tvinputdevice: {
+      registerKey(name: string): void
+      registerKeyBatch(names: string[], ready: () => void, failed: () => void): void
+    }
     application: { getCurrentApplication(): { hide(): void } }
   }
 }
@@ -28,27 +31,23 @@ const codes: Record<number, Key> = {
 }
 export function samsung(win: SamsungWindow): Platform {
   const { tizen, webapis } = win
-  for (const key of [
-    'MediaPlay',
-    'MediaPause',
-    'MediaPlayPause',
-    'MediaStop',
-    'MediaFastForward',
-    'MediaRewind',
-  ]) {
-    try {
-      tizen.tvinputdevice.registerKey(key)
-    } catch {
-      /* Models expose different transport keys. */
+  const keys = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaFastForward', 'MediaRewind']
+  function individually() {
+    for (const key of keys) {
+      try {
+        tizen.tvinputdevice.registerKey(key)
+      } catch {
+        /* Models expose different transport keys. */
+      }
     }
   }
-  const native: PlayerFactory = (host, events) => nativePlayer(webapis.avplay, host, events)
-  let maxHeight = 1080
   try {
-    if (webapis.productinfo?.isUdPanelSupported()) maxHeight = 2160
+    tizen.tvinputdevice.registerKeyBatch(keys, () => {}, individually)
   } catch {
-    /* Use HD when the panel API is unavailable. */
+    individually()
   }
+  const native: PlayerFactory = (host, events) => nativePlayer(webapis.avplay, host, events)
+  let maxHeight: number | undefined
   return {
     name: 'Samsung TV',
     storage: localStorage,
@@ -56,6 +55,13 @@ export function samsung(win: SamsungWindow): Platform {
     lifecycle,
     leave: () => tizen.application.getCurrentApplication().hide(),
     async capabilities(m) {
+      if (!maxHeight) {
+        try {
+          maxHeight = webapis.productinfo?.isUdPanelSupported() ? 2160 : 1080
+        } catch {
+          maxHeight = 1080
+        }
+      }
       // AVPlay probes the actual file on open. Retry through the server on unsupported profiles.
       const direct =
         m.height <= maxHeight &&
