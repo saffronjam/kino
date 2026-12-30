@@ -12,7 +12,7 @@ docker run -d --name kino-server \
   -p 127.0.0.1:8080:8080 \
   --mount type=bind,src="$MEDIA",dst=/media,readonly \
   --volume kino-server-state:/state \
-  ghcr.io/saffronjam/kino-server:v0.0.12
+  ghcr.io/saffronjam/kino-server:v0.0.13
 ```
 
 Open [localhost:8080](http://localhost:8080). When the page says **Bootstrap required**, run this once in a private terminal.
@@ -64,6 +64,10 @@ Under **Administration**, check **Library jobs** for scan progress and **Review 
 
 In **Library jobs**, use **Pause** and **Resume** to keep your place. **Cancel** stops the selected scan or refresh, including a paused job, or removes a queued job. Completed changes stay in the library. Other jobs, automatic scans and playback continue. After moving files, scan their new folder to pick them up.
 
+Kino stores each distinct cover and series backdrop once in the server's `artwork/` directory. Library jobs prepare 480, 768 and 1024 pixel widths for tiles. Detail pages use the original. A normal scan repairs missing sizes. Full scans reclaim unused artwork after at least 24 hours. Seek previews and subtitles stay separate.
+
+When upgrading to v0.0.13, allow space for a copy of the existing covers during the one-time import. The first scan builds the smaller images. Existing media and watch history stay in place. Update the Samsung widget alongside the server because the artwork URLs changed.
+
 Local artwork and seek previews work without provider accounts. For optional TMDB and OpenSubtitles credentials, supply a persistent 32-byte hex `KINO_SECRET_KEY` to the server before editing secrets in **Integrations**. Back up the key separately. [Environment settings](../AGENTS.md#separate-hosts-and-secrets) lock individual fields.
 
 Kino uses the name after the episode number when TMDB has no episode title. With TMDB configured, Kino looks up episode names, summaries and stills by season and episode. A filename with an episode name can also distinguish shows with the same title.
@@ -82,7 +86,7 @@ docker run -it --name kino-worker \
   --volume kino-worker-state:/state \
   -e KINO_SERVER=http://localhost:8080 \
   -e KINO_WORKER_NAME=local \
-  ghcr.io/saffronjam/kino-worker:v0.0.12
+  ghcr.io/saffronjam/kino-worker:v0.0.13
 ```
 
 Detach with Ctrl-P then Ctrl-Q. Under **Workers**, enable the devices Kino may use. The example uses software encoding. Hardware encoding requires passing the device to the worker and making the matching drivers available. Check **Compatibility** for probe results and **Activity** for the playback path of each stream.
