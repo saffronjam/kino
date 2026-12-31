@@ -102,6 +102,7 @@ function Stream({
   }) {
   const [autoplay, setAutoplay] = useState(true)
   const [trace] = useState(() => new PlaybackTrace())
+  const screenAction = useRef<'playback' | 'show' | 'hide'>('playback')
   const pauseRequested = useRef(false),
     video = useRef<HTMLVideoElement>(null),
     engine = useRef<Hls | null>(null),
@@ -122,7 +123,8 @@ function Stream({
     [paused, setPaused] = useState(false),
     [panel, open] = useState<'' | 'info' | 'subs' | 'quality'>(''),
     [locked, lock] = useState(false),
-    [hidden, hide] = useState(startHidden)
+    [overlay, setOverlay] = useState<'visible' | 'idle' | 'hidden'>(startHidden ? 'idle' : 'visible')
+  const quiet = !panel && !error && (overlay === 'hidden' || (overlay === 'idle' && !paused))
   const transition = useEpisodeTransition(loading)
   const popup = panel || (locked ? 'info' : '')
   const [audio, selectAudio] = useState(0),
@@ -377,9 +379,9 @@ function Stream({
     else finish()
   }
   function wake() {
-    hide(false)
+    setOverlay('visible')
     clearTimeout(idle.current)
-    idle.current = window.setTimeout(() => hide(true), 3200)
+    idle.current = window.setTimeout(() => setOverlay('idle'), 3200)
   }
   const begin = useEffectEvent(() => {
     video.current!.volume = volume
@@ -513,11 +515,7 @@ function Stream({
     </button>
   )
   return (
-    <div
-      className={'player' + (hidden && !panel && !paused && !error ? ' quiet' : '')}
-      onPointerMove={wake}
-      onPointerDown={wake}
-    >
+    <div className={'player' + (quiet ? ' quiet' : '')} onPointerMove={wake} onPointerDown={wake}>
       <video
         ref={video}
         className="frame"
@@ -570,7 +568,19 @@ function Stream({
       {transition.shade}
       <div
         className={'screen' + (error ? ' interrupted' : '')}
-        onClick={() => (panel ? open('') : toggle())}
+        onPointerDown={(e) => {
+          // Capture the tap's intent before pointer-down bubbles and wakes the controls.
+          if (e.isPrimary)
+            screenAction.current = e.pointerType === 'touch' ? (quiet ? 'show' : 'hide') : 'playback'
+        }}
+        onClick={() => {
+          if (panel) open('')
+          else if (screenAction.current === 'playback') toggle()
+          else if (screenAction.current === 'hide') {
+            clearTimeout(idle.current)
+            setOverlay('hidden')
+          }
+        }}
       />
       <CaptionsLayer prefs={prefs} language={m.subtitles[sub] || 'Off'} cues={cues} time={time} />
       <div className="play-header">
@@ -601,7 +611,7 @@ function Stream({
           <LoaderCircle className="spin" size={36} />
         </div>
       ) : null}
-      <CenterPlay hidden={!paused || !!error} play={toggle} label="Continue playback" />
+      <CenterPlay hidden={!paused || quiet || !!error} play={toggle} label="Continue playback" />
       {warning && (
         <button className="toast" onClick={() => warn('')}>
           {warning}
@@ -614,7 +624,7 @@ function Stream({
           segments={s?.segments}
           duration={m.duration}
           position={time}
-          controls={!hidden || paused}
+          controls={!quiet}
           skip={(to) => seek(to, 'skip_intro')}
           play={() => complete(pos.current)}
           cancel={() => setAutoplay(false)}

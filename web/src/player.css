@@ -30,6 +30,7 @@
 .player .screen {
   background: linear-gradient(to bottom, #000a, transparent 23%, transparent 65%, #000c);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .play-header {
   position: absolute;
@@ -355,6 +356,11 @@
 .stats-panel small {
   font-size: 12px;
   margin-top: 10px;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .controls .jump {
+    margin-inline-start: 6px;
+  }
 }
 @media (max-width: 720px) {
   .player {
