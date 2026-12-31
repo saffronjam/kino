@@ -107,7 +107,11 @@ impl Recorder {
                 playout: playout.into(),
                 session: session.into(),
                 job: job.into(),
-                time: millis(),
+                time: if kind == "prepare" {
+                    data["started_ms"].as_i64().unwrap_or_else(millis)
+                } else {
+                    millis()
+                },
                 position,
                 kind: kind.into(),
                 data,
@@ -135,7 +139,7 @@ impl Entry {
                 .bind(sid).bind(&self.playout).bind(field(v,"device")).bind(t).bind(t).bind(self.position).execute(&mut *c).await?;
             return Ok(());
         }
-        let job = if matches!(k, "assign" | "play") {
+        let job = if matches!(k, "prepare" | "assign" | "play") {
             sqlx::query("INSERT INTO playback_jobs VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET details=json_patch(details,excluded.details)")
                 .bind(&self.job).bind(sid).bind(t).bind(v.to_string()).execute(&mut *c).await?;
             Some(&self.job)
@@ -183,15 +187,17 @@ impl Entry {
             .as_i64()
             .filter(|at| (t - 6000..=t).contains(at))
             .unwrap_or(t);
-        let sample =
-            !self.late && (k == "heartbeat" || status.is_some() || k == "seek" || k == "seeked");
+        let sample = !self.late
+            && (k == "heartbeat"
+                || status.is_some()
+                || matches!(k, "seek" | "skip_intro" | "seeked"));
         sqlx::query("UPDATE player_sessions SET
             seconds=seconds+CASE WHEN status='Playing' AND ? THEN max(0,min(?-position,(?-updated)*0.001,6)) ELSE 0 END,
             position=CASE WHEN ? THEN ? ELSE position END,updated=CASE WHEN ? THEN max(updated,?) ELSE updated END,
             status=CASE WHEN status='Completed' OR (status='Interrupted' AND ?='In progress') THEN status ELSE coalesce(?,status) END,
             problems=problems+? WHERE id=?")
-            .bind(sample && !matches!(k, "seek" | "seeked")).bind(self.position).bind(sample_time).bind(sample).bind(self.position).bind(sample).bind(sample_time).bind(status).bind(status).bind(problem).bind(sid).execute(&mut *c).await?;
-        sqlx::query("UPDATE playouts SET updated=CASE WHEN latest=? THEN ? ELSE updated END,problems=problems+? WHERE id=?")
+            .bind(sample && !matches!(k, "seek" | "skip_intro" | "seeked")).bind(self.position).bind(sample_time).bind(sample).bind(self.position).bind(sample).bind(sample_time).bind(status).bind(status).bind(problem).bind(sid).execute(&mut *c).await?;
+        sqlx::query("UPDATE playouts SET updated=CASE WHEN latest=? THEN max(updated,?) ELSE updated END,problems=problems+? WHERE id=?")
             .bind(sid).bind(t).bind(problem).bind(&self.playout).execute(&mut *c).await?;
         Ok(())
     }

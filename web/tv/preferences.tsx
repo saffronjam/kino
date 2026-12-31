@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -276,7 +277,7 @@ export function Account({ profile, host, prefs, save, disconnect }: Props) {
         <div>
           <strong>{profile.name}</strong>
           <small>
-            {profile.device} · {host}
+            <Metadata parts={[profile.device, host]} />
           </small>
         </div>
         <button disabled={!!selection} data-id="disconnect" onClick={disconnect}>

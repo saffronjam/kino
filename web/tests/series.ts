@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { strict as assert } from 'node:assert'
 import type { Media } from '../src/api'
 
@@ -80,7 +81,19 @@ export async function checkLibraryReturn(page: Page, origin: string, movie: Medi
     await expect(tab.locator('.library-view')).toBeVisible()
     await expect(tab.locator('.loading-screen')).toHaveCount(0)
     gate.resolve()
-    await expect(tab.locator('.admin')).toHaveCSS('animation-name', 'library-in')
+    const rail = tab.locator('.admin-rail')
+    const main = tab.locator('.admin-main')
+    await expect(rail).toHaveCSS('animation-name', 'library-in')
+    await expect(tab).toHaveTitle('Administration - Kino')
+    await expect(main).toHaveCSS('animation-name', 'library-in')
+    const sidebar = await rail.elementHandle()
+    const activity = await main.elementHandle()
+    await rail.getByRole('link', { name: 'Workers' }).click()
+    await expect(main.getByRole('heading', { name: 'Workers', level: 1 })).toBeVisible()
+    await expect(main).toHaveCSS('animation-name', 'library-in')
+    await expect(tab).toHaveTitle('Administration - Kino')
+    assert(await sidebar!.evaluate((el) => el.isConnected))
+    assert(await activity!.evaluate((el) => !el.isConnected))
   } finally {
     gate.resolve()
     await tab.close()
@@ -131,6 +144,13 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
     return route.fulfill({ json: {} })
   })
   await tab.route(origin + urls[1], (route) => route.fulfill({ path: 'mock/public/art/severance-still.jpg' }))
+  const intents: string[] = []
+  await tab.route(origin + '/api/prepare', (route) => {
+    const { media, release } = route.request().postDataJSON()
+    if (media) intents.push(media)
+    if (release) intents.push('release')
+    return route.fulfill({ json: { accepted: !release, job: 'mock' } })
+  })
   let attempts = 0
   await tab.route(origin + urls[2], async (route) => {
     attempts++
@@ -149,6 +169,11 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   await container.click()
   const cards = tab.locator('.episode-card')
   await expect(cards).toHaveCount(5)
+  await cards.first().focus()
+  await cards.nth(1).focus()
+  await expect.poll(() => intents).toEqual(['episode-1'])
+  await cards.nth(1).blur()
+  await expect.poll(() => intents).toEqual(['episode-1', 'release'])
   await expect(cards.locator('small')).toHaveText(items.map(() => '1h 7m'))
   await expect(cards.getByRole('img', { name: 'Watched' })).toHaveCount(1)
   const watched = cards.first().locator('.episode-thumbnail')
@@ -255,6 +280,282 @@ export async function checkSeries(page: Page, origin: string, media: Media) {
   assert.equal(attempts, 2)
   if (process.env.KINO_SCREENSHOT)
     await tab.screenshot({ path: '/tmp/kino-retry-check.jpg', animations: 'disabled' })
+  await checkAutoplay(tab, media, false)
   await tab.close()
   console.log('Series containers, episode states, responsive details, track list and inline retry passed')
+}
+
+// Use the same short test pattern for each episode, with separate stream
+// identities. Leave real viewer progress untouched.
+export async function checkAutoplay(page: Page, source: Media, tv: boolean) {
+  const items = [1, 2, 3].map((n) => ({
+    ...source,
+    title: 'Island',
+    tmdb: 123,
+    id: 'show-' + n,
+    source_kind: 'series',
+    season: n === 3 ? 2 : 1,
+    episode: n === 3 ? 1 : n,
+    episode_title: 'Part ' + n,
+    position: 0,
+    sheets: 0,
+    cover: null,
+    backdrop: null,
+    audio: [],
+    subtitles: n === 1 ? ['eng'] : [],
+    duration: n === 1 ? 120 : 18,
+    video: 'h264',
+    container: 'mp4',
+  }))
+  const base = tv ? '**/api/tv/' : '**/api/'
+  const headers = { 'access-control-allow-origin': '*' }
+  let expire = false
+  const opens: { player: string; position: number; previous?: string }[] = []
+  const started: string[] = []
+  const finished: string[] = []
+  const actions: {
+    media: string
+    kind: string
+    position: number
+    value?: number
+    nextEpisode?: number
+    nextSeason?: number
+  }[] = []
+  function collect(media: string, events: typeof actions = []) {
+    for (const e of events) {
+      if (['skip_intro', 'next_episode', 'autoplay'].includes(e.kind)) actions.push({ ...e, media })
+    }
+  }
+  const plan = (id: string) => ({
+    stream: {
+      id,
+      job: id,
+      mode: 'Direct play',
+      duration: id === 'show-1' ? 120 : 18,
+      segments:
+        id === 'show-1' ? { intro: { start: 0, end: 30 }, credits: { start: 65, end: 90 } } : undefined,
+      pipeline: { copy_video: true, copy_audio: true, video: 'h264', height: 720, container: 'mp4' },
+    },
+    offset: 0,
+    options: [],
+    url: id === 'show-1' ? '/segments.mp4' : '/pattern.mp4',
+  })
+  await page.route(base + 'library', (r) => r.fulfill({ headers, json: { items, busy: false } }))
+  await page.route(base + 'play', (r) => {
+    const body = r.request().postDataJSON()
+    opens.push(body)
+    const { media, events } = body
+    collect(media, events)
+    if (started.at(-1) !== media) started.push(media)
+    return r.fulfill({ headers, json: plan(media) })
+  })
+  await page.route(base + 'heartbeat', (r) => {
+    const { id, stop, position, events } = r.request().postDataJSON()
+    collect(id, events)
+    if (expire && !stop) {
+      expire = false
+      return r.fulfill({ status: 410, headers, json: { error: 'Playback session expired' } })
+    }
+    if (stop && position === (id === 'show-1' ? 120 : 18)) finished.push(id)
+    return r.fulfill({ headers, json: plan(id) })
+  })
+  const bytes = readFileSync(process.env.KINO_MEDIA + '/../segments.mp4')
+  await page.route('**/segments.mp4', (r) => {
+    const from = Number(
+      r
+        .request()
+        .headers()
+        .range?.match(/bytes=(\d+)/)?.[1] ?? 0,
+    )
+    return r.fulfill({
+      status: 206,
+      headers: {
+        ...headers,
+        'accept-ranges': 'bytes',
+        'content-range': 'bytes ' + from + '-' + (bytes.length - 1) + '/' + bytes.length,
+      },
+      contentType: 'video/mp4',
+      body: bytes.subarray(from),
+    })
+  })
+  await page.route('**/pattern.mp4', (r) =>
+    r.fulfill({ headers, path: process.env.KINO_MEDIA + '/Films/Summer (2026).mp4' }),
+  )
+  try {
+    if (tv) {
+      await page.reload()
+      await page.getByRole('button', { name: 'Series', exact: true }).click()
+      await page.locator('.view .tile').first().click()
+      await page.locator('.episodes button').first().click()
+      await page.locator('.details [data-start]').click()
+    } else {
+      const origin = new URL(page.url()).origin
+      await page.goto('about:blank')
+      await page.goto(origin + '/#play/show-1')
+      await expect(page).toHaveTitle('Island E1S1 - Kino')
+    }
+    const next = page.getByRole('button', { name: 'Next episode' })
+    const video = page.locator('video')
+    const intro = page.getByRole('button', { name: 'Skip intro' })
+    await expect(intro).toBeVisible()
+    const subtitles = page.getByRole('button', { name: 'Subtitles', exact: true })
+    await expect(subtitles).toBeVisible()
+    await expect(next).toHaveCount(0)
+    const jump = (t: number) =>
+      video.evaluate((v: HTMLVideoElement, t) => {
+        v.currentTime = t
+      }, t)
+    if (tv) {
+      await expect(intro).toBeFocused({ timeout: 7000 })
+      await page.keyboard.press('Enter')
+    } else {
+      await page.keyboard.press('Space')
+      await expect(video).toHaveJSProperty('paused', true)
+      const slider = page.getByRole('slider', { name: 'Seek' })
+      await slider.hover()
+      const preview = page.locator('.timeline .thumbnail')
+      await expect(preview).toHaveText(/^\d\d:\d\d$/)
+      assert((await preview.boundingBox())!.width < 80, 'Time alone should fit in a compact preview')
+      for (const layer of ['.seek-fill', '.seek-head']) {
+        await expect(page.locator(layer)).toHaveCSS('transition-property', 'transform')
+        await expect(page.locator(layer)).toHaveCSS('transition-timing-function', 'linear')
+      }
+      await intro.click()
+      await expect(video).toHaveJSProperty('paused', true)
+      await page.keyboard.press('Space')
+    }
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThanOrEqual(28.9)
+    await expect(intro).toHaveCount(0)
+    const previous = opens.at(-1)!
+    const count = opens.length
+    expire = true
+    const restart = page.locator('.playback-resume').getByRole('button', { name: 'Play', exact: true })
+    await expect(restart).toBeFocused({ timeout: 7000 })
+    await expect(restart).toHaveText('')
+    await expect(restart).toHaveCSS('border-radius', '50%')
+    await expect(restart.locator('svg')).toBeVisible()
+    await expect(video).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByText('Retry with Auto')).toHaveCount(0)
+    assert.equal(opens.length, count)
+    if (tv) await page.keyboard.press('Enter')
+    else await restart.click()
+    await expect(video).toHaveJSProperty('paused', false)
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThanOrEqual(28.9)
+    assert.equal(opens.length, count + 1)
+    assert.notEqual(opens.at(-1)?.player, previous.player)
+    assert(!opens.at(-1)?.previous)
+    assert(opens.at(-1)!.position >= 28.9)
+    await jump(66)
+    await expect(next).toBeVisible()
+    await expect(next).not.toContainText('episode in')
+    await jump(91)
+    await expect(next).toHaveCount(0)
+    assert.deepEqual(started, ['show-1'])
+    await jump(102)
+    await expect(next).toBeVisible()
+    await expect(next).toContainText('episode in')
+    await expect(next).toContainText('Part 2')
+    const width = await next.evaluate((button) => button.getBoundingClientRect().width)
+    await jump(114)
+    await expect(next).toContainText(/episode in [1-6]s/)
+    assert.equal(await next.evaluate((button) => button.getBoundingClientRect().width), width)
+    const shade = page.locator('.episode-shade')
+    await expect(shade).toBeHidden()
+    const exiting = shade.evaluate(
+      (el) =>
+        new Promise<boolean>((resolve) => {
+          const observer = new MutationObserver(() => {
+            observer.disconnect()
+            resolve(
+              el
+                .getAnimations()
+                .some((a) => (a.effect as KeyframeEffect).getKeyframes().some((k) => k.opacity === '1')),
+            )
+          })
+          observer.observe(el, { attributeFilter: ['class'] })
+          setTimeout(() => {
+            observer.disconnect()
+            resolve(false)
+          }, 4000)
+        }),
+    )
+    if (tv) {
+      await expect(next).toBeFocused()
+      await page.keyboard.press('ArrowRight')
+      await expect(page.getByRole('button', { name: 'Cancel autoplay' })).toBeFocused()
+      await page.keyboard.press('ArrowLeft')
+      await expect(next).toBeFocused()
+      await page.keyboard.press('Enter')
+    } else {
+      await page.getByRole('button', { name: 'Mute' }).click()
+      await page.getByRole('button', { name: 'Fullscreen' }).click()
+      await next.click()
+    }
+    assert(await exiting, 'The previous episode should fade out before switching')
+    await expect(next).toContainText('S2 E1')
+    await expect(subtitles).toHaveCount(0)
+    await expect(shade).toHaveCSS('animation-name', 'reveal-frame')
+    await expect(shade).toBeHidden()
+    const controls = page.locator(tv ? '.player .controls' : '.player .transport')
+    await expect(controls).toHaveCSS('opacity', '1', { timeout: 1000 })
+    await expect(controls).toHaveCSS('opacity', '0', { timeout: 6000 })
+    if (!tv) {
+      await expect(page).toHaveTitle('Island E2S1 - Kino')
+      await expect(video).toHaveJSProperty('volume', 0)
+      assert(await page.evaluate(() => !!document.fullscreenElement))
+    }
+    await video.dispatchEvent('ended')
+    await expect.poll(() => started).toEqual(['show-1', 'show-2', 'show-3'])
+    await expect(next).toHaveCount(0)
+    await expect(video).toHaveJSProperty('paused', false)
+    await expect(shade).toBeHidden()
+    await expect(controls).toHaveCSS('opacity', '0', { timeout: 500 })
+    if (tv) await page.keyboard.press('ArrowRight')
+    else await page.mouse.move(100, 100)
+    await expect(controls).toHaveCSS('opacity', '1')
+    await video.dispatchEvent('ended')
+    await expect.poll(() => finished).toEqual(started)
+    assert.deepEqual(
+      actions.map((e) => [e.media, e.kind]),
+      [
+        ['show-1', 'skip_intro'],
+        ['show-1', 'next_episode'],
+        ['show-2', 'autoplay'],
+      ],
+    )
+    const [skipped, selected, automatic] = actions
+    assert(skipped.position < 22 && skipped.value === 29)
+    assert(selected.position >= 102 && selected.position < 120)
+    assert.deepEqual([selected.nextSeason, selected.nextEpisode], [1, 2])
+    assert.deepEqual([automatic.position, automatic.nextSeason, automatic.nextEpisode], [18, 2, 1])
+    await expect(video).toHaveCount(0)
+    if (tv) await expect(page.locator('nav [aria-current]')).toHaveText('Series')
+    else {
+      await expect(page).toHaveURL(/#series$/)
+      await expect(page).toHaveTitle('Kino')
+      await page.goto(page.url().split('#')[0] + '#play/show-1')
+      await expect(intro).toBeVisible()
+      await jump(66)
+      await page.getByRole('button', { name: 'Cancel autoplay' }).click()
+      await expect(next).toHaveCount(0)
+      await video.dispatchEvent('ended')
+      await expect(page).toHaveURL(/#series\/tmdb-123$/)
+      assert.equal(actions.length, 3, 'Cancelled autoplay must not record a destination')
+    }
+  } finally {
+    for (const path of [
+      base + 'library',
+      base + 'play',
+      base + 'heartbeat',
+      '**/pattern.mp4',
+      '**/segments.mp4',
+    ])
+      await page.unroute(path)
+  }
+  console.log('Episode advance, season boundary and finale passed on ' + (tv ? 'TV' : 'web'))
 }

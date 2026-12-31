@@ -7,6 +7,8 @@
   overflow: hidden;
   user-select: none;
   --pad: clamp(20px,3vw,60px);
+  --controls-bottom: var(--pad);
+  --panel-lift: 84px;
 }
 .player .frame,
 .player .screen {
@@ -15,6 +17,11 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+.player.quiet,
+.player.quiet .screen,
+.player.quiet * {
+  cursor: none;
 }
 .player .screen.interrupted {
   background: #000c;
@@ -41,23 +48,11 @@
 .now-title small {
   color: #ffffffce;
 }
-.player .mid-play,
 .seek-hint {
   position: absolute;
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-}
-.player .mid-play {
-  border-radius: 50%;
-  width: 87px;
-  height: 87px;
-  padding-left: 5px;
-  background: #08080870;
-  backdrop-filter: blur(16px);
-}
-.player .mid-play:hover {
-  background: #080808ba;
 }
 .player .seek-hint {
   display: grid;
@@ -68,7 +63,7 @@
 }
 .transport {
   position: absolute;
-  bottom: var(--pad);
+  bottom: var(--controls-bottom);
   left: var(--pad);
   right: var(--pad);
 }
@@ -80,7 +75,6 @@
   display: block;
   appearance: none;
   cursor: pointer;
-  outline-offset: 8px;
   width: 100%;
   margin: 0;
   padding: 0;
@@ -88,24 +82,103 @@
   border-radius: 50px;
   border: none;
 }
+.player input[type='range']:hover,
+.timeline:has(input:hover) {
+  --thumb-scale: 1.25;
+}
+:where(:root:not([data-pointer-focus]))
+  .player
+  :is(input[type='range']:focus-visible, .timeline:has(input:focus-visible)) {
+  --thumb-scale: 1.25;
+  --thumb-shadow: 0 0 0 2px white, 0 0 0 5px #0005;
+  @media (forced-colors: none) {
+    outline: none;
+  }
+}
 .player input::-webkit-slider-thumb {
   appearance: none;
   width: 14px;
   height: 14px;
   background: var(--accent);
   border-radius: 50%;
-  box-shadow: 0 2px 5px #0003;
+  scale: var(--thumb-scale, 1);
+  box-shadow: var(--thumb-shadow, 0 2px 5px #0003);
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      scale var(--motion-fade),
+      box-shadow var(--motion-fade);
+  }
 }
 .player input::-moz-range-thumb {
   background: var(--accent);
   border: none;
+  scale: var(--thumb-scale, 1);
+  box-shadow: var(--thumb-shadow, 0 2px 5px #0003);
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      scale var(--motion-fade),
+      box-shadow var(--motion-fade);
+  }
 }
-.player input:hover::-webkit-slider-thumb {
-  scale: 1.25;
+/* Keep native range input, keyboard and touch behavior. The two painted
+   layers interpolate between media time updates without rerendering React. */
+.timeline input {
+  position: relative;
+}
+@media (forced-colors: none) {
+  .timeline {
+    background: linear-gradient(to right, var(--accent) 7px, #ffffff50 7px);
+    border-radius: 50px;
+  }
+  .timeline input {
+    opacity: 0;
+  }
+}
+@media (forced-colors: active) {
+  .seek-track {
+    display: none;
+  }
+}
+.seek-track {
+  position: absolute;
+  inset: 0 7px;
+  pointer-events: none;
+}
+.seek-fill,
+.seek-head {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+}
+.seek-fill {
+  background: var(--accent);
+}
+.seek-head::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  translate: -50% -50%;
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: var(--thumb-shadow, 0 2px 5px #0003);
+  scale: var(--thumb-scale, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .player:not(.quiet) .seek-track[data-dragging='false'] span {
+    transition: transform 260ms linear;
+  }
+  .seek-head::after {
+    transition:
+      scale var(--motion-fade),
+      box-shadow var(--motion-fade);
+  }
 }
 .player .thumbnail {
   position: absolute;
-  width: 144px;
+  width: max-content;
   bottom: 20px;
   translate: -50% 0;
   border-radius: 9px;
@@ -114,16 +187,22 @@
   pointer-events: none;
   text-align: center;
 }
-.player .thumbnail img {
-  width: 100%;
-  aspect-ratio: 16/9;
-  object-fit: cover;
+.seek-frame {
+  width: 144px;
+  height: 81px;
+  overflow: hidden;
+}
+.seek-frame img {
+  max-width: none;
+  width: 1000%;
+  height: 1000%;
 }
 .thumbnail span {
   display: block;
   background: #111;
   font-size: 13px;
-  padding: 4px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 9px;
 }
 .controls {
   display: flex;
@@ -143,7 +222,22 @@
   height: 26px;
 }
 .controls .playback-info {
+  position: relative;
   margin-left: auto;
+}
+.controls .playback-info .info-lock {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 1px 2px #000b);
+}
+.info-lock,
+.stats-panel h3 svg {
+  color: var(--accent);
+  animation: fade-in var(--motion-fade);
 }
 .controls .playback-info[aria-expanded='true'],
 .controls .cc[aria-pressed='true'] {
@@ -177,14 +271,46 @@
 }
 .player .popup {
   right: var(--pad);
-  bottom: calc(var(--pad) + 84px);
+  bottom: calc(var(--controls-bottom) + var(--panel-lift));
   max-height: calc(100dvh - 200px);
   overflow: auto;
   background: #16171aee;
   backdrop-filter: blur(18px);
+  transition:
+    opacity var(--motion-fade),
+    transform var(--motion-panel),
+    visibility var(--motion-panel);
+}
+.player .popup[inert] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(12px);
+}
+.player .stats-panel[data-dim='true']:not([inert]) {
+  opacity: 0.84;
+}
+.player.quiet .stats-panel:not([inert]) {
+  transform: translateY(var(--panel-lift));
+}
+.stats-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .option-panel h3 {
   padding: 8px 12px;
+}
+.player .stream-options {
+  width: min(280px, 92vw);
+}
+.player .stream-option {
+  justify-content: flex-start;
+  gap: 8px;
+  text-align: left;
+  transition: background-color var(--motion-fade);
+}
+.player .stream-option svg {
+  color: var(--accent);
 }
 .player .stats-panel {
   width: min(382px, 90vw);
@@ -200,10 +326,8 @@
   width: 30px;
   padding: 5px;
 }
-.stats-panel p {
-  font-size: 14px;
-  padding: 10px 0 16px;
-  color: #dedee0;
+.stats-panel dl {
+  margin-top: 12px;
 }
 .stats-panel dl div {
   padding: 5px 0;
@@ -235,6 +359,7 @@
 @media (max-width: 720px) {
   .player {
     --pad: 4vw;
+    --controls-bottom: max(28px, env(safe-area-inset-bottom));
   }
   .player .screen {
     background: none;
@@ -263,27 +388,27 @@
     font-size: 12px;
     margin-left: 2px;
   }
-  .transport {
-    bottom: max(28px, env(safe-area-inset-bottom));
-  }
 }
 @media (max-height: 520px) {
+  .player {
+    --controls-bottom: 10px;
+    --panel-lift: 86px;
+  }
   .player .popup {
     max-height: calc(100dvh - 120px);
     top: auto;
-    bottom: 96px;
   }
   .play-header {
     top: 12px;
-  }
-  .player .transport {
-    bottom: 10px;
   }
   .timeline {
     margin-bottom: 10px;
   }
 }
 @media (max-width: 380px) {
+  .player {
+    --panel-lift: 110px;
+  }
   .controls .timecode {
     position: absolute;
     bottom: 78px;
@@ -292,5 +417,48 @@
   }
   .controls .timecode span {
     display: inline !important;
+  }
+}
+.player .up-next .primary {
+  background: var(--accent);
+  color: #16130c;
+}
+.player .up-next .primary:hover {
+  background: var(--accent-hover);
+}
+.player .up-next button:not(.primary) {
+  flex: none;
+}
+.player .up-next button:not(.primary):hover {
+  background: #37373b;
+}
+.player.quiet .up-next {
+  bottom: var(--controls-bottom);
+}
+.player:has(.stats-panel:not([inert])) .up-next {
+  right: auto;
+  left: var(--pad);
+}
+
+@media (max-width: 850px) {
+  .player:has(.stats-panel:not([inert])) .up-next {
+    bottom: auto;
+    top: var(--pad);
+    right: var(--pad);
+    left: auto;
+  }
+  .player:has(.stats-panel:not([inert])):has(.up-next) .now-title {
+    visibility: hidden;
+  }
+}
+
+.player .play-header,
+.player .transport {
+  animation: player-controls-in var(--motion-panel);
+}
+@keyframes player-controls-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
 }

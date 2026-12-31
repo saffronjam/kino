@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
@@ -51,7 +52,7 @@ import { Toggle } from './toggle'
 import { Performance } from './performance'
 import { measurements, type Usage, type Sample } from './metrics'
 import { Skeleton, useLoadingDelay } from './skeleton'
-import { SessionRow, working } from './playback'
+import { SessionList, SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
 import { LibrarySources, useSourceHealth, type Source } from './sources'
 import type { LibraryEntry } from './library-history'
@@ -68,6 +69,8 @@ type Settings = {
   history_days: number
   event_days: number
   previews: boolean
+  max_preparations: number
+  detect_segments: boolean
   subtitles: boolean
   language: string
 }
@@ -425,7 +428,7 @@ function PendingLinks({
           <Line
             key={id}
             title={label || titles[kind]}
-            detail={(label ? 'Invite · ' : '') + 'Expires ' + date(expiry)}
+            detail={(label ? 'Invite expires ' : 'Expires ') + date(expiry)}
           >
             {kind === 'invite' && (
               <Btn click={() => edit({ id, name: label })}>
@@ -456,14 +459,15 @@ function PendingLinks({
 
 function DeviceName({ device }: { device: Device }) {
   const [info, show] = useState(false)
+  const name = device.name.split(' · ')
   return (
     <>
       <span className="device-name">
-        {device.name}
+        <Metadata parts={name} />
         <button
           className="icon-btn"
           type="button"
-          aria-label={'Probe details for ' + device.name}
+          aria-label={'Probe details for ' + name.join(' ')}
           onClick={() => show(true)}
         >
           <Info size={16} />
@@ -472,7 +476,7 @@ function DeviceName({ device }: { device: Device }) {
       {info && (
         <Dialog title="Probe details" close={() => show(false)}>
           <p>
-            {device.name} · {device.kind}
+            <Metadata parts={[...name, device.kind]} />
           </p>
           {device.issues.length ? (
             <ul className="probe-list">
@@ -540,11 +544,13 @@ function WorkerDevices({
         <Line
           title={<DeviceName device={d} />}
           detail={
-            d.kind +
-            ' · ' +
-            (d.hardware_scale ? 'Hardware scaling' : d.scaling ? 'CPU scaling' : 'Scaling unavailable') +
-            ' · ' +
-            d.id
+            <Metadata
+              parts={[
+                d.kind,
+                d.hardware_scale ? 'Hardware scaling' : d.scaling ? 'CPU scaling' : 'Scaling unavailable',
+                <code key="id">{d.id}</code>,
+              ]}
+            />
           }
         >
           {!compat && (
@@ -619,7 +625,12 @@ function WorkerSettings({
     <Dialog title={w.name} className="worker-settings" close={close}>
       {error && <p role="alert">{error}</p>}
       <div className="admin-box">
-        <Line title="Accept new jobs" detail={w.id + ' · Certificate expires ' + date(w.expires)}>
+        <Line
+          title="Accept new jobs"
+          detail={
+            <Metadata parts={[<code key="id">{w.id}</code>, 'Certificate expires ' + date(w.expires)]} />
+          }
+        >
           <Toggle
             label="Accept jobs"
             checked={p.accepting}
@@ -780,6 +791,18 @@ function Config({ data, run }: { data: Settings; run: Run }) {
         <Line title="Concurrent jobs" detail="Across all workers">
           <NumberField label="Concurrent jobs" value={data.streams} save={(streams) => set({ streams })} />
         </Line>
+        <Line
+          title="Concurrent preparations"
+          detail="Across all viewers. Set to 0 to disable early buffering."
+        >
+          <NumberField
+            label="Concurrent preparations"
+            min={0}
+            max={16}
+            value={data.max_preparations}
+            save={(max_preparations) => set({ max_preparations })}
+          />
+        </Line>
         <Line title="Encode ahead" detail="Seconds of video to prepare in advance">
           <NumberField
             label="Encode ahead"
@@ -818,7 +841,14 @@ function Config({ data, run }: { data: Settings; run: Run }) {
       <p>Used when workers have equal priority. Enable devices under Workers.</p>
       <div className="admin-box">
         {data.order.map((kind, i) => (
-          <Line title={i + 1 + ' · ' + kind} key={kind}>
+          <Line
+            title={
+              <>
+                <span className="dim">{i + 1}</span> {kind}
+              </>
+            }
+            key={kind}
+          >
             <Btn disabled={!i} click={() => set({ order: move(data.order, i, i - 1) })}>
               <ArrowUp size={16} /> Up
             </Btn>
@@ -843,6 +873,16 @@ function Config({ data, run }: { data: Settings; run: Run }) {
             label="Seek previews"
             checked={data.previews}
             onChange={() => set({ previews: !data.previews })}
+          />
+        </Line>
+        <Line
+          title="Detect intros and credits"
+          detail="Check episode chapters and compare recurring audio during library scans."
+        >
+          <Toggle
+            label="Detect intros and credits"
+            checked={data.detect_segments}
+            onChange={() => set({ detect_segments: !data.detect_segments })}
           />
         </Line>
         <Line title="Download missing subtitles">
@@ -1092,13 +1132,17 @@ function ActivityView({
 }) {
   const { live } = history
   const sessions = live?.sessions
+  const preparing = sessions?.filter((s) => s.preparation).length ?? 0
   return (
     <>
       <h2>
         Playback sessions{' '}
-        <span className="count">{sessions?.length ?? (disconnected ? '—' : <Skeleton width="1em" />)}</span>
+        <span className="count">
+          {sessions ? sessions.length - preparing : disconnected ? '—' : <Skeleton width="1em" />}
+        </span>
+        {preparing > 0 && <span className="count"> {preparing} preparing</span>}
       </h2>
-      <div className="admin-box" aria-busy={!live && !disconnected}>
+      <SessionList sessions={sessions} busy={!live && !disconnected}>
         {!live && disconnected ? (
           <Line title="Live updates unavailable" />
         ) : sessions?.length === 0 ? (
@@ -1144,7 +1188,7 @@ function ActivityView({
             ))}
           </>
         )}
-      </div>
+      </SessionList>
       <h2>Workers</h2>
       <div className="admin-box" aria-busy={!workers}>
         {!workers && <PendingLine />}
@@ -1202,6 +1246,7 @@ function Resources({
           label="Metrics source"
           options={names}
           value={names[index + 1]}
+          renderOption={(name) => <Metadata parts={name.split(' · ')} />}
           onChange={(name) => select(workers[names.indexOf(name) - 1]?.id ?? '')}
         />
       </div>
@@ -1355,7 +1400,7 @@ function Review({
           close={() => show(false)}
         >
           <small>
-            {path} · {Math.round(m.duration / 60)} min
+            <Metadata parts={[path, Math.round(m.duration / 60) + ' min']} />
           </small>
           {numbering && !query && <EpisodeOptions key={id} id={id} run={run} close={() => show(false)} />}
           {numbering && !query && (
@@ -1417,9 +1462,13 @@ function Review({
                         <span>
                           {match.title}
                           <small>
-                            {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
-                              .filter(Boolean)
-                              .join(' · ')}
+                            <Metadata
+                              parts={[
+                                match.year,
+                                match.runtime && match.runtime + ' min',
+                                'TMDB ' + match.id,
+                              ]}
+                            />
                           </small>
                         </span>
                         <ChevronRight size={17} />
@@ -1630,7 +1679,7 @@ export default function Admin({
         <ServerVersion version={serverVersion} />
       </aside>
       <div className="admin-workspace">
-        <main className="admin-main">
+        <main key={page} className="admin-main">
           {connectionWarning && (
             <div className="update-warning warning" role="status">
               {connectionWarning}

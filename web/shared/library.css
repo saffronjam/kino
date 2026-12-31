@@ -1,6 +1,18 @@
 :root {
   --library-fade: 260ms cubic-bezier(0.3, 0.1, 0.3, 1);
 }
+.stream-option + :is(h2, h3) {
+  margin-top: 0.65em;
+}
+.stream-option span {
+  overflow-wrap: anywhere;
+}
+.stream-option small {
+  flex: none;
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .build-version {
   color: #8c909b;
   font-family: ui-monospace, monospace;
@@ -46,10 +58,216 @@
   --offset: 200%;
 }
 
+.meta,
+.meta-facts,
+.meta-genres {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35em 0.85em;
+}
+.meta {
+  column-gap: 1.5em;
+  color: #eeeae6;
+  font-weight: 550;
+}
+.meta-facts {
+  white-space: nowrap;
+}
+.meta-genres {
+  color: #b8b8bf;
+  font-weight: 450;
+}
+.meta-genres > span {
+  overflow-wrap: anywhere;
+}
+.meta .hdr {
+  border: 1px solid #ffffff85;
+  color: white;
+  border-radius: 4px;
+  padding: 2px 5px;
+  line-height: 1;
+  font-size: 0.8em;
+  letter-spacing: 0.02em;
+  font-weight: 680;
+}
+
 .shelves {
   overflow-anchor: none;
 }
 .resume-motion {
   position: absolute;
   inset: 0;
+}
+
+.up-next {
+  position: absolute;
+  right: var(--pad);
+  bottom: calc(var(--controls-bottom) + var(--panel-lift));
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  max-width: calc(100% - 2 * var(--pad));
+  animation: up-next-in var(--library-fade);
+  transition: bottom var(--library-fade);
+}
+.skip-intro {
+  transition:
+    bottom var(--library-fade),
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+.skip-intro[inert] {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+}
+@keyframes up-next-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+.up-next button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.75em;
+  padding: 0.8em;
+  border-radius: 100px;
+  background: #19191cee;
+  color: white;
+  box-shadow: 0 2px 14px #0004;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.up-next button.primary {
+  min-width: 0;
+  text-align: left;
+  padding: 0.7em 1.4em;
+  font-variant-numeric: tabular-nums;
+}
+.up-next span {
+  min-width: 0;
+}
+.up-next .countdown {
+  display: inline-block;
+  width: 2em;
+}
+.up-next button svg {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+}
+.up-next small {
+  display: block;
+  max-width: 18em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 0.87em;
+  color: inherit;
+  opacity: 0.78;
+}
+
+.player.playback-resume {
+  background: #101012;
+}
+.playback-resume > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.45;
+}
+.player .mid-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  color: white;
+  border-radius: 50%;
+  width: 87px;
+  height: 87px;
+  padding: 0 0 0 5px;
+  background: #08080870;
+  backdrop-filter: blur(16px);
+  transition:
+    opacity var(--motion-fade),
+    transform var(--motion-panel),
+    visibility var(--motion-fade),
+    background-color var(--motion-fade);
+}
+.player .mid-play[inert] {
+  opacity: 0;
+  transform: scale(0.9);
+  visibility: hidden;
+  pointer-events: none;
+}
+.player .mid-play:hover {
+  background: #080808ba;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .playback-resume > img,
+  .playback-resume > .mid-play {
+    animation: up-next-in var(--library-fade);
+  }
+}
+
+.episode-shade {
+  position: absolute;
+  inset: 0;
+  background: black;
+  pointer-events: none;
+}
+.episode-shade.ready {
+  opacity: 0;
+  visibility: hidden;
+  animation: reveal-frame var(--library-fade);
+}
+/* A cached stream can be ready before the new video paints even once. */
+@keyframes reveal-frame {
+  from {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+.episode-shade.leaving {
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 100;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .episode-shade.ready,
+  .up-next {
+    transition: none;
+    animation: none;
+  }
+}
+
+.metadata {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15em 0.85em;
+  max-width: 100%;
+}
+.metadata > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.metadata > span + span {
+  opacity: 0.8;
+}
+:is(.stats-panel, .playback-info, .session-expanded) dd .metadata {
+  justify-content: flex-end;
+}
+:is(dd, .stream-option, .track-list) .metadata > span {
+  white-space: nowrap;
+}
+.stream-option .metadata > span {
+  opacity: 1;
 }

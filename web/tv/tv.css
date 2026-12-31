@@ -270,6 +270,11 @@ nav > button:focus {
 .tab-stack > div::-webkit-scrollbar {
   display: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .tv-browser[inert] {
+    transition: opacity var(--library-fade);
+  }
+}
 .tv-browser[inert],
 .tab-stack > [inert],
 .episode-surface[data-cached] {
@@ -658,6 +663,9 @@ h2 small {
   left: 0;
   right: 0;
 }
+.watching .watch-progress > span {
+  transition: width 320ms ease-out;
+}
 .progress span {
   display: block;
   height: 100%;
@@ -740,8 +748,7 @@ h2 small {
   left: 5vw;
 }
 .details h1,
-.details > div > p:first-child,
-.details > div > small {
+.details > div > p:first-child {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -751,9 +758,21 @@ h2 small {
 .details h1 {
   margin-top: 20px;
 }
-.details > div > p:first-child,
-.details > div > small {
+.details > div > p:first-child {
   -webkit-line-clamp: 1;
+}
+.details .meta {
+  font-size: 25px;
+  flex-wrap: nowrap;
+}
+.details .meta-genres {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.details .meta-genres > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .details footer {
   position: absolute;
@@ -786,7 +805,7 @@ h2 small {
   align-items: center;
   gap: 8px;
 }
-.details dd span {
+.details dd > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -883,6 +902,10 @@ h2 small {
   position: fixed;
   inset: 0;
 }
+.player .mid-play svg {
+  width: 34px;
+  height: 34px;
+}
 .surface video {
   object-fit: contain;
   background: #000;
@@ -966,6 +989,11 @@ h2 small {
   outline: none;
   transition: background-color 140ms ease;
 }
+.transport-code {
+  font-size: 0.8em;
+  color: #b6b6bf;
+  margin-inline: 0.45em;
+}
 .transport h2 {
   transition: transform 170ms ease-out;
 }
@@ -1041,6 +1069,13 @@ h2 small {
 }
 .playback-overlay aside button[aria-pressed='true']:not(:focus) {
   color: var(--accent);
+}
+.playback-overlay aside .stream-option {
+  justify-content: flex-start;
+  text-align: left;
+}
+.playback-overlay .stream-option:focus small {
+  color: #55555d;
 }
 .playback-overlay .playback-info {
   width: 650px;
@@ -1176,4 +1211,25 @@ h2 small {
   *::after {
     transition: none !important;
   }
+}
+.playback-overlay .up-next {
+  --pad: 5vw;
+  bottom: calc(6vh + var(--info-lift) + 60px);
+  z-index: 1;
+}
+.playback-overlay[data-visible='false'] .up-next {
+  bottom: 6vh;
+}
+.playback-overlay .up-next .primary:focus {
+  background: var(--accent);
+  color: #141416;
+}
+.playback-overlay .up-next button:focus {
+  background: white;
+  color: #141416;
+}
+
+.playback-overlay[data-info='true'] .up-next {
+  right: auto;
+  left: var(--pad);
 }

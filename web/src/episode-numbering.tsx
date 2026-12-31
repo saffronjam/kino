@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import { useEffect, useState } from 'react'
 import { ListChecks, RefreshCw, Check } from 'lucide-react'
 import { api, message } from './api'
@@ -54,14 +55,20 @@ export function EpisodeOptions({ id, run, close }: { id: string; run: Run; close
           >
             {c.still && <img src={c.still} alt="" />}
             <span>
-              S{String(c.season).padStart(2, '0')}E{String(c.number).padStart(2, '0')} · {c.title}
+              <span className="episode-code">
+                S{String(c.season).padStart(2, '0')}E{String(c.number).padStart(2, '0')}
+              </span>{' '}
+              {c.title}
               <small>{c.mode}</small>
             </span>
           </button>
         ))}
       </div>
       <div className="view-summary">
-        <span>Entire series · {result.count} files in this source</span>
+        <span>
+          <strong>Entire series</strong>
+          <small>{result.count} files in this source</small>
+        </span>
         <Toggle label="Entire series" checked={all} onChange={() => apply(!all)} />
       </div>
       <button className="button primary" disabled={!mode || busy} aria-busy={busy} onClick={save}>
@@ -87,7 +94,7 @@ export function NumberingRules({ rules, run }: { rules: Rule[]; run: Run }) {
             <div key={id}>
               <strong>{label}</strong>
               <p>
-                {mode} · {all ? 'Entire series · /' + source : 'This file'}
+                <Metadata parts={[mode, all ? 'Entire series' : 'This file', all && '/' + source]} />
               </p>
               <button className="admin-button" onClick={() => run('reset-numbering', id)}>
                 <RefreshCw size={16} />

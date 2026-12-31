@@ -1,5 +1,7 @@
+import { Metadata, VideoSpecs, audioTracks, TrackSummary } from '../shared/metadata'
 import { useResultsTransition } from '../shared/results'
-import { audioLabel, codecLabel, containerLabel, subtitleLabel } from '../src/media-labels'
+import type { ReactNode } from 'react'
+import { subtitleLabel } from '../src/media-labels'
 import { actions, type OpenPopup } from './actions'
 import { memo, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Play, RotateCcw, ArrowLeft, Ellipsis, SlidersHorizontal } from 'lucide-react'
@@ -13,6 +15,7 @@ import {
   type Title,
   type Series,
 } from '../src/catalog'
+import { HeroMetadata } from '../shared/hero-metadata'
 import { HideWatched } from '../shared/hide-watched'
 import { Dropdown } from '../src/dropdown'
 import { WatchProgress } from '../src/watch-progress'
@@ -174,19 +177,22 @@ export function Gallery({
         {items.slice(0, limit).map((m, i) => {
           const series = 'episodes' in m
           const watched = !watching && (series ? m.episodes.every((e) => e.watched) : m.watched)
-          const info = series
-            ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
-            : [
+          const info = series ? (
+            m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
+          ) : (
+            <Metadata
+              parts={[
                 episode(m) || m.year,
                 watching ? duration(m.duration - m.position) + ' left' : duration(m.duration),
-              ]
-                .filter(Boolean)
-                .join(' · ')
+              ]}
+            />
+          )
           const tile = (
             <button
               key={m.id}
               ref={i === limit - 1 ? edge : undefined}
               data-id={prefix + m.id}
+              data-prepare={series ? undefined : m.id}
               data-watch=""
               data-watched={watched}
               onContextMenu={actions(open, m, watching)}
@@ -364,6 +370,7 @@ const EpisodeRow = memo(function EpisodeRow({
         <button
           key={m.id}
           data-id={m.id}
+          data-prepare={m.id}
           data-watch=""
           onContextMenu={actions(open, m)}
           onClick={() => select(m)}
@@ -432,12 +439,14 @@ export const Episodes = memo(function Episodes({
   )
 })
 
-function Tracks({ label, values, open }: { label: string; values: string[]; open: OpenPopup }) {
+function Tracks({ label, values, open }: { label: string; values: ReactNode[]; open: OpenPopup }) {
   return (
     <div>
       <dt>{label}</dt>
       <dd>
-        <span>{values.length ? values.slice(0, 2).join(', ') : 'None'}</span>
+        <span>
+          <TrackSummary values={values} limit={2} />
+        </span>
         {values.length > 2 && (
           <button aria-haspopup="dialog" onClick={(e) => open({ label, values, anchor: e.currentTarget })}>
             and {values.length - 2} more…
@@ -468,9 +477,9 @@ export function Details({
         <ArrowLeft /> Back
       </button>
       <div>
-        {isSeriesItem(m) && <p>{[m.title, episode(m)].filter(Boolean).join(' · ')}</p>}
+        {isSeriesItem(m) && <p>{m.title}</p>}
         <h1>{isSeriesItem(m) ? episodeName(m) : m.title}</h1>
-        <small>{[m.year, duration(m.duration), ...m.genres.slice(0, 3)].filter(Boolean).join(' · ')}</small>
+        <HeroMetadata media={m} tv />
         <p>{m.overview}</p>
         <div className="tools">
           <button className="primary" data-start onClick={() => play(m.position)}>
@@ -499,7 +508,7 @@ export function Details({
           <div>
             <dt>Video</dt>
             <dd>
-              {m.width} × {m.height} · {codecLabel(m.video)} · {containerLabel(m.container)}
+              <VideoSpecs media={m} />
             </dd>
           </div>
           <div>
@@ -508,7 +517,7 @@ export function Details({
           </div>
         </dl>
         <dl>
-          <Tracks open={open} label="Audio" values={m.audio.map(audioLabel)} />
+          <Tracks open={open} label="Audio" values={audioTracks(m.audio)} />
           <Tracks open={open} label="Subtitles" values={m.subtitles.map(subtitleLabel)} />
         </dl>
       </footer>

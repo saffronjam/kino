@@ -66,6 +66,33 @@ impl Library {
         Ok(success)
     }
 
+    // Drain FFmpeg concurrently so even output larger than the pipe buffer
+    // stays pausable and cancellable through the normal child lifecycle.
+    pub(super) async fn capture(&self, cmd: &mut Command) -> anyhow::Result<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        self.checkpoint().await?;
+        let mut child = cmd
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .context("Missing FFmpeg output")?
+            .take(65536);
+        let mut bytes = Vec::new();
+        tokio::try_join!(self.wait(&mut child, Duration::from_secs(120)), async {
+            stdout.read_to_end(&mut bytes).await?;
+            anyhow::ensure!(
+                !bytes.is_empty() && bytes.len() < 65536 && bytes.len() % 4 == 0,
+                "Invalid Chromaprint output"
+            );
+            Ok(())
+        })?;
+        Ok(bytes)
+    }
+
     async fn execute(&self, cmd: &mut Command, seconds: u64) -> anyhow::Result<()> {
         let mut child = cmd
             .kill_on_drop(true)

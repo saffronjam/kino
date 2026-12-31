@@ -118,9 +118,14 @@ function Status({ item }: { item: DeviceSession | Summary }) {
   )
 }
 const descriptions: Record<string, string> = {
+  prepare: 'Preparation started',
+  attach: 'Prepared stream attached',
   play: 'Stream opened',
   assign: 'Worker assigned',
   seek: 'Seek',
+  skip_intro: 'Intro skipped',
+  next_episode: 'Next episode selected',
+  autoplay: 'Automatic episode advance',
   seeked: 'Seek completed',
   waiting: 'Buffering',
   buffered: 'Buffer restored',
@@ -160,15 +165,29 @@ const detailFormats: Record<string, (value: string) => ReactNode> = {
   encoder: identifier,
 }
 
-function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: string }) {
-  // Mount the diagnostic rows on first expansion and keep them for the reverse transition.
-  const [expanded, toggle] = useState<boolean>()
-  const open = !!expanded
-  const info = { ...e.settings, ...e.data }
+const eventGroups = [
+  ['Playback', ['mode', 'quality', 'auto', 'offset', 'seconds', 'state', 'finished']],
+  ['Video', ['container', 'video', 'height', 'copy_video', 'output_height', 'kbps', 'filters', 'encoder']],
+  ['Audio', ['audio', 'codec', 'language', 'channels', 'copy_audio']],
+  ['Delivery', ['client_buffer', 'server_buffer', 'speed', 'bytes']],
+  ['Worker', ['worker_name', 'shared', 'worker', 'job']],
+  ['Episode', ['tmdb', 'season', 'episode']],
+] as const
+
+function EventFacts({
+  event: e,
+  recovery,
+  problem,
+  reason,
+}: {
+  event: EventRow
+  recovery?: string
+  problem: boolean
+  reason?: string
+}) {
   const details: Record<string, ReactNode> = {}
-  const reason = issueReason(e)
-  const problem = !!reason || /error|failed|timeout|expired|disconnected|unavailable|stalled/.test(e.kind)
-  if (expanded !== undefined && problem) {
+  const fieldsByKey = new Map<string, [string, ReactNode]>()
+  if (problem) {
     details.Reason = reason
     if (typeof e.data.code === 'string') details['Error code'] = identifier(e.data.code)
     if (e.data.http_status) details['HTTP status'] = e.data.http_status
@@ -180,6 +199,7 @@ function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: str
   }
   const values: Record<string, string> = {
     seek: 'Target (seconds)',
+    skip_intro: 'Target (seconds)',
     playing: 'Buffering (seconds)',
     buffered: 'Buffering (seconds)',
     audio: 'Track',
@@ -189,7 +209,14 @@ function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: str
     volume: 'Volume',
   }
   const fields: Record<string, string> = {
+    elapsed_ms: 'Preparation time',
+    ready: 'Ready on play',
+    nextEpisode: 'Next episode',
+    nextSeason: 'Next season',
     kbps: 'Bitrate',
+    http: 'HTTP status',
+    seconds: 'Media prepared',
+    output_height: 'Output height',
     tmdb: 'TMDB',
     audio: 'Audio stream',
     codec: 'Audio codec',
@@ -200,32 +227,67 @@ function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: str
     shared: 'Shared storage',
     value: values[e.kind] ?? 'Value',
   }
-  if (expanded !== undefined)
-    for (const [key, value] of Object.entries(info)) {
-      if (
-        value == null ||
-        value === '' ||
-        ['seq', 'kind', 'position', 'media', 'at', 'tv', 'code', 'fatal', 'http_status'].includes(key) ||
-        (key === 'value' && problem && !values[e.kind])
-      )
-        continue
-      const name = fields[key] ?? key[0].toUpperCase() + key.slice(1).replaceAll('_', ' ')
-      if (typeof value === 'string') {
-        details[name] = detailFormats[key]?.(value) ?? value
-        continue
-      }
-      const unit =
-        (
-          { server_buffer: ' s', client_buffer: ' s', speed: '×', kbps: ' kbps', offset: ' s' } as Record<
-            string,
-            string
-          >
-        )[key] ?? ''
-      details[name] =
-        typeof value === 'boolean' ? (value ? 'Yes' : 'No') : Math.round(value * 100) / 100 + unit
+  for (const [key, value] of Object.entries({ ...e.settings, ...e.data })) {
+    if (
+      value == null ||
+      value === '' ||
+      ['started_ms', 'seq', 'kind', 'position', 'media', 'at', 'tv', 'code', 'fatal', 'http_status'].includes(
+        key,
+      ) ||
+      (key === 'value' && problem && !values[e.kind])
+    )
+      continue
+    const name = fields[key] ?? key[0].toUpperCase() + key.slice(1).replaceAll('_', ' ')
+    if (typeof value === 'string') {
+      fieldsByKey.set(key, [name, detailFormats[key]?.(value) ?? value])
+      continue
     }
-  if (e.job) details.Job = identifier(e.job)
+    const unit =
+      (
+        {
+          elapsed_ms: ' ms',
+          server_buffer: ' s',
+          client_buffer: ' s',
+          speed: '×',
+          kbps: ' kbps',
+          offset: ' s',
+          seconds: ' s',
+        } as Record<string, string>
+      )[key] ?? ''
+    fieldsByKey.set(key, [
+      name,
+      typeof value === 'boolean' ? (value ? 'Yes' : 'No') : Math.round(value * 100) / 100 + unit,
+    ])
+  }
+  if (e.job) fieldsByKey.set('job', ['Job', identifier(e.job)])
   if (e.data.at && Number.isFinite(Number(e.data.at))) details['Device time'] = localTime(Number(e.data.at))
+  const groups = eventGroups.map(([group, keys]) => {
+    const rows: Record<string, ReactNode> = {}
+    for (const key of keys) {
+      const field = fieldsByKey.get(key)
+      if (!field) continue
+      rows[field[0]] = field[1]
+      fieldsByKey.delete(key)
+    }
+    return Object.keys(rows).length ? <Facts key={group} label={group} rows={rows} /> : null
+  })
+  // Keep event-specific diagnostics before the shared stream settings.
+  for (const [name, value] of fieldsByKey.values()) details[name] = value
+  return (
+    <div className="event-facts">
+      {Object.keys(details).length > 0 && <Facts label="Event" rows={details} />}
+      {groups}
+    </div>
+  )
+}
+
+function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: string }) {
+  // Mount the diagnostic rows on first expansion and keep them for the reverse transition.
+  const [expanded, toggle] = useState<boolean>()
+  const open = !!expanded
+  const info = { ...e.settings, ...e.data }
+  const reason = issueReason(e)
+  const problem = !!reason || /error|failed|timeout|expired|disconnected|unavailable|stalled/.test(e.kind)
   const description = problem
     ? e.data.http_status
       ? 'HTTP ' + e.data.http_status + (reason ? ' — ' + reason : '')
@@ -234,11 +296,13 @@ function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: str
       ? info.mode
       : e.kind === 'assign'
         ? info.worker_name
-        : e.kind === 'seek'
-          ? clock(Number(info.value) || 0)
-          : ['buffered', 'playing'].includes(e.kind) && typeof info.value === 'number'
-            ? info.value.toFixed(2) + ' s'
-            : e.data.class
+        : (e.kind === 'next_episode' || e.kind === 'autoplay') && info.nextEpisode != null
+          ? (info.nextSeason != null ? 'S' + info.nextSeason + ' ' : '') + 'E' + info.nextEpisode
+          : e.kind === 'seek' || e.kind === 'skip_intro'
+            ? clock(Number(info.value) || 0)
+            : ['buffered', 'playing'].includes(e.kind) && typeof info.value === 'number'
+              ? info.value.toFixed(2) + ' s'
+              : e.data.class
   return (
     <li className="view-event" data-problem={problem}>
       <button aria-expanded={open} onClick={() => toggle(!open)}>
@@ -252,7 +316,11 @@ function TimelineEvent({ event: e, recovery }: { event: EventRow; recovery?: str
         <ChevronDown size={15} />
       </button>
       <div className="disclosure" inert={!open}>
-        <div>{expanded !== undefined && <Facts rows={details} />}</div>
+        <div>
+          {expanded !== undefined && (
+            <EventFacts event={e} problem={problem} reason={reason} recovery={recovery} />
+          )}
+        </div>
       </div>
     </li>
   )
@@ -263,9 +331,31 @@ function Timeline({ session }: { session: DeviceSession }) {
   const after = useRef(0)
   const [limit, setLimit] = useState(100)
   const [loaded, setLoaded] = useState(false)
+  const list = useRef<HTMLOListElement>(null)
+  const previousCount = useRef<number>(undefined)
   const live = ['Starting', 'Playing', 'Paused'].includes(session.status)
   const hasMore = events.length >= limit
   const recovery = recoveries(events)
+  useLayoutEffect(() => {
+    if (!loaded) return
+    const start = previousCount.current
+    previousCount.current = events.length
+    // Reveal only appended rows. Existing disclosures and the initial snapshot stay put.
+    if (
+      start === undefined ||
+      start >= events.length ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    const rows = Array.from(list.current!.children).slice(start)
+    const heights = rows.map((row) => row.getBoundingClientRect().height)
+    rows.forEach((row, i) =>
+      row.animate(
+        { height: ['0px', heights[i] + 'px'], opacity: [0, 1], overflow: ['clip', 'clip'] },
+        { duration: 240, easing: 'cubic-bezier(0.22, 0.8, 0.25, 1)' },
+      ),
+    )
+  }, [events.length, loaded])
   useEffect(() => {
     if (hasMore) return
     let timer = 0,
@@ -303,7 +393,7 @@ function Timeline({ session }: { session: DeviceSession }) {
       {loaded && !events.length && !error && (
         <small>{live ? 'Waiting for events…' : 'Event details unavailable'}</small>
       )}
-      <ol aria-label="Playback events">
+      <ol ref={list} aria-label="Playback events">
         {events.map((e) => (
           <TimelineEvent key={e.id} event={e} recovery={recovery.get(e.id)} />
         ))}

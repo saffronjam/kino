@@ -24,7 +24,7 @@
   font-size: 0.91em;
   margin-right: auto;
 }
-.chart-host span {
+.chart-host .metadata > span:first-child {
   color: var(--soft);
 }
 .chart-tools .choice,

@@ -110,6 +110,16 @@ Remote workers make two outbound connections. They do not need an inbound port.
 
 Choose the signing provider before first start. Kino pins the trust configuration in server state. The default provider stores the signing key there. For [OpenBao](../AGENTS.md#separate-hosts-and-secrets), the server authenticates with a JWT and asks OpenBao to sign the worker's certificate. The private key stays on the worker.
 
+## Episode markers and early buffering
+
+**Administration → Settings → Detect intros and credits** runs during library scans. Kino uses named chapters first. For less descriptive files, it compares chapter lengths and audio fingerprints with other episodes in the same source, series and season. Recurring matches need two other episode numbers. The server caches the analysis locally. Run a scan to analyze an existing library.
+
+**Skip intro** appears for openings between 20 and 150 seconds. They must start within the first five minutes or the first quarter of the episode, whichever is shorter, and end by the midpoint. **Next episode** can appear during detected credits. Automatic playback waits until the episode ends, including scenes after the credits.
+
+**Concurrent preparations** limits early buffering across all viewers. The default is one. Set it to zero to disable preparation. Highlight a movie or episode for half a second, or open its detail page, to prepare the saved position. Direct play reads a small part of the file into the server cache. Worker jobs prepare a short stream and yield capacity to playback.
+
+**Activity** shows preparing and prepared streams separately from the playing count. Only pressing Play starts a viewing. Its timeline records when preparation began and whether the stream was ready. Leaving the title releases the reservation. An abandoned reservation expires after 30 seconds without renewal.
+
 ## Playback history
 
 In **Administration → Playback history**, filter by title, viewer, device, date or reported problems. Each row opens a dedicated page for that viewing. The newest device session is selected by default. Choose a session to see its events in chronological order. Expand an event to inspect playback, buffering, audio and worker details. **Back to playback history** restores your filters and position in the list.
@@ -133,7 +143,9 @@ jq -c 'select(.event=="play") | [.time_ms,.playout,.data]' /state/logs/playback.
 jq -c --arg id 'PLAYOUT_ID' 'select(.playout==$id)' /state/logs/playback*.jsonl | jq -sc 'sort_by(.time_ms)[]'
 ```
 
-The server records delivery status, byte counts and buffer samples. Workers record FFmpeg errors by category, publication and encode window changes. Players send up to 32 pending events with play, heartbeat and stop requests. For `client` events, `data.seq` orders actions within a device session and `data.at` gives the device clock in Unix milliseconds. The server and worker use their own clocks for `time_ms`. Positions are in seconds. A seek records its target in `data.value`.
+Playback sessions expire after ten minutes without a heartbeat. If this happens, the player shows the title artwork and a Play button. Play opens a new session at the last local position.
+
+The server records delivery status, byte counts and buffer samples. Workers record FFmpeg errors by category, publication and encode window changes. Players send up to 32 pending events with play, heartbeat and stop requests. For `client` events, `data.seq` orders actions within a device session and `data.at` gives the device clock in Unix milliseconds. The server and worker use their own clocks for `time_ms`. Positions are in seconds. Seeks and intro skips record the starting position and the target in `data.value`. The outgoing session records `next_episode` for a viewer selection or `autoplay` for automatic advance, with the destination season and episode.
 
 On Samsung, `av_audio_track` records the native track index when available, with `-1` for no reported audio stream. AVPlay can lose sound without reporting an error. A sudden disconnect, a full logging queue or an app killed before the next heartbeat can leave gaps.
 

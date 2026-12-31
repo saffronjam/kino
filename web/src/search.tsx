@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import type { LibraryEntry } from './library-history'
 import { ArtworkImage } from './artwork'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -109,8 +110,9 @@ export function LibrarySearch({
             href={titleLink(m)}
           >
             <ArtworkImage imageKey={cover(m)} size={480} />
-            {m.title}{' '}
-            {'episodes' in m ? '· Series' : [episode(m), m.episode_title].filter(Boolean).join(' · ')}
+            <Metadata
+              parts={'episodes' in m ? [m.title, 'Series'] : [m.title, episode(m), m.episode_title]}
+            />
           </a>
         ))}
       </div>

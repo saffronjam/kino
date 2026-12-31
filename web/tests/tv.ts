@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Media } from '../src/api'
+import { checkAutoplay } from './series'
 import { checkScanner } from './pwa'
 
 // Run the actual preview bundle as a file, with zero browser cookies, against
@@ -54,9 +55,11 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     assert.deepEqual(rotations.map((r) => r.status()).sort(), [200, 401])
     assert.equal((await post('tv/logout', {}, access)).status(), 401)
     const credentials = await rotations.find((r) => r.ok())!.json()
-    const plan = await (
-      await post('tv/play', { media: movie.id, direct: true, quality: 'Auto' }, credentials.access)
-    ).json()
+    const intent = { media: movie.id, direct: true, quality: 'Auto', ticket: 'd'.repeat(32) }
+    const prepared = await (await post('tv/prepare', intent, credentials.access)).json()
+    assert(prepared.accepted && prepared.job && !prepared.url)
+    const plan = await (await post('tv/play', intent, credentials.access)).json()
+    assert.equal(plan.stream.job, prepared.job)
     assert(plan.url.startsWith('/api/tv/media/'))
     const range = { headers: { Range: 'bytes=0-63' } }
     assert.equal((await tv.request.get(origin + plan.url, range)).status(), 206)
@@ -136,6 +139,7 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await checkArtworkPressure(tv, movie)
     await checkLargeLibrary(tv, movie)
     await checkShelf(tv, movie)
+    await checkAutoplay(tv, movie, true)
     await tv.reload()
     await expect(current).toBeFocused()
     const tabs = tv.locator('.library-tabs')
@@ -341,11 +345,19 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
         .locator('dd')
     await expect(fact('Mode')).toHaveText('Direct play')
     await expect(fact('Player')).toHaveText('HTML video')
-    await expect(fact('Source')).toHaveText('720p · H.264 · MP4')
+    await expect(fact('Source')).toHaveText('720p H.264 MP4')
     await expect(fact('Output')).toHaveText('Video unchanged')
+    const audio = fact('Audio').locator('.metadata > span')
+    await expect(audio).toHaveText(['AAC', '1 ch'])
+    const gap = await audio.evaluateAll(
+      ([codec, channels]) =>
+        (channels.getBoundingClientRect().left - codec.getBoundingClientRect().right) /
+        parseFloat(getComputedStyle(codec).fontSize),
+    )
+    expect(gap).toBeGreaterThan(0.7)
     await expect(fact('TV buffer')).toHaveText(/\d+\.\d s/)
     await expect(fact('Server buffer')).toHaveCount(0)
-    await expect(stats.locator('p')).toHaveText('Your TV can play the original file.')
+    await expect(stats.locator('p')).toHaveCount(0)
     await expect(tv.locator('aside button')).toHaveCount(0)
     await expect(info).toBeFocused()
     await key('Enter')
@@ -364,14 +376,14 @@ export async function checkTV(viewer: Page, origin: string, movie: Media) {
     await expect(seek).toBeFocused()
     await expect(info).toHaveAttribute('aria-expanded', 'false')
     await key('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter')
-    await tv.getByText('480p · 1.5 Mbps').click()
+    await tv.getByRole('button', { name: '480p 1.5 Mbps', exact: true }).click()
     await expect
       .poll(() => video.evaluate((v: HTMLVideoElement) => v.videoHeight), { timeout: 15000 })
       .toBe(480)
     await expect(tv.locator('script[src="hls.min.js"]')).toHaveCount(1)
     await key('ArrowRight', 'Enter')
     await expect(fact('Mode')).toHaveText('Transcode')
-    await expect(fact('Output')).toHaveText('480p · H.264 · 1.5 Mbps')
+    await expect(fact('Output')).toHaveText('480p H.264 1.5 Mbps')
     for (const label of ['Encoder', 'Audio', 'Transcode speed', 'Decode & scale', 'Subtitles'])
       await expect(fact(label)).not.toBeEmpty()
     await expect(fact('Server buffer')).toHaveText(/\d+\.\d s/)
@@ -608,7 +620,7 @@ async function checkShelf(tv: Page, movie: Media) {
     ...movie,
     id: 'shelf-' + n,
     title: 'Movie ' + n,
-    position: 5,
+    position: 0,
     updated: n,
     cover: null,
     dismissed: false,
@@ -620,7 +632,30 @@ async function checkShelf(tv: Page, movie: Media) {
   await tv.reload()
   const home = tv.locator('.view .shelves')
   const watching = home.locator('.resume-motion button')
-  await expect(watching).toHaveCount(2)
+  await expect(home).toBeVisible()
+  const refresh = () =>
+    tv.evaluate(() => {
+      window.dispatchEvent(new Event('pagehide'))
+      window.dispatchEvent(new Event('pageshow'))
+    })
+  for (const [i, item] of items.entries()) {
+    item.position = 5
+    await refresh()
+    await expect(watching).toHaveCount(i + 1)
+    const added = i === 0 ? home.locator('section').first() : home.locator('.resume-motion').first()
+    assert(await added.evaluate((el) => el.getAnimations().length > 0), 'New shelf or card should enter')
+  }
+  await watching.first().focus()
+  items[0].updated = 3
+  await refresh()
+  await expect(watching.first()).toContainText('Movie 1')
+  await expect(watching.last()).toBeFocused()
+  assert(
+    await home
+      .locator('.resume-motion')
+      .first()
+      .evaluate((el) => el.getAnimations().length > 0),
+  )
   for (const count of [1, 0]) {
     await watching.first().click()
     await tv.locator('.details .more-actions').click()

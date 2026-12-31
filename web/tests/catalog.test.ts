@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Media } from '../src/api'
-import { continueWatching, filterTitles, titles, tileSource, cover } from '../src/catalog'
+import { continueWatching, filterTitles, nextEpisode, titles, tileSource, cover } from '../src/catalog'
 
 const first = {
   id: 'a',
@@ -88,4 +88,16 @@ test('select the smallest cover that fills the tile at device resolution', () =>
   expect(tileSource(key, 1100, 620)).toBe('/api/artwork/abc/original.jpg')
   expect(cover(titles([{ ...first, cover: key, backdrop: 'def' }])[0])).toBe('def')
   expect(cover(titles([{ ...first, cover: key }])[0])).toBe(key)
+})
+
+test('autoplay follows numbered episodes of this show across seasons, skipping duplicates and extras', () => {
+  const second = { ...first, id: '2', episode: 2, watched: true }
+  const extra = { ...later, id: 'extra', episode: null }
+  const other = { ...remake, episode: 2 }
+  const items = [other, later, extra, { ...first, id: 'copy' }, movie, second, first]
+  expect(nextEpisode(items, first)).toBe(second)
+  expect(nextEpisode(items, second)).toBe(later)
+  for (const end of [later, extra, movie, other]) expect(nextEpisode(items, end)).toBeUndefined()
+  const renamed = { ...later, tmdb: 123, title: 'Localized' }
+  expect(nextEpisode([renamed, second], { ...first, tmdb: 123 })).toBe(renamed)
 })

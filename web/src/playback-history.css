@@ -172,6 +172,7 @@
 }
 .view-title small,
 .view-device small,
+.view-summary small,
 .episode-choice small {
   font-weight: 400;
   color: var(--muted);
@@ -238,10 +239,11 @@
 }
 .admin-main:has(> .playback-details) {
   container: sessions / inline-size;
+  /* Switch fades without remounting the history list's filter state. */
+  animation-name: fade-in;
 }
 .playback-details {
   overflow-wrap: anywhere;
-  animation: fade-in var(--motion-panel);
 }
 .playback-back {
   gap: 8px;
@@ -578,19 +580,30 @@
   gap: 6px;
   align-items: center;
 }
-.view-events dl {
+.event-facts {
   display: grid;
   grid-template-columns: fit-content(44%) minmax(0, 1fr);
-  gap: 8px 24px;
-  padding: 19px 15px;
-  margin: 0 16px 8px 44px;
+  column-gap: 24px;
+  padding: 16px;
+  margin: 8px 16px 8px 44px;
   border-radius: 10px;
   background: #ffffff05;
   font-size: 14px;
   text-align: left;
   overflow-wrap: anywhere;
 }
-.view-events dl > div {
+.event-facts dl {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 8px;
+}
+.event-facts dl + dl {
+  border-top: 1px solid var(--hair);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.event-facts dl > div {
   display: contents;
 }
 .view-events dt {
@@ -638,7 +651,7 @@
   .view-event small {
     font-size: 13px;
   }
-  .view-events dl {
+  .event-facts {
     margin-inline: 34px 12px;
   }
 }
@@ -717,7 +730,7 @@
   .view-details {
     padding: 15px;
   }
-  .view-events dl {
+  .event-facts {
     column-gap: 12px;
     padding: 16px 12px;
     margin-inline: 24px 6px;

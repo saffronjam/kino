@@ -24,6 +24,9 @@ type Kind =
   | 'waiting'
   | 'buffered'
   | 'seek'
+  | 'skip_intro'
+  | 'next_episode'
+  | 'autoplay'
   | 'ended'
   | 'subtitle'
   | 'subtitle_error'
@@ -39,7 +42,15 @@ type Kind =
   | 'progressing'
   | 'open_error'
   | 'heartbeat_error'
-type Sample = Partial<Failure> & { kind: Kind; at: number; seq: number; position: number; value?: number }
+type Sample = Partial<Failure> & {
+  nextSeason?: number
+  nextEpisode?: number
+  kind: Kind
+  at: number
+  seq: number
+  position: number
+  value?: number
+}
 
 export class PlaybackTrace {
   private readonly player = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
@@ -58,6 +69,7 @@ export class PlaybackTrace {
       kind === 'playing' ||
       kind === 'progressing' ||
       kind === 'seek' ||
+      kind === 'skip_intro' ||
       kind === 'seeked' ||
       kind === 'ended'
     )
@@ -88,6 +100,22 @@ export class PlaybackTrace {
     if (this.pending.length >= 32) this.pending.shift()
     const data = typeof value === 'object' ? value : { value }
     this.pending.push({ kind, position, at: Date.now(), seq: ++this.sequence, ...data })
+  }
+  // Flush the destination with the outgoing session, before the next player opens.
+  finish(duration: number, next?: { season: number | null; episode: number | null }, selectedAt?: number) {
+    if (next && selectedAt !== undefined) this.advanceEpisode('next_episode', selectedAt, next)
+    this.event('ended', duration)
+    if (next && selectedAt === undefined) this.advanceEpisode('autoplay', duration, next)
+  }
+  private advanceEpisode(
+    kind: 'next_episode' | 'autoplay',
+    position: number,
+    next: { season: number | null; episode: number | null },
+  ) {
+    this.event(kind, position)
+    const event = this.pending[this.pending.length - 1]
+    event.nextSeason = next.season ?? undefined
+    event.nextEpisode = next.episode ?? undefined
   }
   take(buffer?: number) {
     const events = this.pending

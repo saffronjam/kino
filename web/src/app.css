@@ -130,6 +130,10 @@ button[aria-busy='true'] .busy-icon .spin {
     transform: rotate(360deg);
   }
 }
+::view-transition-group(root) {
+  animation-duration: 240ms;
+  animation-timing-function: ease-in-out;
+}
 .library-view {
   --bg: #101012;
   --gutter: clamp(20px,2.4vw,64px);
@@ -207,9 +211,11 @@ button[aria-busy='true'] .busy-icon .spin {
   cursor: none;
   --safe-captions: 0px;
 }
+.player :is(.transport, .play-header, .screen) {
+  transition: opacity var(--motion-panel);
+}
 .player.quiet :is(.transport, .play-header, .screen) {
   opacity: 0;
-  transition: opacity 0.25s;
 }
 .player.quiet :is(.transport, .play-header) {
   pointer-events: none;

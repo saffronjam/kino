@@ -1,5 +1,7 @@
 import type { Stream } from '../src/api'
 import type { Cue } from '../src/captions'
+export class PlaybackExpired extends Error {}
+
 export type Plan = {
   handedOff?: boolean
   stream: Stream
@@ -18,12 +20,6 @@ export function bufferedAhead(ranges: TimeRanges, at: number) {
   return 0
 }
 
-export const labels: Record<string, string> = {
-  '2160p': '2160p · 25 Mbps',
-  '1080p': '1080p · 10 Mbps',
-  '720p': '720p · 4 Mbps',
-  '480p': '480p · 1.5 Mbps',
-}
 const seconds = (s: string) => s.split(':').reduce((n, x) => n * 60 + Number(x), 0)
 export function vtt(text: string): Cue[] {
   return text

@@ -62,6 +62,19 @@ export function cover(m: Title) {
 const episodeOrder = (a: Media, b: Media) =>
   (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0)
 
+// Use the same identity and ordering as the episode list. Alternative
+// encodes of one episode and unnumbered extras aren't the next episode.
+export function nextEpisode(items: Media[], current: Media) {
+  if (!isSeriesItem(current) || current.episode == null) return
+  const show = seriesId(current)
+  let next: Media | undefined
+  for (const item of items) {
+    if (!isSeriesItem(item) || item.episode == null || episodeOrder(item, current) <= 0) continue
+    if ((!next || episodeOrder(item, next) < 0) && seriesId(item) === show) next = item
+  }
+  return next
+}
+
 export function titles(items: Media[]) {
   const groups = new Map<string, Series>()
   const results: Title[] = []

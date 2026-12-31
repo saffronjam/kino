@@ -1,3 +1,4 @@
+import { PlaybackExpired } from '../shared/playback'
 import { Artwork, MissingArtwork } from './artwork'
 import { CoverStore } from './cover-store'
 import type { Platform } from './platforms/platform'
@@ -72,7 +73,7 @@ export class TVClient {
         credentials: 'omit',
         redirect: 'error',
         cache: 'no-store',
-        keepalive: path === 'heartbeat',
+        keepalive: path === 'heartbeat' || path === 'prepare',
       })
     } catch {
       throw Error('Cannot reach Kino. Check the TV’s network connection.')
@@ -132,7 +133,9 @@ export class TVClient {
     return r
   }
   async api<T>(path: string, body?: unknown) {
-    return this.result<T>(await this.authorized(path, body))
+    const response = await this.authorized(path, body)
+    if (path === 'heartbeat' && response.status === 410) throw new PlaybackExpired()
+    return this.result<T>(response)
   }
   async profile() {
     const profile = await this.api<Profile>('profile')

@@ -145,6 +145,7 @@ pub async fn action(
             let cfg: Settings = serde_json::from_value(v["value"].clone())?;
             require(
                 (1..=64).contains(&cfg.streams)
+                    && cfg.max_preparations <= 16
                     && (12..=300).contains(&cfg.ahead)
                     && (1..=1440).contains(&cfg.scan_minutes)
                     && cfg.history_days <= 36500

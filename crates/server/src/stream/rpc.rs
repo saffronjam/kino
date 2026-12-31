@@ -154,6 +154,9 @@ impl Scheduler for Rpc {
                         "done" => {
                             s.log("worker_done", json!({}));
                             s.state = "done".into();
+                            if let Some(p) = &mut s.preparation {
+                                p.ready = true;
+                            }
                         }
                         "running" => {
                             if s.state == "starting" {
@@ -162,6 +165,9 @@ impl Scheduler for Rpc {
                             s.state = msg.state;
                             s.seconds = msg.seconds;
                             s.buffer = (s.seconds + s.cmd.offset - s.position).max(0.);
+                            if let Some(p) = &mut s.preparation {
+                                p.ready = s.buffer >= 2.;
+                            }
                             s.speed = msg.speed;
                             s.last_output = now();
                         }

@@ -1,3 +1,7 @@
+import { Metadata } from '../shared/metadata'
+import { CenterPlay, PlaybackSession } from '../shared/playback-session'
+import { ArtworkImage } from './artwork'
+import { playPrepared } from '../shared/preparation'
 import { hlsFailure, mediaFailure } from '../shared/player-errors'
 import { PlaybackTrace } from '../shared/playback-trace'
 import { useEffect, useRef, useState, useEffectEvent } from 'react'
@@ -7,6 +11,7 @@ import {
   Check,
   ClosedCaption,
   LoaderCircle,
+  LockKeyhole,
   Maximize,
   Pause,
   Play,
@@ -21,33 +26,87 @@ import Hls from 'hls.js'
 import { type Media, api, episode, message } from './api'
 import { CaptionsLayer, type Cue } from './captions'
 import { clock, PlaybackFacts } from './playback'
-import { audioLabel, subtitleLabel } from './media-labels'
+import { EpisodePrompt, useEpisodeHandoff, useEpisodeTransition } from '../shared/up-next'
+import { StreamOptions } from '../shared/stream-options'
+import { subtitleLabel } from './media-labels'
 import { BusyIcon } from './busy-icon'
 import type { Preferences } from './settings'
 
-import { type Plan, labels, vtt, bufferedAhead } from '../shared/playback'
+import { PlaybackExpired, type Plan, vtt, bufferedAhead } from '../shared/playback'
 import { capabilities as probe } from '../shared/capabilities'
 export const capabilities = (m: Media, video: HTMLVideoElement) => probe(m, video, Hls.isSupported())
 export { bufferedAhead, vtt } from '../shared/playback'
-export default function Player({
-  fromLibrary,
-  m,
-  prefs,
-  restart,
-  admin,
-}: {
-  fromLibrary?: boolean
+type PlayerProps = {
   m: Media
   prefs: Preferences
   restart: boolean
   admin: boolean
-}) {
+  next?: Media
+  back: () => void
+  finish: (next?: Media) => void
+}
+
+// Fullscreen and volume belong to the viewing, but every episode gets a
+// fresh video element, trace, stream and set of event listeners.
+export default function Player(props: PlayerProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const [volume, sound] = useState(1)
+  const handoff = useEpisodeHandoff(props.m.id, props.finish)
+  return (
+    <div ref={host}>
+      <PlaybackSession
+        key={props.m.id}
+        start={props.restart ? 0 : props.m.position}
+        artwork={<ArtworkImage imageKey={props.m.cover} />}
+        back={props.back}
+      >
+        {(startPosition, expire) => (
+          <Stream
+            {...props}
+            {...handoff}
+            startPosition={startPosition}
+            expire={expire}
+            volume={volume}
+            sound={sound}
+            fullscreen={() =>
+              document.fullscreenElement ? document.exitFullscreen() : host.current?.requestFullscreen()
+            }
+          />
+        )}
+      </PlaybackSession>
+    </div>
+  )
+}
+
+function Stream({
+  m,
+  prefs,
+  startPosition,
+  startHidden,
+  advanceTo,
+  expire,
+  admin,
+  next,
+  back,
+  finish,
+  volume,
+  sound,
+  fullscreen,
+}: PlayerProps &
+  ReturnType<typeof useEpisodeHandoff> & {
+    startPosition: number
+    expire: (position: number) => void
+    volume: number
+    sound: (volume: number) => void
+    fullscreen: () => void
+  }) {
+  const [autoplay, setAutoplay] = useState(true)
   const [trace] = useState(() => new PlaybackTrace())
-  const player = useRef<HTMLDivElement>(null),
+  const pauseRequested = useRef(false),
     video = useRef<HTMLVideoElement>(null),
     engine = useRef<Hls | null>(null),
     current = useRef<Plan | null>(null)
-  const pos = useRef(restart ? 0 : m.position),
+  const pos = useRef(startPosition),
     fallback = useRef(false),
     generation = useRef(0),
     attached = useRef(0),
@@ -60,10 +119,12 @@ export default function Player({
     [retrying, retry] = useState(false),
     [warning, warn] = useState(''),
     [loading, load] = useState(true),
-    [paused, pause] = useState(true),
-    [volume, sound] = useState(1),
-    [panel, open] = useState(''),
-    [hidden, hide] = useState(false)
+    [paused, setPaused] = useState(false),
+    [panel, open] = useState<'' | 'info' | 'subs' | 'quality'>(''),
+    [locked, lock] = useState(false),
+    [hidden, hide] = useState(startHidden)
+  const transition = useEpisodeTransition(loading)
+  const popup = panel || (locked ? 'info' : '')
   const [audio, selectAudio] = useState(0),
     [quality, select] = useState(prefs.quality),
     [options, choices] = useState<string[]>([]),
@@ -77,9 +138,9 @@ export default function Player({
           ),
     ),
     [cues, setCues] = useState<Cue[]>([])
-  const back = () => {
-    if (fromLibrary) history.back()
-    else location.hash = 'title/' + m.id
+  function pause(value: boolean) {
+    pauseRequested.current = value
+    setPaused(value)
   }
   useEffect(() => {
     trace.event('subtitle', pos.current, sub)
@@ -110,6 +171,13 @@ export default function Player({
   }
   const stop = (id: string) =>
     api('heartbeat', { id, position: pos.current, stop: true, ...trace.take() }).catch(() => {})
+  function expired(e: unknown) {
+    if (!(e instanceof PlaybackExpired)) return false
+    current.current = null
+    offset.current = null
+    expire(pos.current)
+    return true
+  }
   function attach(p: Plan) {
     const el = video.current!
     const version = generation.current
@@ -138,7 +206,7 @@ export default function Player({
           if (!active()) return
           start = next.offset
         } catch (e) {
-          if (active()) {
+          if (active() && !expired(e)) {
             retry(false)
             fail(message(e))
             load(false)
@@ -165,14 +233,11 @@ export default function Player({
         if (!active() || el.error) return
       }
       offset.current = start
-      void el.play().catch((error) => {
-        if (!active() || el.error) return
-        if (error?.name !== 'AbortError') trace.event('player_error', pos.current, mediaFailure(null, error))
-        pause(true)
+      if (pauseRequested.current) {
         retry(false)
         fail('')
         load(false)
-      })
+      } else play(el)
     }
     el.onloadedmetadata = ready
     if (!direct && Hls.isSupported()) {
@@ -221,7 +286,7 @@ export default function Player({
       if (skip || fallback.current) caps.direct = false
       const body = {
         media: m.id,
-        resume: !restart && m.position > 0,
+        resume: startPosition > 0,
         position,
         audio: a,
         ...caps,
@@ -231,7 +296,9 @@ export default function Player({
       if (version !== generation.current) return
       let p: Plan
       try {
-        p = await api<Plan>('play', { ...body, quality: q, ...trace.take() })
+        p = await playPrepared(m.id, (ticket) =>
+          api('play', { ...body, ticket, quality: q, ...trace.take() }),
+        )
       } catch (e) {
         if (q === 'Auto' || current.current) throw e
         trace.event('fallback', position)
@@ -269,23 +336,45 @@ export default function Player({
     retry(false)
     fail('This browser could not decode the stream.')
   }
-  function seek(to: number) {
+  function seek(to: number, kind: 'seek' | 'skip_intro' = 'seek') {
     const t = Math.max(0, Math.min(to, m.duration - 0.1))
-    trace.event('seek', pos.current, t)
+    trace.event(kind, pos.current, t)
     update(t)
     if (current.current?.stream.mode === 'Direct play' && offset.current !== null)
       video.current!.currentTime = t
     else void start(quality)
   }
+  function play(el: HTMLVideoElement) {
+    const version = generation.current
+    void el.play().catch((error) => {
+      if (version !== generation.current || el.error || error?.name === 'AbortError') return
+      trace.event('player_error', pos.current, mediaFailure(null, error))
+      pause(true)
+      retry(false)
+      fail('')
+      load(false)
+    })
+  }
   function toggle() {
-    if (error || offset.current === null) return
+    if (error) return
+    // Preparing a stream can leave the element paused until the first
+    // playable segment arrives. Keep the viewer's intent across that wait.
+    pause(!pauseRequested.current)
+    if (offset.current === null) return
     const el = video.current!
-    if (el.paused)
-      void el.play().catch((error) => {
-        if (!el.error && error?.name !== 'AbortError' && attached.current === generation.current)
-          trace.event('player_error', pos.current, mediaFailure(null, error))
-      })
-    else el.pause()
+    if (pauseRequested.current) el.pause()
+    else play(el)
+  }
+  function complete(selectedAt?: number) {
+    if (offset.current === null || !current.current) return
+    offset.current = null
+    trace.finish(m.duration, autoplay ? next : undefined, selectedAt)
+    pos.current = m.duration
+    video.current?.pause()
+    void stop(current.current.stream.id)
+    current.current = null
+    if (autoplay && next) transition.advance(() => advanceTo(next, selectedAt))
+    else finish()
   }
   function wake() {
     hide(false)
@@ -293,11 +382,12 @@ export default function Player({
     idle.current = window.setTimeout(() => hide(true), 3200)
   }
   const begin = useEffectEvent(() => {
+    video.current!.volume = volume
     void start(quality)
-    wake()
+    if (!startHidden) wake()
   })
   useEffect(() => {
-    if (panel !== 'info') return
+    if (popup !== 'info') return
     const sample = () => {
       const el = video.current
       setBrowserBuffer(el && offset.current !== null ? bufferedAhead(el.buffered, el.currentTime) : 0)
@@ -305,12 +395,13 @@ export default function Player({
     sample()
     const timer = window.setInterval(sample, 250)
     return () => clearInterval(timer)
-  }, [panel])
+  }, [popup])
   const dispose = useEffectEvent(() => {
     ++generation.current
     engine.current?.destroy()
     clearTimeout(idle.current)
   })
+  const onExpiry = useEffectEvent(expired)
   const returnToTitle = useEffectEvent(back)
   const resumeOnWorker = useEffectEvent((next: Plan) => attach(next))
   const end = useEffectEvent(() => {
@@ -333,7 +424,7 @@ export default function Player({
         const next = await api<Plan>('heartbeat', {
           id: p.stream.id,
           position: pos.current,
-          paused: el?.paused,
+          paused: pauseRequested.current,
           ...batch,
         })
         if (current.current !== p || version !== generation.current) return
@@ -354,7 +445,7 @@ export default function Player({
           resumeOnWorker(next)
         } else show(next)
       } catch (e) {
-        if (current.current === p && version === generation.current) {
+        if (current.current === p && version === generation.current && !onExpiry(e)) {
           trace.retry(batch.events)
           trace.event('heartbeat_error', pos.current)
           retry(false)
@@ -372,9 +463,11 @@ export default function Player({
   }, [m.id, trace])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (transition.leaving.current) return
       wake()
       if (e.key === 'Escape') {
         if (panel) open('')
+        else if (locked) lock(false)
         else if (!document.fullscreenElement) back()
       }
       if (error) return
@@ -394,11 +487,18 @@ export default function Player({
     video.current!.volume = v
     sound(v)
   }
-  function menu(name: string) {
+  function menu(name: 'subs' | 'quality') {
     open(panel === name ? '' : name)
   }
-  const frame = Math.floor((hover || 0) / 10),
-    sheet = Math.floor(frame / 100) + 1
+  function cycleInfo() {
+    if (!locked && panel !== 'info') open('info')
+    else {
+      lock(!locked)
+      open('')
+    }
+    wake()
+  }
+  const progress = m.duration > 0 ? Math.min(1, (drag ?? time) / m.duration) : 0
   const s = plan?.stream
   const button = (name: string, checked: boolean, action: () => void, key: number | string = name) => (
     <button
@@ -414,7 +514,6 @@ export default function Player({
   )
   return (
     <div
-      ref={player}
       className={'player' + (hidden && !panel && !paused && !error ? ' quiet' : '')}
       onPointerMove={wake}
       onPointerDown={wake}
@@ -424,7 +523,7 @@ export default function Player({
         className="frame"
         playsInline
         onPlaying={() => {
-          if (offset.current === null) return
+          if (offset.current === null || video.current?.paused) return
           fail('')
           retry(false)
           load(false)
@@ -432,17 +531,22 @@ export default function Player({
           pause(false)
         }}
         onPause={() => {
-          if (offset.current !== null && current.current && !video.current?.ended) {
+          if (offset.current !== null && current.current && video.current?.paused && !video.current.ended) {
+            pause(true)
             trace.event('pause', pos.current)
             const batch = trace.take()
+            const plan = current.current
+            const version = generation.current
             void api('heartbeat', {
-              id: current.current.stream.id,
+              id: plan.stream.id,
               position: pos.current,
               paused: true,
               ...batch,
-            }).catch(() => trace.retry(batch.events))
+            }).catch((e) => {
+              if (current.current === plan && version === generation.current && !expired(e))
+                trace.retry(batch.events)
+            })
           }
-          pause(true)
         }}
         onStalled={() => trace.event('stalled', pos.current)}
         onSeeked={() => trace.event('seeked', pos.current)}
@@ -460,14 +564,10 @@ export default function Player({
             if (!el.paused && !el.seeking) trace.advanced(pos.current)
           }
         }}
-        onEnded={() => {
-          if (offset.current === null) return
-          trace.event('ended', m.duration)
-          update(m.duration)
-          back()
-        }}
+        onEnded={() => complete()}
         onError={badMedia}
       />
+      {transition.shade}
       <div
         className={'screen' + (error ? ' interrupted' : '')}
         onClick={() => (panel ? open('') : toggle())}
@@ -479,7 +579,9 @@ export default function Player({
         </button>
         <div className="now-title">
           <strong>{m.title}</strong>
-          <small>{[episode(m), m.episode_title].filter(Boolean).join(' · ')}</small>
+          <small>
+            <Metadata parts={[episode(m), m.episode_title]} />
+          </small>
         </div>
       </div>
       {error ? (
@@ -494,44 +596,37 @@ export default function Player({
             <BusyIcon icon={RotateCw} size={18} /> Retry with Auto
           </button>
         </div>
-      ) : loading ? (
+      ) : loading && !paused ? (
         <div className="seek-hint" role="status" aria-label="Buffering">
           <LoaderCircle className="spin" size={36} />
         </div>
-      ) : (
-        paused && (
-          <button className="mid-play" onClick={toggle} aria-label="Continue playback">
-            <Play size={34} fill="currentColor" />
-          </button>
-        )
-      )}
+      ) : null}
+      <CenterPlay hidden={!paused || !!error} play={toggle} label="Continue playback" />
       {warning && (
         <button className="toast" onClick={() => warn('')}>
           {warning}
           <X size={15} />
         </button>
       )}
+      {!error && !loading && !panel && drag === undefined && (
+        <EpisodePrompt
+          next={autoplay ? next : undefined}
+          segments={s?.segments}
+          duration={m.duration}
+          position={time}
+          controls={!hidden || paused}
+          skip={(to) => seek(to, 'skip_intro')}
+          play={() => complete(pos.current)}
+          cancel={() => setAutoplay(false)}
+        />
+      )}
       <div className="transport" hidden={!!error}>
         <div className="timeline">
-          {hover !== undefined && (
-            <div
-              className="thumbnail"
-              style={{ left: 'clamp(72px,' + (100 * hover) / m.duration + '%,100% - 72px)' }}
-            >
-              {sheet <= m.sheets && (
-                <div
-                  style={{
-                    height: 81,
-                    backgroundImage: 'url(/api/assets/' + m.id + '/sheet' + sheet + '.jpg)',
-                    backgroundSize: '1000% 1000%',
-                    backgroundPosition:
-                      -(frame % 10) * 144 + 'px ' + -Math.floor((frame % 100) / 10) * 81 + 'px',
-                  }}
-                />
-              )}
-              <span>{clock(hover)}</span>
-            </div>
-          )}
+          {hover !== undefined && <SeekPreview media={m} time={hover} />}
+          <div className="seek-track" aria-hidden="true" data-dragging={drag !== undefined}>
+            <span className="seek-fill" style={{ transform: `scaleX(${progress})` }} />
+            <span className="seek-head" style={{ transform: `translateX(${100 * progress}%)` }} />
+          </div>
           <input
             aria-label="Seek"
             type="range"
@@ -539,12 +634,6 @@ export default function Player({
             step={0.1}
             max={m.duration}
             value={drag ?? time}
-            style={{
-              background:
-                'linear-gradient(to right,var(--accent) ' +
-                (100 * (drag ?? time)) / m.duration +
-                '%,#ffffff50 0)',
-            }}
             onChange={(e) => dragTo(+e.target.value)}
             onPointerUp={(e) => {
               seek(+e.currentTarget.value)
@@ -592,39 +681,51 @@ export default function Player({
           <button
             className="playback-info"
             aria-label="Playback info"
-            aria-expanded={panel === 'info'}
-            onClick={() => menu('info')}
+            aria-expanded={popup === 'info'}
+            aria-description={locked ? 'Locked' : undefined}
+            onClick={cycleInfo}
           >
             <Activity />
+            {locked && <LockKeyhole className="info-lock" />}
           </button>
           {m.subtitles.length > 0 && (
             <button
               className="cc"
               aria-label="Subtitles"
+              aria-expanded={panel === 'subs'}
               aria-pressed={sub >= 0}
               onClick={() => menu('subs')}
             >
               <ClosedCaption />
             </button>
           )}
-          <button aria-label="Playback quality" onClick={() => menu('quality')}>
+          <button
+            aria-label="Playback quality"
+            aria-expanded={panel === 'quality'}
+            onClick={() => menu('quality')}
+          >
             <SlidersHorizontal />
           </button>
-          <button
-            aria-label="Fullscreen"
-            onClick={() =>
-              document.fullscreenElement ? document.exitFullscreen() : player.current?.requestFullscreen()
-            }
-          >
+          <button aria-label="Fullscreen" onClick={fullscreen}>
             <Maximize />
           </button>
         </div>
       </div>
-      {panel === 'info' && s && (
-        <aside className="popup stats-panel">
+      {s && (
+        <aside
+          className="popup stats-panel"
+          inert={popup !== 'info'}
+          data-dim={locked && !paused && !loading && !error}
+        >
           <div>
-            <h3>Playback info</h3>
-            <button onClick={() => open('')}>
+            <h3>Playback info{locked && <LockKeyhole size={16} aria-label="Locked" />}</h3>
+            <button
+              aria-label="Close playback info"
+              onClick={() => {
+                lock(false)
+                open('')
+              }}
+            >
               <X size={17} />
             </button>
           </div>
@@ -636,27 +737,53 @@ export default function Player({
           )}
         </aside>
       )}
-      {panel === 'subs' && (
-        <aside className="popup option-panel">
+      {m.subtitles.length > 0 && (
+        <aside className="popup option-panel" inert={panel !== 'subs'}>
           <h3>Subtitles</h3>
           {button('Off', sub === -1, () => language(-1))}
           {m.subtitles.map((n, i) => button(subtitleLabel(n), sub === i, () => language(i), i))}
         </aside>
       )}
-      {panel === 'quality' && (
-        <aside className="popup option-panel">
-          <h3>Playback quality</h3>
-          {['Auto', ...options].map((q) => button(labels[q] || q, q === quality, () => start(q)))}
-          {m.audio.length > 1 && (
-            <>
-              <h3>Audio</h3>
-              {m.audio.map((t, i) =>
-                button(i + 1 + ' · ' + audioLabel(t), i === audio, () => start(quality, i)),
-              )}
-            </>
-          )}
-        </aside>
+      <aside className="popup option-panel stream-options" inert={panel !== 'quality'}>
+        <StreamOptions
+          heading="h3"
+          options={options}
+          quality={quality}
+          tracks={m.audio}
+          audio={audio}
+          change={(choice) => ('quality' in choice ? start(choice.quality) : start(quality, choice.audio))}
+          close={() => open('')}
+        />
+      </aside>
+    </div>
+  )
+}
+
+function SeekPreview({ media, time }: { media: Media; time: number }) {
+  const frame = Math.floor(time / 10)
+  const sheet = Math.floor(frame / 100) + 1
+  const [loaded, setLoaded] = useState<number>()
+  const inset = loaded === sheet ? 72 : 40
+  return (
+    <div
+      className="thumbnail"
+      style={{ left: `clamp(${inset}px, ${(100 * time) / media.duration}%, 100% - ${inset}px)` }}
+    >
+      {sheet <= media.sheets && (
+        <div className="seek-frame" hidden={loaded !== sheet}>
+          <img
+            key={sheet}
+            src={`/api/assets/${media.id}/sheet${sheet}.jpg`}
+            alt=""
+            onLoad={() => setLoaded(sheet)}
+            onError={() => setLoaded(undefined)}
+            style={{
+              transform: `translate(${-(frame % 10) * 10}%, ${-Math.floor((frame % 100) / 10) * 10}%)`,
+            }}
+          />
+        </div>
       )}
+      <span>{clock(time)}</span>
     </div>
   )
 }

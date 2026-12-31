@@ -1,3 +1,5 @@
+import { PlaybackSession } from '../shared/playback-session'
+import { Photo } from './library'
 import { PlaybackTrace } from '../shared/playback-trace'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -12,11 +14,13 @@ import {
 } from 'lucide-react'
 import { episode, isSeriesItem, type Media } from '../src/api'
 import { episodeName } from '../src/catalog'
-import { audioLabel, subtitleLabel } from '../src/media-labels'
+import { EpisodePrompt, useEpisodeHandoff, useEpisodeTransition } from '../shared/up-next'
+import { StreamOptions } from '../shared/stream-options'
+import { subtitleLabel } from '../src/media-labels'
 import { PlaybackFacts } from '../src/playback'
 import { CaptionsLayer, type Cue } from '../src/captions'
 import type { Preferences } from '../src/settings'
-import { labels, vtt, type Plan } from '../shared/playback'
+import { vtt, type Plan } from '../shared/playback'
 import type { TVClient } from './client'
 import type { Key, Platform } from './platforms/platform'
 import { move } from './navigation'
@@ -30,6 +34,8 @@ type Props = {
   start: number
   prefs: Preferences
   back: () => void
+  next?: Media
+  finish: (next?: Media) => void
 }
 type Seek = {
   key: Key
@@ -55,7 +61,34 @@ const clock = (time: number) =>
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
 
-export function Player({ platform, client, media: m, start, prefs, back }: Props) {
+export function Player(props: Props) {
+  const handoff = useEpisodeHandoff(props.media.id, props.finish)
+  return (
+    <PlaybackSession
+      key={props.media.id}
+      start={props.start}
+      artwork={<Photo client={props.client} item={props.media} eager />}
+      back={props.back}
+      remote={(listener) => props.platform.subscribe(listener)}
+    >
+      {(start, expire) => <Stream {...props} {...handoff} start={start} expire={expire} />}
+    </PlaybackSession>
+  )
+}
+
+function Stream({
+  platform,
+  client,
+  media: m,
+  start,
+  startHidden,
+  advanceTo,
+  prefs,
+  back,
+  next,
+  finish,
+  expire,
+}: Props & ReturnType<typeof useEpisodeHandoff> & { expire: (position: number) => void }) {
   const [trace] = useState(() => new PlaybackTrace())
   const [request, open] = useState({ position: start, quality: prefs.quality, audio: 0 })
   const [info, show] = useState<{ plan: Plan; engine: string; quality: string; buffer?: number }>()
@@ -63,7 +96,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     [loading, wait] = useState(true),
     [paused, pause] = useState(false)
   const [panel, set] = useState(''),
-    [visible, reveal] = useState(true),
+    [visible, reveal] = useState(!startHidden),
     [position, time] = useState(start)
   const sample = useEffectEvent((kind: 'suspend' | 'subtitle' | 'subtitle_error', value?: number) =>
     trace.event(kind, position, value),
@@ -96,8 +129,14 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
   const wasPaused = useRef(false)
   const suspended = useRef(false)
   const previous = useRef<string>(undefined)
-  const end = useRef(back)
-  end.current = back
+  const [autoplay, setAutoplay] = useState(true)
+  const transition = useEpisodeTransition(loading)
+  const upNext = useEffectEvent(() => (autoplay ? next : undefined))
+  const ended = useEffectEvent((following?: Media, selectedAt?: number) => {
+    if (following) transition.advance(() => advanceTo(following, selectedAt))
+    else finish()
+  })
+  const handoff = useEffectEvent(back)
   const hide = useRef(0)
   function wake() {
     reveal(true)
@@ -105,9 +144,9 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     if (!wasPaused.current) hide.current = window.setTimeout(() => reveal(false), 4500)
   }
   useEffect(() => {
-    wake()
+    if (!startHidden) wake()
     return () => clearTimeout(hide.current)
-  }, [])
+  }, [startHidden])
   useEffect(() => {
     wait(true)
     time(request.position)
@@ -134,7 +173,10 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
           wait(false)
           set('')
         },
-        end: () => end.current(),
+        expire,
+        upNext,
+        end: ended,
+        handoff,
       },
     )
     session.current = active
@@ -156,7 +198,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       unsubscribe()
       active.close()
     }
-  }, [request, client, platform, m, trace])
+  }, [request, client, platform, m, trace, expire])
   useEffect(() => {
     let active = true
     sample('subtitle', sub)
@@ -218,6 +260,11 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       root?.querySelector<HTMLElement>('[aria-pressed=true],[data-start]') || root?.querySelector('button')
     first?.focus()
   }, [panel, displayed, error])
+  function focusTimeline() {
+    wakeTimeline.current = !displayed
+    wake()
+    if (displayed) controls.current?.querySelector<HTMLElement>('[data-remote]')?.focus()
+  }
   function toggle(next: boolean) {
     if (next === paused) return
     wasPaused.current = next
@@ -248,6 +295,7 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     open({ ...request, position: pos, ...options })
   }
   const onKey = useEffectEvent((key: Key, heldMs: number) => {
+    if (transition.leaving.current) return
     if (key === 'stop') {
       back()
       return
@@ -261,6 +309,14 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     if (error) {
       move(key, root)
       return
+    }
+    const prompt = root.querySelector<HTMLElement>('.up-next:not([inert])')
+    if (prompt && (prompt.contains(document.activeElement) || (!displayed && key === 'up'))) {
+      if (key === 'down') return focusTimeline()
+      if (['up', 'left', 'right', 'select'].includes(key)) {
+        move(key, prompt)
+        return
+      }
     }
     if (!displayed) {
       if (seek?.phase === 'applied') skip(undefined)
@@ -301,8 +357,10 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
       skip({ key, from: pending?.from ?? position, target, phase: 'held' })
     } else if (key === 'select' && transport) toggle(!paused)
     else if (key === 'up') {
-      if (timeline && document.activeElement === timeline) reveal(false)
-      else timeline?.focus()
+      if (timeline && document.activeElement === timeline) {
+        if (prompt) prompt.querySelector('button')?.focus()
+        else reveal(false)
+      } else timeline?.focus()
     } else if (key === 'down') root.querySelector<HTMLElement>('[data-start]')?.focus()
     else if (displayed) move(key, root)
   })
@@ -320,30 +378,31 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
     { label: 'Quality', Icon: SlidersHorizontal },
     { label: 'Info', Icon: Activity },
   ]
-  const chooser = (label: string, active: boolean, action: () => void) => (
+  const chooser = (label: string, index: number) => (
     <button
-      key={label}
-      aria-pressed={active}
+      key={index}
+      aria-pressed={sub === index}
       onClick={() => {
-        if (!active) action()
+        if (sub !== index) choose(index)
         set('')
         wake()
       }}
     >
       {label}
-      {active && <Check />}
+      {sub === index && <Check />}
     </button>
   )
   return (
     <div className="player">
       <div className="surface" ref={host} />
+      {transition.shade}
       <CaptionsLayer
         prefs={prefs}
         language={sub < 0 ? 'Off' : m.subtitles[sub]}
         cues={cues}
         time={position}
       />
-      {loading && !error && (
+      {loading && !paused && !error && (
         <div className="center absolute">
           <span className="spinner" role="status" />
         </div>
@@ -369,7 +428,29 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
             </div>
           </div>
         ) : (
-          <div className="playback-overlay" data-visible={displayed}>
+          <div className="playback-overlay" data-visible={displayed} data-info={locked}>
+            {!loading && !pending && !panel && (
+              <EpisodePrompt
+                tv
+                controls={displayed}
+                segments={s?.segments}
+                next={autoplay ? next : undefined}
+                duration={m.duration}
+                position={position}
+                skip={(target) => {
+                  trace.event('skip_intro', position, target)
+                  skip(undefined)
+                  time(target)
+                  open({ ...request, position: target })
+                  if (displayed) focusTimeline()
+                }}
+                play={() => session.current?.complete(position)}
+                cancel={() => {
+                  setAutoplay(false)
+                  focusTimeline()
+                }}
+              />
+            )}
             {popup && (
               <aside
                 aria-label={popup}
@@ -379,30 +460,22 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
                 {panel === 'Subtitles' ? (
                   <>
                     <h2>Subtitles</h2>
-                    {chooser('Off', sub === -1, () => choose(-1))}
-                    {m.subtitles.map((name, i) =>
-                      chooser(i + 1 + ' · ' + subtitleLabel(name), sub === i, () => choose(i)),
-                    )}
+                    {chooser('Off', -1)}
+                    {m.subtitles.map((name, i) => chooser(subtitleLabel(name), i))}
                   </>
                 ) : panel === 'Quality' ? (
-                  <>
-                    <h2>Playback quality</h2>
-                    {['Auto', ...(info?.plan.options || [])].map((q) =>
-                      chooser(labels[q] || q, q === (info?.quality ?? request.quality), () =>
-                        changeStream({ quality: q }),
-                      ),
-                    )}
-                    {m.audio.length > 1 && (
-                      <>
-                        <h2>Audio</h2>
-                        {m.audio.map((track, i) =>
-                          chooser(i + 1 + ' · ' + audioLabel(track), request.audio === i, () =>
-                            changeStream({ audio: i }),
-                          ),
-                        )}
-                      </>
-                    )}
-                  </>
+                  <StreamOptions
+                    heading="h2"
+                    options={info?.plan.options ?? []}
+                    quality={info?.quality ?? request.quality}
+                    tracks={m.audio}
+                    audio={request.audio}
+                    change={changeStream}
+                    close={() => {
+                      set('')
+                      wake()
+                    }}
+                  />
                 ) : (
                   <>
                     <h2>Playback info{locked && <LockKeyhole aria-label="Locked" />}</h2>
@@ -423,8 +496,12 @@ export function Player({ platform, client, media: m, start, prefs, back }: Props
             <div className="controls" inert={!displayed}>
               <div className="transport" data-seeking={!!seek}>
                 <h2>
-                  {m.title} {episode(m)}
-                  {isSeriesItem(m) && ' · ' + episodeName(m)}
+                  {m.title}{' '}
+                  {isSeriesItem(m) && (
+                    <>
+                      <span className="transport-code">{episode(m)}</span> {episodeName(m)}
+                    </>
+                  )}
                 </h2>
                 {subError && <p role="alert">Subtitles unavailable</p>}
                 <span

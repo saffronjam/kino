@@ -78,7 +78,7 @@ Generated files live under `target/` for Rust, `web/node_modules/` for Bun depen
 
 Use Kino-styled dialogs for confirmations and text prompts. Keep the keyboard focus inside each dialog and return it to the opener on dismissal. Use an icon followed by text for action buttons.
 
-Prefer visual hierarchy to middle-dot separators. Use spacing, weight, quieter secondary text and aligned columns to distinguish related values, including devices and playback details.
+Do not use dot separators in Kino UI. Keep technical values like “6 ch” together and give adjacent fields such as the codec and channel count a clear gap. Use spacing, weight, quieter secondary text and aligned columns to distinguish related values, including devices and playback details.
 
 Transition visible state changes smoothly and respect reduced motion. For example, ease the color, background and border of **Problems only** when toggled. Keep current results visible until replacements arrive, hold columns steady and animate expansions and collapses in both directions.
 

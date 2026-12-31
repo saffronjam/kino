@@ -1,8 +1,9 @@
+import { Metadata } from '../shared/metadata'
 import { ArtworkImage } from './artwork'
-import { type ReactNode, useId, useState } from 'react'
+import { Component, createRef, type ReactNode, useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { type Stream } from './api'
-import { codecLabel, containerLabel, subtitleLabel } from './media-labels'
+import { audioFormat, codecLabel, containerLabel, subtitleLabel } from './media-labels'
 
 export const clock = (s: number) =>
   new Date(Math.max(0, s) * 1000).toISOString().slice(s < 3600 ? 14 : 11, 19)
@@ -11,9 +12,9 @@ const mb = (n: number) => (n / 1e6).toFixed(1) + ' MB'
 const rate = (bytes: number, seconds: number) =>
   ((bytes * 8) / 1e6 / Math.max(1, seconds)).toFixed(1) + ' Mbps'
 export const average = (s: Stream, now: number) => rate(s.bytes, now - s.opened)
-export function Facts({ rows }: { rows: Record<string, ReactNode> }) {
+export function Facts({ rows, label }: { rows: Record<string, ReactNode>; label?: string }) {
   return (
-    <dl>
+    <dl aria-label={label}>
       {Object.entries(rows).map(
         ([k, v]) =>
           v && (
@@ -33,14 +34,19 @@ function transcodeSpeed(s: Stream) {
 }
 export function formats(s: Stream) {
   const p = s.pipeline
-  const source = p.height + 'p · ' + codecLabel(p.video) + (p.hdr ? ' HDR' : '')
-  const audio = p.audio ? codecLabel(p.audio) + ' ' + p.channels + ' ch' : 'None'
+  const video = codecLabel(p.video) + (p.hdr ? ' HDR' : '')
   return {
-    Source: source + ' · ' + containerLabel(p.container),
-    Output: p.copy_video
-      ? 'Video unchanged'
-      : p.output_height + 'p · H.264 · ' + p.video_kbps / 1000 + ' Mbps',
-    Audio: p.copy_audio ? audio : audio + ' → AAC stereo',
+    Source: <Metadata parts={[p.height + 'p', video, containerLabel(p.container)]} />,
+    Output: p.copy_video ? (
+      'Video unchanged'
+    ) : (
+      <Metadata parts={[p.output_height + 'p', 'H.264', p.video_kbps / 1000 + ' Mbps']} />
+    ),
+    Audio: p.audio ? (
+      <Metadata parts={[...audioFormat(p.audio, p.channels), !p.copy_audio && '→ AAC stereo']} />
+    ) : (
+      'None'
+    ),
     Encoder: p.encoder,
     'Transcode speed': transcodeSpeed(s),
     'Decode & scale': p.filters,
@@ -60,20 +66,17 @@ export function PlaybackFacts({
   subtitle?: string
 }) {
   return (
-    <>
-      <p>{engine ? s.pipeline.decision.replace(/\bbrowser\b/g, 'TV') : s.pipeline.decision}</p>
-      <Facts
-        rows={{
-          Mode: s.mode,
-          Player: engine || '',
-          ...formats(s),
-          [engine ? 'TV buffer' : 'Browser buffer']: buffer === undefined ? '' : buffer.toFixed(1) + ' s',
-          'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
-          'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
-          Subtitles: subtitle ? subtitleLabel(subtitle) : 'Off',
-        }}
-      />
-    </>
+    <Facts
+      rows={{
+        Mode: s.mode,
+        Player: engine || '',
+        ...formats(s),
+        [engine ? 'TV buffer' : 'Browser buffer']: buffer === undefined ? '' : buffer.toFixed(1) + ' s',
+        'Server buffer': s.worker ? s.buffer.toFixed(1) + ' s' : '',
+        'Average delivery': s.bytes ? average(s, Date.now() / 1000) : 'Measuring…',
+        Subtitles: subtitle ? subtitleLabel(subtitle) : 'Off',
+      }}
+    />
   )
 }
 
@@ -85,6 +88,68 @@ export function PlaybackTitle({ title }: { title: string }) {
       {episode[1]} <span className="episode-code">{episode[2]}</span> {episode[3]}
     </>
   )
+}
+
+type SessionListProps = { sessions?: Stream[]; busy: boolean; children: ReactNode }
+
+function sessionLayout(box: HTMLElement) {
+  const { top, height } = box.getBoundingClientRect()
+  const rows = new Map(
+    Array.from(
+      box.querySelectorAll<HTMLElement>('.session-row'),
+      (row) => [row, row.getBoundingClientRect().top - top] as const,
+    ),
+  )
+  return { height, rows }
+}
+
+type SessionLayout = ReturnType<typeof sessionLayout> | null
+
+// Read the actual on-screen positions before React inserts or removes rows.
+// Ordinary progress updates and the row disclosure keep their own transitions.
+export class SessionList extends Component<SessionListProps, unknown, SessionLayout> {
+  private box = createRef<HTMLDivElement>()
+  private motion: Animation[] = []
+
+  getSnapshotBeforeUpdate(previous: SessionListProps): SessionLayout {
+    const { sessions, busy } = this.props
+    if (
+      busy === previous.busy &&
+      sessions?.length === previous.sessions?.length &&
+      !sessions?.some((s, i) => s.id !== previous.sessions?.[i].id)
+    )
+      return null
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
+    return sessionLayout(this.box.current!)
+  }
+
+  componentDidUpdate(_props: SessionListProps, _state: unknown, before: SessionLayout) {
+    if (!before) return
+    for (const animation of this.motion) animation.cancel()
+    this.motion = []
+    const box = this.box.current!
+    const after = sessionLayout(box)
+    const timing = { duration: 260, easing: 'cubic-bezier(0.22, 0.8, 0.25, 1)' }
+    if (before.height !== after.height)
+      this.motion.push(
+        box.animate([{ height: before.height + 'px' }, { height: after.height + 'px' }], timing),
+      )
+    for (const [row, top] of after.rows) {
+      const from = before.rows.get(row)
+      if (from !== undefined && from !== top)
+        this.motion.push(
+          row.animate([{ transform: 'translateY(' + (from - top) + 'px)' }, { transform: 'none' }], timing),
+        )
+    }
+  }
+
+  render() {
+    return (
+      <div ref={this.box} className="admin-box" aria-busy={this.props.busy}>
+        {this.props.children}
+      </div>
+    )
+  }
 }
 
 export function SessionRow({
@@ -108,8 +173,11 @@ export function SessionRow({
   const p = s.pipeline
   const sample = previous?.sessions.find((other) => other.id === s.id)
   const throughput = previous && sample ? rate(s.bytes - sample.bytes, now - previous.time) : '—'
-  const label =
-    s.state === 'done'
+  const label = s.preparation
+    ? s.preparation.ready
+      ? 'Prepared'
+      : 'Preparing'
+    : s.state === 'done'
       ? 'Ready'
       : s.state === 'running'
         ? 'Streaming'
@@ -148,14 +216,26 @@ export function SessionRow({
           </small>
         </span>
         <span className="position">
-          {clock(s.position)} <span className="dim">/ {clock(s.duration)}</span>
-          <span className="progress">
-            <span style={{ width: (100 * s.position) / s.duration + '%' }} />
-          </span>
+          {s.preparation ? (
+            <>From {clock(s.position)}</>
+          ) : (
+            <>
+              {clock(s.position)} <span className="dim">/ {clock(s.duration)}</span>
+              <span className="progress">
+                <span style={{ width: (100 * s.position) / s.duration + '%' }} />
+              </span>
+            </>
+          )}
         </span>
         <span className="rate">
-          {throughput}
-          <small>{mb(s.bytes)}</small>
+          {s.preparation ? (
+            '—'
+          ) : (
+            <>
+              {throughput}
+              <small>{mb(s.bytes)}</small>
+            </>
+          )}
         </span>
         <ChevronDown size={17} />
       </button>
@@ -165,11 +245,17 @@ export function SessionRow({
             <div>
               <strong>{s.mode}</strong>
               <p>{p.decision}</p>
-              {s.worker && <p>{s.reason}</p>}
+              {s.worker && s.reason && (
+                <p>
+                  <Metadata parts={s.reason.split(' · ')} />
+                </p>
+              )}
               {s.error && <p role="alert">{s.error}</p>}
-              <a className="text-link" href={'#admin/history/' + s.playout}>
-                Playback history <ChevronRight size={15} />
-              </a>
+              {!s.preparation && (
+                <a className="text-link" href={'#admin/history/' + s.playout}>
+                  Playback history <ChevronRight size={15} />
+                </a>
+              )}
               <a className="text-link" href={'#title/' + s.media}>
                 View title <ChevronRight size={15} />
               </a>

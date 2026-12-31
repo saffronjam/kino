@@ -100,29 +100,8 @@ header.over-art::before {
   min-width: 330px;
 }
 .meta {
-  color: #eeeae6;
-  display: flex;
-  align-items: center;
-  gap: 11px;
   margin-top: clamp(18px, 1.65vw, 34px);
-  font-weight: 550;
   font-size: clamp(14px, 1.03vw, 19px);
-}
-.meta b {
-  width: 3.5px;
-  height: 3.5px;
-  background: #fff9;
-  border-radius: 50%;
-}
-.meta .hdr {
-  border: 1px solid #ffffff85;
-  color: white;
-  border-radius: 4px;
-  padding: 2px 5px;
-  line-height: 1;
-  font-size: 0.8em;
-  letter-spacing: 0.02em;
-  font-weight: 680;
 }
 .feature h3 {
   margin-top: 14px;
@@ -229,7 +208,6 @@ header.over-art::before {
   }
   .hero .meta {
     font-size: 13px;
-    gap: 8px;
   }
   .feature p {
     max-width: 340px;
@@ -286,9 +264,12 @@ header.over-art::before {
   }
   .feature .meta {
     justify-content: center;
-    font-size: 12px;
-    gap: 8px;
+    font-size: 13px;
     margin: 15px auto 0;
+  }
+  .feature .meta-genres {
+    flex-basis: 100%;
+    justify-content: center;
   }
   .feature p {
     margin: 14px auto 0;
@@ -327,10 +308,6 @@ header.over-art::before {
   .hero .actions .button {
     padding: 0 12px;
     font-size: 13px;
-  }
-  .hero .meta {
-    font-size: 11px;
-    gap: 5px;
   }
 }
 .file-info {

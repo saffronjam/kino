@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import { useState, useRef, useMemo, useEffect, type PointerEvent } from 'react'
 import {
   ArrowDown,
@@ -421,7 +422,7 @@ export function Performance({ machine, samples, disconnected }: Props) {
     <>
       <div className="chart-tools">
         <div className="chart-host">
-          <span>{machine.name}</span> · {machine.id ? 'Worker' : 'Host'}
+          <Metadata parts={[...machine.name.split(' · '), machine.id ? 'Worker' : 'Host']} />
         </div>
         {custom && (
           <button className="admin-button" onClick={() => show()}>

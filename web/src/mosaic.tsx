@@ -1,3 +1,4 @@
+import { Metadata } from '../shared/metadata'
 import { ArtworkImage } from './artwork'
 import { useState } from 'react'
 import { Check, Play } from 'lucide-react'
@@ -41,16 +42,16 @@ export function Mosaic({
                 <div>
                   <strong>{m.title}</strong>
                   <small>
-                    {[
-                      series ? m.year : episode(m) || m.year,
-                      series
-                        ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
-                        : resume
-                          ? duration(m.duration - m.position) + ' left'
-                          : duration(m.duration),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    <Metadata
+                      parts={[
+                        series ? m.year : episode(m) || m.year,
+                        series
+                          ? m.episodes.length + (m.episodes.length === 1 ? ' episode' : ' episodes')
+                          : resume
+                            ? duration(m.duration - m.position) + ' left'
+                            : duration(m.duration),
+                      ]}
+                    />
                   </small>
                 </div>
                 {resume && !series && <WatchProgress media={m} />}
@@ -68,6 +69,7 @@ export function Mosaic({
           return (
             <article
               key={m.id}
+              data-prepare={series ? undefined : m.id}
               aria-busy={pending === m.id || undefined}
               className={resume ? 'watching-card' : undefined}
             >

@@ -16,24 +16,27 @@ function measure(root: HTMLElement) {
 
 type Snapshot = { before?: ReturnType<typeof measure>; focus: number } | null
 
-// Capture only on removal, just before React changes the grid. This also covers
-// dismissals arriving via a refresh from another device.
+// Measure only when the ordered list changes. Progress updates from another
+// device can add or move cards, even when nothing has been dismissed.
 export class HomeShelves extends Component<Props, unknown, Snapshot> {
   private root = createRef<HTMLDivElement>()
   private animations: Animation[] = []
 
   getSnapshotBeforeUpdate(previous: Props): Snapshot {
     const root = this.root.current!
+    const { watching } = this.props
     if (
       root.closest('[inert]') ||
-      !previous.watching.some((old) => !this.props.watching.some((item) => item.id === old.id))
+      (previous.watching.length === watching.length &&
+        previous.watching.every((item, i) => item.id === watching[i].id))
     )
       return null
     const focus = Array.from(root.querySelectorAll('.resume-motion')).findIndex((el) =>
       el.contains(document.activeElement),
     )
     const before = matchMedia('(prefers-reduced-motion: reduce)').matches ? undefined : measure(root)
-    return { before, focus }
+    const moved = focus < 0 ? -1 : watching.findIndex((item) => item.id === previous.watching[focus].id)
+    return { before, focus: moved < 0 ? focus : moved }
   }
 
   componentDidUpdate(_props: Props, _state: unknown, snapshot: Snapshot) {
@@ -58,7 +61,17 @@ export class HomeShelves extends Component<Props, unknown, Snapshot> {
     for (const [el, { box, title, size }] of measure(root)) {
       const old = before.get(el)
       if (!old) {
-        this.animations.push(el.animate([{ opacity: 0 }, { opacity: 1 }], motion))
+        // The first card enters with its section. Animate later additions individually.
+        if (title && !before.has(el.closest('section')!)) continue
+        this.animations.push(
+          el.animate(
+            [
+              { opacity: 0, transform: 'translateY(12px)' },
+              { opacity: 1, transform: 'none' },
+            ],
+            motion,
+          ),
+        )
         continue
       }
       const dx = old.box.left - box.left,

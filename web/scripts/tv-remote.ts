@@ -172,7 +172,7 @@ if (mode === 'screenshot') {
   const headers = {
     'Cache-Control': 'no-store',
     'Content-Security-Policy':
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   }
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -181,6 +181,8 @@ if (mode === 'screenshot') {
     async fetch(request) {
       const url = new URL(request.url)
       if (request.headers.get('host') !== new URL(local).host) return new Response(null, { status: 403 })
+      if (request.method === 'GET' && url.pathname === '/tv-remote.svg')
+        return new Response(Bun.file(join(import.meta.dir, 'tv-remote.svg')), { headers })
       if (request.method === 'GET' && url.pathname === '/dm-sans.woff2')
         return new Response(
           Bun.file(

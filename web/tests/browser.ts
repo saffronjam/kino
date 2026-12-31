@@ -5,7 +5,7 @@ import { checkLibraryReturn, checkSeries } from './series'
 import { checkLoading } from './loading'
 import { chromium, expect, type Page } from '@playwright/test'
 import { readFileSync, statSync, unlinkSync } from 'node:fs'
-import type { Media } from '../src/api'
+import type { Media, Stream } from '../src/api'
 import { strict as assert } from 'node:assert'
 const work = process.argv[2]
 const url = process.env.KINO_ORIGIN!
@@ -458,8 +458,8 @@ try {
   )
   await expect(page.locator('.feature .meta')).not.toContainText('720p')
   const facts = page.locator('.movie-data')
-  await expect(facts).toContainText('1280 × 720 · H.264 · MP4')
-  await expect(facts).toContainText('AAC · 1 ch')
+  await expect(facts).toContainText('1280 × 720 H.264 MP4')
+  await expect(facts).toContainText('AAC 1 ch')
   await expect(facts).toContainText('Swe')
   for (const [width, height] of [
     [1920, 995],
@@ -673,7 +673,51 @@ try {
   console.log('Embedded tracks, preview repair and manual matching passed')
   const play = { media: movie.id, position: 0, hls: true, maxHeight: 1080, quality: 'Auto' }
   await request('play', play, 400)
-  const direct = await request('play', { ...play, direct: true })
+  const readyPreparation = (job: string) =>
+    page.evaluate(
+      (job) =>
+        new Promise<Stream>((resolve, reject) => {
+          const source = new EventSource('/api/events')
+          const timeout = setTimeout(() => {
+            source.close()
+            reject(new Error('Preparation did not become ready in Activity'))
+          }, 10000)
+          source.onmessage = (event) => {
+            const row = (JSON.parse(event.data).sessions as Stream[]).find((s) => s.job === job)
+            if (!row?.preparation?.ready) return
+            clearTimeout(timeout)
+            source.close()
+            resolve(row)
+          }
+        }),
+      job,
+    )
+  const ticket = 'a'.repeat(32)
+  const warm = await request('prepare', { ...play, direct: true, ticket })
+  assert(warm.accepted && warm.job && !warm.url)
+  const preparing = await readyPreparation(warm.job)
+  assert(!JSON.stringify(preparing).includes(ticket))
+  assert.equal((await request('admin/history', { id: preparing.playout })).sessions.length, 0)
+  await request('heartbeat', { id: preparing.id, position: 30 }, 410)
+  const forbidden = await page.request.get(url + '/api/stream/' + preparing.id + '/' + warm.job + '/original')
+  assert.equal(forbidden.status(), 403)
+  assert.equal(
+    (await request('prepare', { ...play, media: episode.id, direct: true, ticket: 'b'.repeat(32) })).accepted,
+    false,
+  )
+  assert((await request('prepare', { ticket, renew: true })).accepted)
+  const direct = await request('play', { ...play, direct: true, ticket })
+  assert.equal(direct.stream.job, warm.job)
+  assert(!direct.stream.preparation)
+  assert.equal((await request('prepare', { ticket, renew: true })).accepted, false)
+  await until(async () => {
+    const view = await request('admin/history', { id: direct.stream.playout })
+    if (!view?.sessions?.length) return false
+    const events = await request('admin/history', { session: view.sessions[0].id })
+    return ['prepare', 'attach', 'play'].every((kind) =>
+      events.some((e: { kind: string }) => e.kind === kind),
+    )
+  }, 'Preparation was not recorded at playback')
   assert.equal(direct.stream.mode, 'Direct play')
   assert.equal(direct.stream.pipeline.encoder, '')
   assert.equal(direct.stream.pipeline.video, 'h264')
@@ -798,14 +842,39 @@ try {
   await viewer.close()
   console.log('Viewer invitation, stream isolation and suspension passed')
   const completed = await request('play', { ...play, media: episode.id, direct: true })
+  assert.equal(completed.stream.segments.intro.method, 'named')
+  assert.equal(completed.stream.segments.credits.method, 'named')
+  assert.equal(direct.stream.segments, undefined)
   const watched = async () => (await library()).items.find((m) => m.id === episode.id)!
   await request('heartbeat', { id: completed.stream.id, position: 0 })
   assert.equal((await watched()).watched, false)
   await request('heartbeat', { id: completed.stream.id, position: episode.duration })
   assert.equal((await watched()).watched, true)
   assert.equal((await watched()).position, 0)
-  await request('heartbeat', { id: completed.stream.id, position: 0, stop: true })
-  await request('heartbeat', { id: completed.stream.id, position: 1 }, 400)
+  await request('heartbeat', {
+    id: completed.stream.id,
+    position: 0,
+    stop: true,
+    events: [
+      { kind: 'skip_intro', seq: 1, at: Date.now(), position: 3, value: 23 },
+      { kind: 'next_episode', seq: 2, at: Date.now(), position: 52, nextSeason: 1, nextEpisode: 4 },
+    ],
+  })
+  await until(async () => {
+    const view = await request('admin/history', { id: completed.stream.playout })
+    if (!view?.sessions?.length) return false
+    const events = await request('admin/history', { session: view.sessions[0].id })
+    const skip = events.find((e: { kind: string }) => e.kind === 'skip_intro')
+    const next = events.find((e: { kind: string }) => e.kind === 'next_episode')
+    return (
+      skip?.position === 3 &&
+      skip.data.value === 23 &&
+      next?.position === 52 &&
+      next.data.nextSeason === 1 &&
+      next.data.nextEpisode === 4
+    )
+  }, 'Episode actions missing from the outgoing session')
+  await request('heartbeat', { id: completed.stream.id, position: 1 }, 410)
   assert.equal((await watched()).watched, true)
   await request('heartbeat', { id: direct.stream.id, position: 3, stop: true })
   console.log('Passkey sign-in, scan, subtitles, opt-in and direct Range passed')
@@ -851,14 +920,27 @@ try {
     assert(stream.upload_bytes > 1000)
     console.log(p.stream.mode, kind, 'fMP4 HLS passed')
   }
+  await admin('settings', '', { ...data.settings, max_preparations: 0 })
+  assert.equal((await request('prepare', { ...play, ticket })).accepted, false)
+  await admin('settings', '', data.settings)
+  const speculative = await request('prepare', { ...play, media: episode.id, ticket })
+  assert(speculative.accepted)
   await transcode('480p', 'CPU')
+  assert.equal((await request('prepare', { ticket, renew: true })).accepted, false)
+  console.log('Explicit playback preempts preparations at worker capacity')
   await transcode('Original', 'CPU')
   for (const device of one.inventory.devices) {
     if (device.kind === 'CPU' || !device.encode.includes('h264')) continue
     await admin('policy', one.id, { ...policy, devices: { cpu, [device.id]: cpu } })
     await transcode('720p', device.kind)
   }
-  const copied = await request('play', { ...play, quality: 'Original', position: 16 })
+  const original = { ...play, quality: 'Original', position: 16, ticket }
+  const reservation = await request('prepare', original)
+  assert(reservation.accepted && reservation.job)
+  const prepared = await readyPreparation(reservation.job)
+  assert(prepared.upload_bytes > 0 && prepared.buffer > 0)
+  const copied = await request('play', original)
+  assert.equal(copied.stream.job, reservation.job)
   const firstPlaylist = await page.request.get(url + copied.url)
   assert.equal(firstPlaylist.status(), 200)
   assert((await firstPlaylist.text()).includes('part1.m4s'), 'Missing continuation after the seek')
@@ -946,20 +1028,29 @@ try {
   await expect(modal).toHaveAccessibleName('Custom time range')
   await btn('Cancel').click()
   await expect(modal).toHaveCount(0)
-  await page.goto(url + '/#play/' + movie.id)
+  const warming = page.waitForResponse(
+    (r) => r.url() === url + '/api/prepare' && r.request().postDataJSON().media === movie.id,
+  )
+  await page.goto(url + '/#title/' + movie.id)
+  const heroJob = await (await warming).json()
+  assert(heroJob.accepted)
+  const playing = page.waitForResponse((r) => r.url() === url + '/api/play')
+  await page.locator('a.primary[href="#play/' + movie.id + '"]').click()
+  assert.equal((await (await playing).json()).stream.job, heroJob.job)
   await until(
     () => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime > 0 && !v.paused),
     'Browser did not play',
   )
   await btn('Playback quality').click()
-  await page.getByText('480p · 1.5 Mbps', { exact: true }).click()
+  await expect(page.locator('.option-panel:not([inert])')).toHaveCSS('transition-property', /transform/)
+  await page.getByRole('button', { name: '480p 1.5 Mbps', exact: true }).click()
   await until(
     () => page.locator('video').evaluate((v: HTMLVideoElement) => v.videoHeight === 480 && !v.paused),
     'Resolution change failed',
   )
   await expect(page.getByText('My test subtitle')).toBeVisible()
   await btn('Playback info').click()
-  await expect(page.getByText('480p · H.264 · 1.5 Mbps', { exact: true })).toBeVisible()
+  await expect(page.getByText('480p H.264 1.5 Mbps', { exact: true })).toBeVisible()
   await expect(page.getByText('libx264', { exact: true })).toBeVisible()
   await expect(page.getByText('Transcode speed', { exact: true })).toBeVisible()
   await expect(page.getByText('Browser buffer', { exact: true })).toBeVisible()
@@ -975,6 +1066,26 @@ try {
   )
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-player.jpg' })
   await btn('Playback info').click()
+  const stats = page.locator('.stats-panel')
+  await expect(stats.locator('p')).toHaveCount(0)
+  await expect(btn('Playback info').locator('.info-lock')).toBeVisible()
+  await expect(stats.locator('h3 svg')).toBeVisible()
+  await expect(stats).toHaveCSS('opacity', '0.84')
+  await btn('Subtitles').click()
+  await expect(stats).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(stats).toHaveCSS('transform', 'none')
+  const raised = (await stats.boundingBox())!.y
+  await expect(page.locator('.player')).toHaveClass(/quiet/)
+  await expect(page.locator('.player .screen')).toHaveCSS('cursor', 'none')
+  await expect(stats).toBeVisible()
+  await expect.poll(async () => (await stats.boundingBox())!.y).toBeGreaterThan(raised + 75)
+  await page.mouse.move(30, 30)
+  await expect(page.locator('.player .screen')).toHaveCSS('cursor', 'pointer')
+  await expect(stats).toHaveCSS('transform', 'none')
+  await btn('Playback info').click()
+  await expect(stats).toBeHidden()
+  await expect(btn('Playback info')).toHaveAttribute('aria-expanded', 'false')
   const oldTime = Number(await page.getByLabel('Seek').inputValue())
   const seekRequest = page.waitForResponse((r) => r.url() === url + '/api/play')
   await btn('Forward 10 seconds').click()
@@ -1044,7 +1155,33 @@ try {
   await expect(page.getByText('Resume', { exact: true })).toBeVisible()
   console.log('Continue watching menu, dismissal, resume, playback updates and viewer isolation passed')
   await page.goto(url + '/#admin/activity')
+  const sessionsPanel = page.locator('.admin-box').first()
+  await expect(sessionsPanel).toContainText('Nothing playing')
+  const resizing = (growing: boolean) =>
+    sessionsPanel.evaluate(
+      (box, growing) =>
+        new Promise<boolean>((resolve) => {
+          const observer = new MutationObserver(() => {
+            for (const animation of box.getAnimations()) {
+              const frames = (animation.effect as KeyframeEffect).getKeyframes()
+              const change = parseFloat(String(frames.at(-1)?.height)) - parseFloat(String(frames[0].height))
+              if (growing ? change > 0 : change < 0) {
+                observer.disconnect()
+                resolve(true)
+              }
+            }
+          })
+          observer.observe(box, { childList: true })
+          setTimeout(() => {
+            observer.disconnect()
+            resolve(false)
+          }, 6000)
+        }),
+      growing,
+    )
+  const growing = resizing(true)
   const active = await request('play', { ...play, quality: '480p' })
+  assert(await growing, 'Session panel should expand when playback starts')
   assert.equal((await page.request.get(url + active.url)).status(), 200)
   assert.equal((await page.request.get(url + active.url.replace('index.m3u8', 'part0.m4s'))).status(), 200)
   const inspect = btn('Inspect Summer')
@@ -1066,7 +1203,38 @@ try {
   await expect(page).toHaveURL(url + '/#admin/history/' + active.stream.playout)
   await expect(page.locator('.view-device')).toHaveCount(1)
   await expect(page.getByRole('heading', { name: 'Session details' })).toBeVisible()
+  const timeline = page.getByRole('list', { name: 'Playback events' })
+  await expect(timeline.getByText('Stream opened')).toBeVisible()
+  await timeline.locator('button').first().click()
+  const addedRow = timeline.evaluate(
+    (list) =>
+      new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          observer.disconnect()
+          resolve(
+            list
+              .lastElementChild!.getAnimations()
+              .some((a) =>
+                (a.effect as KeyframeEffect).getKeyframes().some((frame) => frame.height === '0px'),
+              ),
+          )
+        })
+        observer.observe(list, { childList: true })
+        setTimeout(() => {
+          observer.disconnect()
+          resolve(false)
+        }, 8000)
+      }),
+  )
+  await request('heartbeat', {
+    id: active.stream.id,
+    position: 0,
+    events: [{ kind: 'playing', at: Date.now(), seq: 1, position: 0 }],
+  })
+  assert(await addedRow, 'New playback events should expand in place')
+  await expect(timeline.locator('button').first()).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('link', { name: 'Back to Activity' }).click()
+  await expect(page.locator('.admin-main')).toHaveCSS('animation-name', 'library-in')
   await expect(inspect).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('link', { name: 'View title' }).click()
   await expect(btn('Profile')).toBeVisible()
@@ -1085,7 +1253,9 @@ try {
   await expect(inspect).toHaveAttribute('aria-expanded', 'false')
   await expect(details).toBeHidden()
   await page.setViewportSize({ width: 1440, height: 940 })
+  const shrinking = resizing(false)
   await request('heartbeat', { id: active.stream.id, position: 0, stop: true })
+  assert(await shrinking, 'Session panel should shrink when playback stops')
   console.log('Playback info and responsive activity details passed')
   // The fixture has keyframes at 10.42 and 20.83 seconds. Leave just one
   // second after the resume point, then withhold the continuation.
@@ -1110,9 +1280,18 @@ try {
     })
     await expect(page.getByRole('status', { name: 'Buffering' })).toBeVisible()
     assert(await video.evaluate((v: HTMLVideoElement) => v.paused && v.buffered.end(0) - v.currentTime < 2))
+    await page.mouse.move(30, 30)
+    await btn('Pause').click()
+    await expect(btn('Play')).toBeVisible()
   } finally {
     releasePart()
   }
+  await until(
+    () => video.evaluate((v: HTMLVideoElement) => v.buffered.end(0) - v.currentTime >= 2),
+    'Browser did not receive the held segment',
+  )
+  await expect(video).toHaveJSProperty('paused', true)
+  await btn('Play').click()
   await until(
     () => video.evaluate((v: HTMLVideoElement) => v.currentTime > 9 && v.currentTime < 12 && !v.paused),
     'Video copy did not resume after receiving the second segment',
@@ -1263,21 +1442,23 @@ try {
   await expect(sessionPanel).toHaveAttribute('id', 'session-' + viewing.sessions[0].id)
   const event = sessionPanel.locator('.view-event').first()
   await event.locator('button').click()
-  await expect(event.locator('dl')).toBeVisible()
+  await expect(event.locator('.event-facts')).toBeVisible()
+  await expect(event.locator('.event-facts')).toHaveCSS('margin-top', '8px')
+  await expect(event.locator('dl + dl').first()).toHaveCSS('border-top-width', '1px')
   await expect(event.getByText('Video codec').locator('+ dd')).toHaveText('H.264')
   await expect(event.getByText('Job', { exact: true }).locator('+ dd code')).toHaveCSS('font-family', /mono/)
   await expect(sessionPanel.locator('.view-details code')).toHaveText(viewing.sessions[0].id)
   await expect(event.locator('.disclosure')).toHaveCSS('opacity', '1')
   await event.locator('button').click()
   await expect(event.locator('.disclosure')).toHaveCSS('transition-property', /grid-template-rows/)
-  await expect(event.locator('dl')).toBeHidden()
-  await expect(event.locator('dl')).toHaveCount(1)
+  await expect(event.locator('.event-facts')).toBeHidden()
+  await expect(event.locator('.event-facts')).toHaveCount(1)
   await event.locator('button').click()
   await tabs.first().press('ArrowDown')
   await expect(tabs.last()).toBeFocused()
   await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
   await sessionPanel.getByText('AVPlay audio error').click()
-  const issue = sessionPanel.locator('.view-event[data-problem=true] dl')
+  const issue = sessionPanel.locator('.view-event[data-problem=true] .event-facts')
   await expect(issue).toContainText('Unsupported audio codec')
   await expect(issue).toContainText('PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC')
   await expect(issue).toContainText('Position advanced after 1 s')
@@ -1287,7 +1468,7 @@ try {
   await expect(sessionPanel).toHaveAttribute('id', 'session-' + viewing.sessions[1].id)
   await tabs.first().click()
   await expect(sessionPanel.getByText('AVPlay audio error')).toHaveCount(0)
-  await expect(event.locator('dl')).toBeVisible()
+  await expect(event.locator('.event-facts')).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(playbackPage).toBeVisible()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

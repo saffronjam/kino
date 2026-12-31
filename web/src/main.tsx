@@ -1,7 +1,9 @@
+import { VideoSpecs, audioTracks, TrackSummary } from '../shared/metadata'
+import { usePreparation } from '../shared/preparation'
 import { useLibraryHistory, type Filters } from './library-history'
 import { useResultsTransition } from '../shared/results'
 import { ArtworkImage } from './artwork'
-import { useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
+import { type ReactNode, useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
@@ -36,7 +38,6 @@ import {
   api,
   isSeriesItem,
   duration,
-  episode,
   passkey,
   message,
 } from './api'
@@ -49,17 +50,19 @@ import { Setup } from './setup'
 import { LibrarySearch } from './search'
 import { Skeleton, useLoadingDelay } from './skeleton'
 import { PageScrollbar } from './scrollbar'
-import { continueWatching, episodeName, filterTitles, seriesId, titles } from './catalog'
+import { continueWatching, episodeName, filterTitles, nextEpisode, seriesId, titles } from './catalog'
 import { HideWatched } from '../shared/hide-watched'
+import { HeroMetadata } from '../shared/hero-metadata'
 import { HomeShelves } from '../shared/shelves'
 import { SeriesView } from './series'
-import { audioLabel, codecLabel, containerLabel, subtitleLabel } from './media-labels'
+import { subtitleLabel } from './media-labels'
 import { Dropdown } from './dropdown'
 import { Mosaic } from './mosaic'
 import { useWatchMenu, type ChangeProgress } from './watch-menu'
 import { PreferenceDialog } from './preferences'
 import { defaultPreferences } from './settings'
-const Player = lazy(() => import('./player'))
+const loadPlayer = () => import('./player')
+const Player = lazy(loadPlayer)
 const loadAdmin = () => import('./admin')
 const Admin = lazy(loadAdmin)
 function signInMessage(e: unknown) {
@@ -242,13 +245,13 @@ function LoadingMosaic({ home }: { home: boolean }) {
     </section>
   )
 }
-function Tracks({ label, values }: { label: string; values: string[] }) {
+function Tracks({ label, values }: { label: string; values: ReactNode[] }) {
   const [open, show] = useState(false)
   const limit = 2
   if (!values.length) return 'None'
   return (
     <>
-      {values.slice(0, limit).join(', ')}
+      <TrackSummary values={values} limit={limit} />
       {values.length > limit && (
         <>
           {' '}
@@ -271,9 +274,9 @@ function Tracks({ label, values }: { label: string; values: string[] }) {
 }
 function MovieData({ m }: { m?: Media }) {
   const values = m && {
-    Video: m.width + ' × ' + m.height + ' · ' + codecLabel(m.video) + ' · ' + containerLabel(m.container),
+    Video: <VideoSpecs media={m} />,
     Bitrate: (m.bitrate / 1e6).toFixed(1) + ' Mbps',
-    Audio: <Tracks label="Audio" values={m.audio.map(audioLabel)} />,
+    Audio: <Tracks label="Audio" values={audioTracks(m.audio)} />,
     Subtitles: <Tracks label="Subtitles" values={m.subtitles.map(subtitleLabel)} />,
   }
   const columns = [
@@ -466,10 +469,7 @@ function Details({ m, change }: { m: Media; change: ChangeProgress }) {
               <ChevronRight size={18} />
             </a>
           )}
-          <div className="meta">
-            {[episode(m), m.year, duration(m.duration), ...m.genres].filter(Boolean).join(' · ')}
-            {m.hdr && <span className="hdr">HDR</span>}
-          </div>
+          <HeroMetadata media={m} />
           {m.overview &&
             (isEpisode && m.overview.length > 130 ? (
               <p>
@@ -603,6 +603,27 @@ function App() {
     }
   }, [refresh, navigate])
   const title = items.find((m) => m.id === id)
+  usePreparation({
+    page: route,
+    items,
+    quality: acc?.prefs.quality ?? 'Auto',
+    hero: page === 'title' ? title : undefined,
+    playing: page === 'play' ? id : undefined,
+    capabilities: async (m) => (await loadPlayer()).capabilities(m, document.createElement('video')),
+    post: (body) => api('prepare', body),
+  })
+  useEffect(() => {
+    let name = ''
+    if (page === 'admin' && acc?.user.admin) name = 'Administration'
+    if ((page === 'play' || page === 'title') && title) {
+      name = title.title
+      if (title.episode != null) {
+        name += ' E' + title.episode
+        if (title.season != null) name += 'S' + title.season
+      }
+    }
+    document.title = name ? name + ' - Kino' : 'Kino'
+  }, [page, title, acc?.user.admin])
   const outsideLibrary = (page === 'play' && !!title) || (page === 'admin' && !!acc?.user.admin)
   useEffect(() => {
     if (!acc || outsideLibrary) return
@@ -676,17 +697,30 @@ function App() {
     )
   if (page === 'admin' && acc.user.admin)
     return <Admin view={view} user={acc.user.id} serverVersion={acc.serverVersion} />
-  if (page === 'play' && title)
+  if (page === 'play' && title) {
+    const following = nextEpisode(items, title)
+    function replace(route: string) {
+      // Back should never replay a completed episode.
+      if (view.libraryOrigin === route) return history.back()
+      history.replaceState(null, '', '#' + route)
+      navigate(route)
+    }
     return (
       <Player
-        fromLibrary={view.fromLibrary}
-        key={title.id}
+        next={following}
+        back={() => (view.libraryOrigin ? history.back() : replace('title/' + title.id))}
+        finish={(next) => {
+          if (next) return replace('play/' + next.id + '/start')
+          if (!isSeriesItem(title)) return replace('title/' + title.id)
+          replace(following ? 'series/' + seriesId(title) : 'series')
+        }}
         m={title}
         prefs={acc.prefs}
         restart={start === 'start'}
         admin={acc.user.admin}
       />
     )
+  }
   return (
     <div className="library-view">
       <header className={page === 'title' && title?.cover ? 'over-art' : 'solid'}>

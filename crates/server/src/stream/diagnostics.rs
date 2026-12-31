@@ -55,6 +55,9 @@ fn client_event(v: &Value) -> Option<Value> {
             | "waiting"
             | "buffered"
             | "stalled"
+            | "skip_intro"
+            | "next_episode"
+            | "autoplay"
             | "seek"
             | "seeked"
             | "ended"
@@ -87,6 +90,13 @@ fn client_event(v: &Value) -> Option<Value> {
     }
     let mut event = json!({"kind":kind, "at":v["at"].as_u64()?, "seq":v["seq"].as_i64()?.max(0),
         "position":v["position"].as_f64()?.clamp(0.,1e8)});
+    if matches!(kind, "next_episode" | "autoplay") {
+        for key in ["nextEpisode", "nextSeason"] {
+            if let Some(n) = v[key].as_u64().filter(|n| *n <= 99999) {
+                event[key] = json!(n);
+            }
+        }
+    }
     let family = match kind {
         "player_error" => Some("media"),
         "hls_error" => Some("hls"),

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MouseEvent } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type MouseEvent } from 'react'
 import { CircleCheck, CircleMinus, EyeOff, Play, X } from 'lucide-react'
 import type { Media } from '../src/api'
 import { watchOptions, type WatchTarget } from '../src/catalog'
@@ -6,7 +6,7 @@ import type { ChangeProgress } from '../src/watch-menu'
 import type { Key } from './platforms/platform'
 
 type Watch = { item: WatchTarget; resume?: boolean }
-type Tracks = { label: string; values: string[] }
+type Tracks = { label: string; values: ReactNode[] }
 export type Popup = { anchor: HTMLElement } & (Watch | Tracks)
 export type OpenPopup = (popup: Popup) => void
 

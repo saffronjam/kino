@@ -9,6 +9,8 @@ use tokio::{sync::mpsc, time};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 mod diagnostics;
+mod preparation;
+pub use preparation::{Preparation, prepare};
 mod rpc;
 #[cfg(test)]
 mod tests;
@@ -108,6 +110,8 @@ impl Pipeline {
 }
 #[derive(Clone, Serialize, Default)]
 pub struct Session {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preparation: Option<Preparation>,
     pub playout: String,
     #[serde(skip)]
     player: String,
@@ -129,6 +133,8 @@ pub struct Session {
     pub title: String,
     pub mode: String,
     pub pipeline: Pipeline,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segments: Option<Value>,
     pub quality: String,
     pub reason: String,
     pub state: String,
@@ -157,6 +163,9 @@ pub struct Session {
     last_output: i64,
 }
 impl Session {
+    fn log_assignment(&self) {
+        self.log("assign", json!({"worker":self.worker,"worker_name":self.pipeline.worker_name,"mode":self.mode,"quality":self.quality,"codec":self.pipeline.audio,"channels":self.pipeline.channels,"output_height":self.pipeline.output_height,"encoder":self.pipeline.encoder,"offset":self.cmd.offset,"shared":self.pipeline.shared,"video":self.pipeline.video,"container":self.pipeline.container,"height":self.pipeline.height,"copy_audio":self.pipeline.copy_audio,"copy_video":self.pipeline.copy_video,"filters":self.pipeline.filters,"kbps":self.pipeline.video_kbps}));
+    }
     fn view(&self) -> Value {
         let file = if self.worker.is_empty() {
             "original"
@@ -169,17 +178,30 @@ impl Session {
         );
         json!({"stream":self,"url":format!("{base}/{}/{}/{file}",self.id,self.job),"offset":self.cmd.offset,"height":self.cmd.height,"kbps":self.cmd.kbps})
     }
+    fn expired(&self, at: i64) -> bool {
+        // A sleeping device or background tab can miss multiple heartbeats.
+        at - self.last >= 10 * 60
+    }
     pub(super) fn working(&self) -> bool {
         matches!(self.state.as_str(), "starting" | "running") && !self.worker.is_empty()
     }
 }
 impl Pool {
     fn choose(&self, s: &Session, cfg: &Settings) -> Option<(String, &Device, String)> {
+        self.available(s, cfg, s.preparation.is_some())
+    }
+    fn available(
+        &self,
+        s: &Session,
+        cfg: &Settings,
+        count_preparations: bool,
+    ) -> Option<(String, &Device, String)> {
         let active: Vec<_> = self
             .sessions
             .values()
             .filter(|x| {
-                x.working()
+                (count_preparations || x.preparation.is_none())
+                    && x.working()
                     && x.id != s.id
                     && !(x.paused && x.playout == s.playout && x.player != s.player)
             })
@@ -187,11 +209,15 @@ impl Pool {
         if active.len() >= cfg.streams as usize {
             return None;
         }
+        // An existing reservation may attach only on its own worker and
+        // device. Apply the same current limits and capabilities as a new job.
+        let pinned = s.preparation.is_some() && !s.worker.is_empty();
         let mut candidates = Vec::new();
         for (wid, w) in &self.workers {
             let p = &w.policy;
             let used = active.iter().filter(|x| x.worker == *wid).count() as u32;
-            if !p.accepting
+            if (pinned && *wid != s.worker)
+                || !p.accepting
                 || now() - w.last > 15
                 || used >= p.limit
                 || (!s.cmd.copy_audio && !w.inventory.audio)
@@ -203,7 +229,10 @@ impl Pool {
                 let Some(rule) = p.devices.get(&d.id) else {
                     continue;
                 };
-                if !rule.enabled || s.attempts.contains(&(wid.clone(), d.id.clone())) {
+                if (pinned && d.id != s.device)
+                    || !rule.enabled
+                    || s.attempts.contains(&(wid.clone(), d.id.clone()))
+                {
                     continue;
                 }
                 if !s.cmd.copy_video
@@ -245,8 +274,24 @@ impl Pool {
             ),
         ))
     }
-    fn assign(&mut self, s: &mut Session, cfg: &Settings) -> bool {
-        let Some((worker, device, reason)) = self.choose(s, cfg) else {
+    fn assign(&mut self, a: &App, s: &mut Session, cfg: &Settings) -> bool {
+        // Speculation only occupies spare slots. An explicit request or
+        // failover may reclaim a slot on its preferred worker.
+        if s.preparation.is_none()
+            && self.available(s, cfg, true).is_none()
+            && let Some((worker, device, _)) = self.choose(s, cfg)
+        {
+            let key = self
+                .sessions
+                .values()
+                .filter(|x| x.preparation.is_some() && x.working())
+                .max_by_key(|x| (x.worker == worker, x.device == device.id))
+                .map(|x| x.id.clone());
+            if let Some(key) = key {
+                self.discard(a, &key);
+            }
+        }
+        let Some((worker, device, reason)) = self.available(s, cfg, true) else {
             return false;
         };
         s.pipeline.assign(&self.workers[&worker].inventory, device);
@@ -258,20 +303,27 @@ impl Pool {
         s.cmd.job = s.job.clone();
         s.cmd.device = s.device.clone();
         s.cmd.offset = s.position;
-        s.cmd.until = cfg.ahead as f64;
+        s.cmd.until = if s.preparation.is_some() {
+            10.
+        } else {
+            cfg.ahead as f64
+        };
         s.state = "starting".into();
         s.last_output = now();
         s.seconds = 0.;
         s.buffer = 0.;
         s.speed = 0.;
         s.error.clear();
-        s.log("assign", json!({"worker":s.worker,"worker_name":s.pipeline.worker_name,"mode":s.mode,"quality":s.quality,"codec":s.pipeline.audio,"channels":s.pipeline.channels,"output_height":s.pipeline.output_height,"encoder":s.pipeline.encoder,"offset":s.cmd.offset,"shared":s.pipeline.shared,"video":s.pipeline.video,"container":s.pipeline.container,"height":s.pipeline.height,"copy_audio":s.pipeline.copy_audio,"copy_video":s.pipeline.copy_video,"filters":s.pipeline.filters,"kbps":s.pipeline.video_kbps}));
+        s.log_assignment();
         self.workers[&s.worker]
             .send
             .try_send(Ok(s.cmd.clone()))
             .is_ok()
     }
     fn stop(&self, s: &Session) {
+        if let Some(p) = &s.preparation {
+            p.abort();
+        }
         if let Some(w) = self.workers.get(&s.worker) {
             let _ = w.send.try_send(Ok(Command {
                 job: s.job.clone(),
@@ -300,10 +352,20 @@ pub async fn play(
     headers: HeaderMap,
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
+    start(a, viewer, headers, v, None).await
+}
+
+async fn start(
+    a: App,
+    viewer: auth::Viewer,
+    headers: HeaderMap,
+    v: Value,
+    mut preparation: Option<Preparation>,
+) -> Result<Json<Value>> {
     let user = viewer.user;
     let media = field(&v, "media");
-    let (path, size, info): (String, i64, String) =
-        sqlx::query_as("SELECT path,size,info FROM sourced_media WHERE id=? AND available=1")
+    let (path, size, info, stamp): (String, i64, String, String) =
+        sqlx::query_as("SELECT path,size,info,stamp FROM sourced_media WHERE id=? AND available=1")
             .bind(media)
             .fetch_optional(&a.db)
             .await?
@@ -321,13 +383,23 @@ pub async fn play(
         .as_f64()
         .unwrap_or_default()
         .clamp(0., (m.duration - 0.1).max(0.));
-    let player = diagnostics::player(&user.session, media, &v);
-    let known: Option<(String, i64)> =
+    if let Some(p) = &mut preparation {
+        p.bind(&stamp);
+    }
+    let player = if preparation.is_some() {
+        id()
+    } else {
+        diagnostics::player(&user.session, media, &v)
+    };
+    let known: Option<(String, i64)> = if preparation.is_some() {
+        None
+    } else {
         sqlx::query_as("SELECT playout,started FROM player_sessions WHERE id=?")
             .bind(&player)
             .fetch_optional(&a.db)
-            .await?;
-    let saved: Option<String> = if position > 0. && v["resume"] == true {
+            .await?
+    };
+    let saved: Option<String> = if preparation.is_none() && position > 0. && v["resume"] == true {
         sqlx::query_scalar("SELECT playout FROM progress WHERE user=? AND media=? AND position>0 AND abs(position-?)<1 AND playout IS NOT NULL")
         .bind(&user.id).bind(media).bind(position).fetch_optional(&a.db).await?
     } else {
@@ -349,9 +421,11 @@ pub async fn play(
         ..Default::default()
     };
     let mut s = Session {
+        media_grant: (viewer.tv && preparation.is_none()).then(secret),
+        preparation,
         player,
         generation: history::millis(),
-        history: a.history.clone(),
+        history: Default::default(),
         paused: false,
         handed_off: false,
         playout: playout.clone(),
@@ -365,9 +439,9 @@ pub async fn play(
         title: m.title.clone(),
         user: user.id,
         login: user.session,
-        media_grant: viewer.tv.then(secret),
         mode: String::new(),
         pipeline: Pipeline::default(),
+        segments: None,
         quality: String::new(),
         reason: String::new(),
         state: "running".into(),
@@ -387,12 +461,19 @@ pub async fn play(
         cmd: make(m.height, (m.bitrate / 1000).min(100000) as u32, true, true),
     };
     let cfg = a.settings.read().await.clone();
+    if s.preparation.is_none() && m.is_series() && cfg.detect_segments {
+        s.segments = library::segments::markers(&a.db, media, &m).await?;
+    }
     let mut pool = a.pool.lock().await;
-    let previous = field(&v, "previous");
+    let previous = if s.preparation.is_none() {
+        field(&v, "previous")
+    } else {
+        ""
+    };
     if pool
         .sessions
         .get(previous)
-        .is_some_and(|x| x.login == s.login)
+        .is_some_and(|x| x.login == s.login && x.preparation.is_none())
     {
         s.id = previous.to_owned();
         if let Some(prior) = pool
@@ -488,6 +569,17 @@ pub async fn play(
             chosen = Some((name, mode, cmd));
         }
     }
+    if s.preparation.is_some() {
+        let Some((name, mode, cmd)) = chosen else {
+            return Ok(Json(json!({"accepted":false})));
+        };
+        s.mode = mode.into();
+        s.quality = name.into();
+        s.pipeline = Pipeline::plan(&m, audio, &cmd, mode, &v);
+        s.cmd = cmd;
+        return Ok(pool.prepare(&a, s, &cfg));
+    }
+    s.history = a.history.clone();
     if v["inspect"] == true {
         return Ok(Json(json!({"options":options})));
     }
@@ -548,8 +640,10 @@ pub async fn play(
     s.pipeline = Pipeline::plan(&m, audio, &cmd, mode, &v);
     cmd.playout.clone_from(&s.playout);
     s.cmd = cmd;
-    if mode != "Direct play" {
-        if !pool.assign(&mut s, &cfg) {
+    if let Some(prepared) = pool.claim(&a, &s, field(&v, "ticket"), &stamp, &cfg) {
+        s.attach(&pool, prepared, &cfg);
+    } else if mode != "Direct play" {
+        if !pool.assign(&a, &mut s, &cfg) {
             if !reported {
                 s.client_events(&v);
             }
@@ -610,9 +704,13 @@ pub async fn heartbeat(
     let u = viewer.user;
     let sid = field(&v, "id");
     let mut pool = a.pool.lock().await;
-    let Some(s) = pool.sessions.get_mut(sid).filter(|s| s.login == u.session) else {
+    let Some(s) = pool
+        .sessions
+        .get_mut(sid)
+        .filter(|s| s.preparation.is_none() && s.login == u.session)
+    else {
         pool.late_heartbeat(&u.session, &v);
-        return Err(Error::Bad("Playback session expired"));
+        return Err(Error::PlaybackExpired);
     };
     if s.handed_off {
         if v["stop"] == true {
@@ -707,7 +805,7 @@ pub async fn serve(
         .await
         .sessions
         .get(&sid)
-        .filter(|s| s.login == u.session && s.job == job)
+        .filter(|s| s.preparation.is_none() && s.login == u.session && s.job == job)
         .cloned()
         .ok_or(Error::Denied)?;
     send_media(a, s, file, req).await
@@ -726,7 +824,9 @@ pub async fn tv_serve(
         .await
         .sessions
         .get(&sid)
-        .filter(|s| s.job == job && s.media_grant.as_ref() == Some(&grant))
+        .filter(|s| {
+            s.preparation.is_none() && s.job == job && s.media_grant.as_ref() == Some(&grant)
+        })
         .cloned()
         .ok_or(Error::Denied)?;
     send_media(a, s, file, req).await
@@ -801,10 +901,26 @@ pub async fn maintenance(a: App) {
         for id in dead {
             pool.disconnect(&id);
         }
+        pool.trim(&a, cfg.max_preparations);
         let ids: Vec<_> = pool.sessions.keys().cloned().collect();
         for key in ids {
-            let mut s = pool.sessions.remove(&key).unwrap();
-            if now() - s.last > 35 {
+            let Some(mut s) = pool.sessions.remove(&key) else {
+                continue;
+            };
+            if s.preparation.is_some() {
+                if now() - s.last > 30
+                    || s.state == "failed"
+                    || (s.preparation.as_ref().is_some_and(|p| !p.ready)
+                        && now() - s.last_output > 45)
+                {
+                    pool.stop(&s);
+                    cleanup(&a, &s.job);
+                } else {
+                    pool.sessions.insert(key, s);
+                }
+                continue;
+            }
+            if s.expired(now()) {
                 pool.remember(&s);
                 if !s.handed_off {
                     s.log("expired", json!({"position":s.position}));
@@ -825,7 +941,7 @@ pub async fn maintenance(a: App) {
                 pool.stop(&s);
                 cleanup(&a, &s.job);
                 s.attempts.push((s.worker.clone(), s.device.clone()));
-                if !pool.assign(&mut s, &cfg) {
+                if !pool.assign(&a, &mut s, &cfg) {
                     s.log("worker_unavailable", json!({}));
                     s.state = "error".into();
                 }

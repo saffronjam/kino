@@ -34,6 +34,17 @@ fn worker(kind: &str, priority: i32, enabled: bool) -> Worker {
     }
 }
 #[test]
+fn playback_survives_background_throttling_and_expires_after_ten_minutes() {
+    let mut session = Session {
+        last: 100,
+        ..Default::default()
+    };
+    assert!(!session.expired(699));
+    assert!(session.expired(700));
+    session.last = 699;
+    assert!(!session.expired(700));
+}
+#[test]
 fn opt_in_priority_and_fairness() {
     let mut p = Pool::default();
     let mut cfg = Settings::default();

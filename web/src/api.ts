@@ -1,4 +1,5 @@
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser'
+import { PlaybackExpired } from '../shared/playback'
 import { localTimestamp } from './date-time'
 import type { Preferences } from './settings'
 export type Account = {
@@ -42,7 +43,10 @@ export type Media = {
   sheets: number
   issue: string
 }
+type Segment = { start: number; end: number; method: 'named' | 'recurring' | 'audio' }
 export type Stream = {
+  preparation?: { started: number; ready: boolean }
+  segments?: { intro?: Segment; credits?: Segment }
   playout: string
   id: string
   media: string
@@ -93,9 +97,10 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-          keepalive: path === 'heartbeat',
+          keepalive: path === 'heartbeat' || path === 'prepare',
         },
   )
+  if (path === 'heartbeat' && r.status === 410) throw new PlaybackExpired()
   const data = await r.json()
   if (!r.ok) {
     if (r.status === 401 && path !== 'finish') window.dispatchEvent(new Event('signedout'))

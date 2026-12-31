@@ -1,6 +1,5 @@
 /* Administration uses a separate shell from the media browser. */
 .admin {
-  animation: library-in var(--library-fade);
   --rail: clamp(222px,17vw,270px);
   --inset: clamp(28px,3.8vw,88px);
   --line: #292b30;
@@ -43,6 +42,10 @@
   padding: 0 28px;
   font-size: 30px;
 }
+.admin-rail,
+.admin-main {
+  animation: library-in var(--library-fade);
+}
 .admin-rail {
   position: fixed;
   inset: 0 auto 0 0;
@@ -77,6 +80,9 @@
   padding: 0 14px;
   color: var(--soft);
   font-weight: 490;
+  transition:
+    background-color var(--motion-fade),
+    color var(--motion-fade);
 }
 .admin .build-version {
   margin: auto auto 0;
@@ -233,6 +239,9 @@
   align-items: center;
   column-gap: clamp(14px, 2vw, 40px);
   padding: 0 24px;
+}
+.session-row {
+  background: var(--surface);
 }
 .session-row,
 .session-line .method,

@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{path::Path, sync::LazyLock, time::Duration};
 use tokio::process::Command;
 pub mod probe;
+pub mod segments;
 pub fn ffmpeg() -> Command {
     let mut c = Command::new(std::env::var("KINO_FFMPEG").unwrap_or("ffmpeg".into()));
     c.kill_on_drop(true).args([
@@ -67,6 +68,8 @@ pub struct Media {
     pub source_kind: Option<SourceKind>,
     #[serde(skip)]
     pub embedded: Vec<Track>,
+    #[serde(skip)]
+    pub chapters: Vec<segments::Chapter>,
     pub year: Option<u32>,
     pub season: Option<u32>,
     pub episode: Option<u32>,
@@ -226,6 +229,7 @@ pub async fn inspect(path: &Path, kind: SourceKind) -> Result<Media> {
         FORMATS,
         "-show_streams",
         "-show_format",
+        "-show_chapters",
         "-of",
         "json",
     ])
@@ -276,6 +280,9 @@ pub async fn inspect(path: &Path, kind: SourceKind) -> Result<Media> {
         }
     }
     m.duration = text(&v["format"]["duration"]).parse().unwrap_or(0.0);
+    if m.is_series() {
+        m.chapters = segments::chapters(&v, m.duration);
+    }
     m.bitrate = text(&v["format"]["bit_rate"]).parse().unwrap_or_default();
     ensure!(
         m.duration.is_finite() && m.duration > 0.0 && m.width > 0 && m.height > 0,

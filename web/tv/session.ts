@@ -1,6 +1,7 @@
+import { playPrepared } from '../shared/preparation'
 import type { PlaybackTrace } from '../shared/playback-trace'
 import { message, type Media } from '../src/api'
-import type { Plan } from '../shared/playback'
+import { PlaybackExpired, type Plan } from '../shared/playback'
 import type { TVClient } from './client'
 import type { Platform, Engine, VideoEvents } from './platforms/platform'
 
@@ -10,7 +11,10 @@ type Callbacks = {
   waiting: (loading: boolean) => void
   info: (plan: Plan, engine: string, quality: string, buffer?: number) => void
   error: (text: string) => void
-  end: () => void
+  expire: (position: number) => void
+  upNext: () => Media | undefined
+  end: (next?: Media, selectedAt?: number) => void
+  handoff: () => void
 }
 
 // One lifetime per title, seek or track change. Each callback belongs to one
@@ -36,17 +40,36 @@ export function begin(
     heartbeat = 0
   const stop = (id: string) =>
     client.api('heartbeat', { id, position, stop: true, ...trace.take() }).catch(() => {})
-  function close() {
+  function stopSession() {
     if (closed) return
     closed = true
     ++attempt
     clearInterval(ticker)
     clearInterval(heartbeat)
-    engine?.close()
     if (plan) void stop(plan.stream.id)
+  }
+  function close() {
+    stopSession()
+    engine?.close()
+    engine = undefined
+  }
+  function complete(selectedAt?: number) {
+    if (closed) return
+    position = media.duration
+    const next = notify.upNext()
+    trace.finish(position, next, selectedAt)
+    // Keep the last frame mounted until the episode transition finishes.
+    stopSession()
+    notify.end(next, selectedAt)
   }
   function fail(e: unknown, reported = false) {
     if (closed) return
+    if (e instanceof PlaybackExpired) {
+      plan = undefined
+      close()
+      notify.expire(position)
+      return
+    }
     if (!reported) trace.event('player_error', position)
     close()
     notify.error(message(e))
@@ -99,7 +122,7 @@ export function begin(
       if (closed) return
       if (next.handedOff) {
         close()
-        notify.end()
+        notify.handoff()
         return
       }
       if (next.stream.state === 'error') throw Error(next.stream.error || 'Playback stopped.')
@@ -147,11 +170,7 @@ export function begin(
           if (active() && !replaced && !(ready && paused && loading)) notify.waiting(loading)
         },
         end: () => {
-          if (!active() || replaced) return
-          position = media.duration
-          trace.event('ended', position)
-          close()
-          notify.end()
+          if (active() && !replaced) complete()
         },
         error: () => {
           if (active() && !replaced) fail(Error('Video playback stopped. Try again.'), reported)
@@ -212,7 +231,9 @@ export function begin(
     }
     let next: Plan
     try {
-      next = await client.api('play', { ...body, quality, ...trace.take() })
+      next = await playPrepared(media.id, (ticket) =>
+        client.api('play', { ...body, ticket, quality, ...trace.take() }),
+      )
     } catch (e) {
       if (closed || quality === 'Auto') throw e
       trace.event('fallback', position)
@@ -238,5 +259,5 @@ export function begin(
       heartbeat = window.setInterval(() => beat().catch(fail), 3000)
     })
     .catch(fail)
-  return { close, pause }
+  return { close, pause, complete }
 }

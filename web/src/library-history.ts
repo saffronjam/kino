@@ -10,7 +10,7 @@ export type LibraryEntry = {
   expandedSessions: Set<string>
   seasons: Map<string, { complete: boolean; folded: boolean }>
   tile?: { href: string; index: number }
-  fromLibrary?: boolean
+  libraryOrigin?: string
   playbackOrigin?: 'activity' | 'history'
 }
 
@@ -28,6 +28,7 @@ const cards = '.mosaic-photo, .episode-card, .view-play, .view-title'
 export function useLibraryHistory(user?: string) {
   const [view, setView] = useState(() => entry(routeName()))
   const active = useRef(view)
+  const entered = useRef<() => void>(undefined)
   const tabs = useRef(new Map<string, Filters>())
   const visits = useRef(new Map<number, LibraryEntry>())
   const [searchOpen, showSearch] = useState(false)
@@ -52,7 +53,7 @@ export function useLibraryHistory(user?: string) {
       if (!next || next.route !== route) {
         next = entry(route)
         next.filters = tabs.current.get(route)
-        next.fromLibrary = /^(home|movies|series|title)(\/|$)/.test(old.route)
+        if (/^(home|movies|series|title)(\/|$)/.test(old.route)) next.libraryOrigin = old.route
         if (route.startsWith('admin/history/')) {
           if (old.route === 'admin/history') next.playbackOrigin = 'history'
           if (old.route === 'admin/activity' || old.route === 'admin') next.playbackOrigin = 'activity'
@@ -61,10 +62,29 @@ export function useLibraryHistory(user?: string) {
       }
       const target = next
       active.current = target
-      startTransition(() => {
-        showSearch(!!target.search)
-        setView(target)
-      })
+      const show = () =>
+        startTransition(() => {
+          showSearch(!!target.search)
+          setView(target)
+        })
+      // Capture the library until React commits the incoming player, even
+      // when the player bundle is still loading on the first visit.
+      entered.current?.()
+      if (
+        route.startsWith('play/') &&
+        !old.route.startsWith('play/') &&
+        document.startViewTransition &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        document.startViewTransition(
+          () =>
+            new Promise<void>((resolve) => {
+              if (active.current !== target) return resolve()
+              entered.current = resolve
+              show()
+            }),
+        )
+      } else show()
     },
     [register],
   )
@@ -79,10 +99,15 @@ export function useLibraryHistory(user?: string) {
     tabs.current.clear()
     register(initial)
     return () => {
+      entered.current?.()
       history.scrollRestoration = restoration
     }
   }, [user, register])
   useLayoutEffect(() => {
+    if (view === active.current) {
+      entered.current?.()
+      entered.current = undefined
+    }
     window.scrollTo(0, view.offset)
     if (!view.tile || view.search) return
     const tiles = document.querySelectorAll<HTMLAnchorElement>(cards)

@@ -12,7 +12,7 @@ type Actions = Pick<ReturnType<typeof useWatchMenu>, 'bind' | 'more'>
 
 function EpisodeCard({ m, bind, more }: { m: Media } & Actions) {
   return (
-    <article className="episode-entry">
+    <article className="episode-entry" data-prepare={m.id}>
       <a className="episode-card" href={titleLink(m)} {...bind(m)}>
         <div className="episode-thumbnail">
           <ArtworkImage lazy imageKey={m.cover} size="tile" />

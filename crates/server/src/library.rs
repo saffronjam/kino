@@ -2,6 +2,7 @@ use super::*;
 pub(crate) mod artwork;
 mod control;
 pub(crate) mod numbering;
+pub(crate) mod segments;
 pub(crate) mod sources;
 use kino_media::{Media, SourceKind, ffmpeg, input, inspect, naming};
 use notify::{RecursiveMode, Watcher};
@@ -306,6 +307,7 @@ async fn scan(
     let mut work = Vec::new();
     let cfg = a.settings.read().await.clone();
     let mut previews = Vec::new();
+    let mut chapters = HashMap::new();
     let mut resolver = providers::tmdb::Resolver::default();
     let rules = providers::tmdb::Rules::load(&a.db).await?;
     let tmdb = providers::status(a).await["TMDB_TOKEN"]["set"] == true;
@@ -366,6 +368,9 @@ async fn scan(
                 m
             }
         };
+        if m.is_series() && cfg.detect_segments {
+            chapters.insert(uid.clone(), std::mem::take(&mut m.chapters));
+        }
         // Folder changes don't invalidate previews of an unchanged file.
         if !refresh
             && version == last
@@ -547,6 +552,12 @@ async fn scan(
         if cfg.previews && !previews_present(&dir, &m).await? {
             previews.push((uid, path, dir, m, label));
         }
+    }
+    if cfg.detect_segments
+        && let Err(e) = segments::analyze(a, scope, chapters).await
+    {
+        a.library.checkpoint().await?;
+        tracing::warn!("Episode analysis: {e}");
     }
     a.library.jobs.lock().await.total = previews.len();
     for (i, (uid, path, dir, mut m, label)) in previews.into_iter().enumerate() {

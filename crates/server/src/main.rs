@@ -39,6 +39,7 @@ const SERVER_VERSION: &str = match option_env!("KINO_VERSION") {
 enum Error {
     Login,
     UnknownPasskey,
+    PlaybackExpired,
     Denied,
     Bad(&'static str),
     Internal(anyhow::Error),
@@ -54,6 +55,7 @@ impl IntoResponse for Error {
         let (status, msg) = match self {
             Self::Login => (401, "Sign in again"),
             Self::UnknownPasskey => (401, "Passkey not recognized"),
+            Self::PlaybackExpired => (410, "Playback session expired"),
             Self::Denied => (403, "Access denied"),
             Self::Bad(m) => (400, m),
             Self::Internal(e) => {
@@ -151,6 +153,7 @@ fn viewer_routes() -> Router<App> {
         .route("/library/watched", post(library::set_watched))
         .route("/assets/{id}/{file}", get(library::asset))
         .route("/artwork/{key}/{file}", get(library::artwork::serve))
+        .route("/prepare", post(stream::prepare))
         .route("/play", post(stream::play))
         .route("/heartbeat", post(stream::heartbeat))
 }

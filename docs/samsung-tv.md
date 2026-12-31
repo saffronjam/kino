@@ -50,13 +50,21 @@ Select the person icon, then press Down. Choose playback quality, preferred subt
 | Arrows, then OK | Focus a tile and open it |
 | Hold OK on a tile | Open actions for the movie, episode or series. Choose the menu beside a season to update the whole season |
 | Play/Pause | Play a focused movie or episode, then pause or resume |
-| Up during playback | Focus the timeline |
-| Up from the timeline | Hide the controls, even while paused |
+| Up during playback | Focus the timeline. If the controls are hidden and **Next episode** is visible, focus that instead |
+| Up from the timeline | Focus **Next episode** when available. Otherwise hide the controls, even while paused |
 | Left / Right with controls hidden | Reveal the timeline without changing the playback position |
 | Left / Right on the timeline | Tap for 10 seconds. Hold to increase the step to 30 seconds, then a minute. The time above the cursor shows the total change |
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
 | Back | Close the open menu, leave playback or go back a page. At Home, send Kino to the background for a quick return |
 | Hold Back | Close Kino completely |
+
+Keeping focus on a movie or episode for half a second starts preparation when capacity is available. Opening its details requests preparation immediately. **Play** or **Resume** uses the prepared stream if the settings and position still match.
+
+When **Skip intro** appears, press OK to skip the opening once the controls hide. Reveal the controls to bring it back while at least eight seconds remain. **Next episode** can appear during detected credits. It disappears for a scene after those credits.
+
+During the last 20 seconds of an episode, **Next episode** shows the next available episode in season order and takes focus. Press OK to finish the current episode and start the next one immediately. Press Down to return to the timeline, or Right then OK on **×** to cancel autoplay and return to the episode list when playback ends. Pausing also pauses the countdown.
+
+The last available episode returns you to **Series**. A movie returns you to its details page.
 
 Open **Info** during playback to check the player, source and output formats. Press OK again to lock the panel on screen. It moves down when the controls hide and dims slightly during playback. Select **Info** once more to close it. For transcoded streams, Kino also shows the encoder, processing speed and server buffer. The TV buffer appears when the player reports it.
 

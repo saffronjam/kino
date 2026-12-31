@@ -1,3 +1,4 @@
+import { usePreparation } from '../shared/preparation'
 import { ActionPopup, popupKey, type Popup } from './actions'
 import { watchGestures } from './platforms/platform'
 import type { ChangeProgress } from '../src/watch-menu'
@@ -6,8 +7,8 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { ArrowLeft, LogOut, Search, UserRound } from 'lucide-react'
 import { Brand } from '../src/brand'
-import { message, type Media, type Library as Catalog } from '../src/api'
-import { continueWatching, titles, type Title } from '../src/catalog'
+import { isSeriesItem, message, type Media, type Library as Catalog } from '../src/api'
+import { continueWatching, nextEpisode, seriesId, titles, type Title } from '../src/catalog'
 import { HomeShelves } from '../shared/shelves'
 import { defaultPreferences } from '../src/settings'
 import { Account, handlePicker } from './preferences'
@@ -200,6 +201,16 @@ function Library({ client }: { client: TVClient }) {
     ? items?.find((m) => m.id === current.id) || catalog.find((m) => m.id === current.id)
     : undefined
   const playing = start !== undefined && !!selected && !('episodes' in selected)
+  usePreparation({
+    page: current.page,
+    items,
+    quality: data?.profile.prefs.quality ?? 'Auto',
+    hero:
+      !playing && current.page === 'Details' && selected && !('episodes' in selected) ? selected : undefined,
+    playing: playing ? selected.id : undefined,
+    capabilities: (m) => platform.capabilities(m),
+    post: (body) => client.api('prepare', body),
+  })
   const episodes = history.some((entry) => entry.page === 'Episodes')
   const show = lastSeries && catalog.find((m) => m.id === lastSeries)
   const nested = history.length > 1
@@ -512,6 +523,7 @@ function Library({ client }: { client: TVClient }) {
   const { profile } = data
   const prefs = { ...defaultPreferences, ...profile.prefs }
   const panels = { ...pages, Search: searchPage, Account: accountPage }
+  const following = playing ? nextEpisode(data.items, selected) : undefined
   return (
     <>
       {playing && (
@@ -519,6 +531,23 @@ function Library({ client }: { client: TVClient }) {
           platform={platform}
           client={client}
           media={selected}
+          next={following}
+          finish={(next) => {
+            if (next) {
+              setHistory([...history.slice(0, -1), { page: 'Details', id: next.id }])
+              play(0)
+              return
+            }
+            play(undefined)
+            if (!isSeriesItem(selected)) return
+            if (!following) setHistory([{ page: 'Series' }])
+            else if (episodes) back()
+            else {
+              const id = seriesId(selected)
+              keepSeries(id)
+              setHistory([...history.slice(0, -1), { page: 'Episodes', id }])
+            }
+          }}
           start={start}
           prefs={prefs}
           back={() => play(undefined)}

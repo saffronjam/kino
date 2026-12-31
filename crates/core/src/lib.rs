@@ -116,11 +116,13 @@ impl Default for Policy {
 pub struct Settings {
     pub order: Vec<String>,
     pub streams: u32,
+    pub max_preparations: u32,
     pub ahead: u32,
     pub scan_minutes: u32,
     pub history_days: u32,
     pub event_days: u32,
     pub previews: bool,
+    pub detect_segments: bool,
     pub subtitles: bool,
     pub language: String,
 }
@@ -129,11 +131,13 @@ impl Default for Settings {
         Self {
             order: vec!["NVENC".into(), "QSV".into(), "CPU".into()],
             streams: 4,
+            max_preparations: 1,
             ahead: 60,
             scan_minutes: 60,
             history_days: 0,
             event_days: 30,
             previews: true,
+            detect_segments: true,
             subtitles: false,
             language: "sv".into(),
         }
