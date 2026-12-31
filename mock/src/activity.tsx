@@ -75,7 +75,7 @@ function SessionRow({
           <img src={art(t, 'still')} alt="" />
           <span>
             <strong>{t.name}</strong>
-            <small>{t.episode || t.year + ' · Movie'}</small>
+            <small>{t.episode?.join('\u2003') || t.year + '\u2003Movie'}</small>
           </span>
         </span>
         <span className="client">
@@ -92,8 +92,8 @@ function SessionRow({
           </span>
           <small>
             {item.direct
-              ? '4K HDR · HEVC'
-              : machine.sessionEncoder + ' · ' + telemetry.speed.toFixed(1) + '×'}
+              ? '4K HDR\u2003HEVC'
+              : machine.sessionEncoder + '\u2003' + telemetry.speed.toFixed(1) + '×'}
           </small>
         </span>
         <span className="position">
@@ -378,7 +378,7 @@ export function ActivityPage({ section, machine }: { section: string; machine: M
     {
       time: start - 30000,
       subject: 'Subtitles',
-      message: 'No Swedish subtitles found for Dark · S1 E1',
+      message: 'No Swedish subtitles found for Dark S1 E1',
       link: '#admin/review',
     },
     {
@@ -396,7 +396,7 @@ export function ActivityPage({ section, machine }: { section: string; machine: M
     {
       time: start - 1062000,
       subject: 'Playback',
-      message: 'Desktop started Severance · S2 E1',
+      message: 'Desktop started Severance S2 E1',
       link: '#title/severance',
     },
     {
@@ -544,7 +544,7 @@ export function ActivityPage({ section, machine }: { section: string; machine: M
               resolved={resolved}
               onChange={(name, result) => {
                 setResolved((before) => ({ ...before, [name]: result }))
-                log('Review queue', name + ' · ' + (result || 'Reopened'))
+                log('Review queue', name + ' — ' + (result || 'Reopened'))
               }}
             />
           )}

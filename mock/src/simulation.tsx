@@ -150,7 +150,7 @@ export function Simulation({ children }: { children: ReactNode }) {
           <div className="sim-machine">
             <div>
               <strong>Preview machine</strong>
-              <small>{machine.hardware.join(' + ')} · CPU</small>
+              <small>{machine.hardware.join(' + ')}&emsp;CPU</small>
             </div>
             <Dropdown
               label="Preview machine"

@@ -238,7 +238,7 @@ export function Performance({ machine, tick, start, loads }: Props) {
             {i === 3
               ? machine.memory + ' GB total'
               : i === 5
-                ? machine.sessionEncoder + ' · H.264'
+                ? machine.sessionEncoder + '\u2003H.264'
                 : units.join(' / ')}
           </span>
           <button
@@ -401,7 +401,7 @@ export function Performance({ machine, tick, start, loads }: Props) {
     <>
       <div className="chart-tools">
         <div className="chart-host">
-          <span>{machine.name}</span> · {machine.gpu}
+          <span>{machine.name}</span>&emsp;{machine.gpu}
         </div>
         {custom && (
           <button className="admin-button" onClick={() => show()}>

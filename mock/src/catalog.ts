@@ -7,7 +7,7 @@ export type Title = {
   synopsis: string
   credits: string
   cast: string
-  episode?: string
+  episode?: [code: string, title: string]
   hd?: boolean
 }
 
@@ -29,7 +29,7 @@ export const library: Title[] = [
     year: 2022,
     minutes: 48,
     genres: 'Thriller, Sci-Fi',
-    episode: 'S2 E1 · Hello, Ms. Cobel',
+    episode: ['S2 E1', 'Hello, Ms. Cobel'],
     synopsis:
       'Mark returns to the severed floor at Lumon, where familiar hallways lead to an unfamiliar team and a new set of rules.',
     credits: 'Dan Erickson',
@@ -53,7 +53,7 @@ export const library: Title[] = [
     minutes: 34,
     genres: 'Drama, Comedy',
     hd: true,
-    episode: 'S3 E3 · Doors',
+    episode: ['S3 E3', 'Doors'],
     synopsis:
       'There’s no such thing as a quiet night at The Bear. The daily demands of the new menu put everyone in the kitchen under pressure.',
     credits: 'Christopher Storer',
@@ -65,7 +65,7 @@ export const library: Title[] = [
     year: 2024,
     minutes: 58,
     genres: 'Drama, History',
-    episode: 'S1 E4 · The Eightfold Fence',
+    episode: ['S1 E4', 'The Eightfold Fence'],
     synopsis:
       'In a fishing village, Blackthorne must show Toranaga’s men what his cannons can do. Mariko faces a difficult assignment.',
     credits: 'Rachel Kondo, Justin Marks',
@@ -88,7 +88,7 @@ export const library: Title[] = [
     year: 2023,
     minutes: 49,
     genres: 'Drama, Adventure',
-    episode: 'S1 E4 · Please Hold to My Hand',
+    episode: ['S1 E4', 'Please Hold to My Hand'],
     synopsis:
       'Joel and Ellie take a detour through Kansas City and find themselves caught in a conflict between the city’s survivors.',
     credits: 'Craig Mazin, Neil Druckmann',
@@ -100,7 +100,7 @@ export const library: Title[] = [
     year: 2022,
     minutes: 40,
     genres: 'Sci-Fi, Thriller',
-    episode: 'S1 E1 · Kassa',
+    episode: ['S1 E1', 'Kassa'],
     synopsis:
       'A search for his missing sister draws Cassian Andor into a chain of events that will shape the rebellion against the Empire.',
     credits: 'Tony Gilroy',
@@ -238,7 +238,7 @@ export const library: Title[] = [
     year: 2024,
     minutes: 74,
     genres: 'Sci-Fi, Adventure',
-    episode: 'S1 E1 · The End',
+    episode: ['S1 E1', 'The End'],
     synopsis: 'A young vault dweller ventures out into a transformed Los Angeles in search of her father.',
     credits: 'Geneva Robertson-Dworet, Graham Wagner',
     cast: 'Ella Purnell, Aaron Moten, Walton Goggins',
@@ -249,7 +249,7 @@ export const library: Title[] = [
     year: 2021,
     minutes: 54,
     genres: 'Comedy, Drama',
-    episode: 'S1 E1 · Arrivals',
+    episode: ['S1 E1', 'Arrivals'],
     synopsis:
       'A new group of guests arrives at a luxury resort in Hawaii, bringing a tangle of secrets with them.',
     credits: 'Mike White',
@@ -261,7 +261,7 @@ export const library: Title[] = [
     year: 2022,
     minutes: 53,
     genres: 'Thriller, Drama',
-    episode: 'S1 E1 · Failure’s Contagious',
+    episode: ['S1 E1', 'Failure’s Contagious'],
     synopsis:
       'Sidelined at Slough House after a costly mistake, an MI5 agent sees a chance to prove himself when a student is kidnapped.',
     credits: 'Will Smith',
@@ -274,7 +274,7 @@ export const library: Title[] = [
     minutes: 52,
     genres: 'Mystery, Sci-Fi',
     hd: true,
-    episode: 'S1 E1 · Secrets',
+    episode: ['S1 E1', 'Secrets'],
     synopsis:
       'A boy goes missing in a small German town. As the search spreads into the forest, old secrets begin to resurface.',
     credits: 'Baran bo Odar, Jantje Friese',

@@ -5,12 +5,12 @@ import { Check, Minus, RefreshCw, SquareCheck, SquareMinus } from 'lucide-react'
 import { displayTime, type Machine } from './samples'
 
 const codecs = [
-  { id: 'h264', name: 'H.264 / AVC', profile: 'High · 8-bit', decode: true },
-  { id: 'hevc', name: 'HEVC', profile: 'Main · 8-bit', decode: true },
-  { id: 'hevc10', name: 'HEVC', profile: 'Main 10 · 10-bit', decode: true },
-  { id: 'vp9', name: 'VP9', profile: 'Profile 0 · 8-bit', decode: true },
-  { id: 'av1', name: 'AV1', profile: 'Main · 10-bit', decode: true },
-  { id: 'mpeg2', name: 'MPEG-2', profile: 'Main · 8-bit', decode: true },
+  { id: 'h264', name: 'H.264 / AVC', profile: 'High (8-bit)', decode: true },
+  { id: 'hevc', name: 'HEVC', profile: 'Main (8-bit)', decode: true },
+  { id: 'hevc10', name: 'HEVC', profile: 'Main 10 (10-bit)', decode: true },
+  { id: 'vp9', name: 'VP9', profile: 'Profile 0 (8-bit)', decode: true },
+  { id: 'av1', name: 'AV1', profile: 'Main (10-bit)', decode: true },
+  { id: 'mpeg2', name: 'MPEG-2', profile: 'Main (8-bit)', decode: true },
 ]
 function Capability({ available }: { available: boolean }) {
   return available ? (

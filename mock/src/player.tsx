@@ -198,7 +198,7 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
   const value = (n: number) => ({
     background: 'linear-gradient(to right, var(--accent) ' + n + '%, #ffffff59 ' + n + '%)',
   })
-  const picture = level ? options[level] : quality(t) + ' · ' + (t.hd ? 'H.264' : 'HEVC')
+  const picture = level ? options[level] : quality(t) + '\u2003' + (t.hd ? 'H.264' : 'HEVC')
   return (
     <div className={'player' + (full ? ' fullscreen' : '')} ref={player} aria-label="Player preview">
       {scene !== 'startup' && <img className="frame" src={frame(seconds)} alt="" />}
@@ -209,7 +209,7 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
         </button>
         <div className="now-title">
           <strong>{t.name}</strong>
-          <small>{t.episode || t.year + ' · ' + t.genres}</small>
+          <small>{t.episode?.join('\u2003') || t.year + '\u2003' + t.genres}</small>
         </div>
         <SimulatorButton />
       </div>
@@ -339,7 +339,7 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
             <div>
               <dt>Source</dt>
               <dd>
-                {quality(t)} · {t.hd ? 'H.264' : 'HEVC'}
+                {quality(t)}&emsp;{t.hd ? 'H.264' : 'HEVC'}
               </dd>
             </div>
             <div>
@@ -348,7 +348,7 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
             </div>
             <div>
               <dt>Encoder</dt>
-              <dd>{level ? encoder + ' · H.264' : 'None'}</dd>
+              <dd>{level ? encoder + '\u2003H.264' : 'None'}</dd>
             </div>
             <div>
               <dt>Network</dt>
@@ -359,7 +359,7 @@ export function Player({ title: t, viewer, back, save, machine }: Props) {
               <dd>{captions}</dd>
             </div>
           </dl>
-          <small>Simulated stream · Preview stills</small>
+          <small>Simulated stream with preview stills</small>
         </aside>
       )}
       {(panel === 'subs' || panel === 'quality') && (

@@ -106,7 +106,7 @@ function SearchBox({ close }: { close: () => void }) {
                 <span>
                   {t.name}
                   <small>
-                    {t.year} · {t.episode ? 'Series' : 'Movie'} · {t.genres}
+                    {t.year}&emsp;{t.episode ? 'Series' : 'Movie'}&emsp;{t.genres}
                   </small>
                 </span>
               </a>
@@ -281,7 +281,7 @@ function App() {
   useEffect(() => {
     document.title =
       (admin ? 'Administration' : title?.name || tabs.find(([key]) => key === page)?.[1] || 'Home') +
-      ' · Kino'
+      ' - Kino'
   }, [page, title, admin])
   const viewer = { progress, ...preferences }
   function updateTime(key: string, time: number) {

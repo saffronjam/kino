@@ -22,7 +22,7 @@ export function useSetting<T>(key: string, fallback: T, normalize?: (value: T) =
   return [value, set] as const
 }
 
-export const qualities = ['Original', '1080p · 10 Mbps', '720p · 4 Mbps']
+export const qualities = ['Original', '1080p\u{2003}10 Mbps', '720p\u{2003}4 Mbps']
 export const defaultPreferences = {
   subtitles: 'Swedish',
   quality: qualities[0],

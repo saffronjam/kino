@@ -29,16 +29,14 @@ function TitleHeader({ title, viewer, restart }: { title: Title; viewer: Viewer;
         </h1>
         <div className="meta">
           <span>{title.year}</span>
-          <b />
-          {title.episode ? 'Series' : duration(title.minutes)}
-          <b />
-          {title.genres.replace(', ', ' • ')}
+          <span>{title.episode ? 'Series' : duration(title.minutes)}</span>
+          <span className="genres">{title.genres.split(', ').join('\u2003')}</span>
           <span className="tags">
             <span>{title.hd ? 'HD' : '4K'}</span>
             {!title.hd && <span>HDR</span>}
           </span>
         </div>
-        {title.episode && <h3>{title.episode}</h3>}
+        {title.episode && <h3>{title.episode.join('\u2003')}</h3>}
         <p>{title.synopsis}</p>
         {scene === 'unavailable' ? (
           <div className="file-unavailable" role="alert">
@@ -111,12 +109,12 @@ export function Details({
             <div>
               <dt>Video</dt>
               <dd>
-                {quality(t)} · {t.hd ? 'H.264' : 'HEVC 10-bit'} · {duration(t.minutes)}
+                {quality(t)}&emsp;{t.hd ? 'H.264' : 'HEVC 10-bit'}&emsp;{duration(t.minutes)}
               </dd>
             </div>
             <div>
               <dt>Audio</dt>
-              <dd>{lang} · Dolby Digital Plus 5.1</dd>
+              <dd>{lang}&emsp;Dolby Digital Plus 5.1</dd>
             </div>
             <div>
               <dt>Subtitles</dt>
@@ -134,20 +132,20 @@ export function Details({
               <dt>File</dt>
               <dd>
                 {t.episode ? 'Series' : 'Movies'} / {t.name} ({t.year}) / {t.name}{' '}
-                {t.episode?.split(' · ')[0] || '(' + t.year + ')'}.mkv
+                {t.episode?.[0] || '(' + t.year + ')'}.mkv
               </dd>
             </div>
             <div>
               <dt>Source</dt>
-              <dd>{t.hd ? '1920 × 1080 · 14.8 Mbps' : '3840 × 2160 · 62.4 Mbps'} · 23.976 fps</dd>
+              <dd>{t.hd ? '1920 × 1080\u{2003}14.8 Mbps' : '3840 × 2160\u{2003}62.4 Mbps'}&emsp;23.976 fps</dd>
             </div>
             <div>
               <dt>Subtitles</dt>
-              <dd>Swedish · OpenSubtitles, English · Embedded</dd>
+              <dd>Swedish (OpenSubtitles), English (Embedded)</dd>
             </div>
             <div>
               <dt>Artwork</dt>
-              <dd>TMDB · Matched automatically</dd>
+              <dd>Matched automatically by TMDB</dd>
             </div>
           </dl>
         </details>
@@ -161,10 +159,10 @@ function Mosaic({ items, viewer, resume = false }: { items: Title[]; viewer: Vie
     <div className="mosaic-grid">
       {items.map((t) => {
         const time = viewer.progress[t.id] || 0
-        const episode = t.episode?.split(' · ')[0]
+        const episode = t.episode?.[0]
         const info = time
-          ? [episode, duration(Math.ceil(t.minutes - time / 60)) + ' left'].filter(Boolean).join(' · ')
-          : t.episode || t.year + ' · ' + duration(t.minutes)
+          ? [episode, duration(Math.ceil(t.minutes - time / 60)) + ' left'].filter(Boolean).join('\u2003')
+          : t.episode?.join('\u2003') || t.year + '\u2003' + duration(t.minutes)
         return (
           <article key={t.id}>
             <a href={'#title/' + t.id} className="mosaic-photo">

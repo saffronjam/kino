@@ -23,8 +23,8 @@
   filter:drop-shadow(0 3px 14px #0001);
 }
 .dune .logo-title img {width:min(29vw,610px); min-width:330px}
-.meta { color:#eeeae6; display:flex; align-items:center; gap:11px; margin-top:clamp(18px,1.65vw,34px); font-weight:550; font-size:clamp(14px,1.03vw,19px) }
-.meta b {width:3.5px; height:3.5px; background:#fff9; border-radius:50%}
+.meta { color:#eeeae6; display:flex; flex-wrap:wrap; align-items:center; gap:11px; margin-top:clamp(18px,1.65vw,34px); font-weight:550; font-size:clamp(14px,1.03vw,19px) }
+.meta .genres { color:#bcbac0; margin-inline-start:.5em }
 .tags { display:flex; gap:6px; margin-left:3px }
 .tags span {border:1px solid #ffffff85; color:white; border-radius:4px; padding:2px 5px; line-height:1; font-size:.8em; letter-spacing:.02em; font-weight:680}
 .feature h3 { margin-top:14px }

@@ -10,10 +10,10 @@ export const streams = [
     start: 6138,
     rate: 62.4,
     reason: 'The TV supports the original video and audio tracks.',
-    source: 'HEVC Main 10 · 4K HDR',
+    source: 'HEVC Main 10\u{2003}4K HDR',
     output: 'Original quality',
-    audio: 'E-AC-3 5.1 · Direct',
-    subs: 'Swedish · SRT',
+    audio: 'E-AC-3 5.1\u{2003}Direct',
+    subs: 'Swedish\u2003SRT',
   },
   {
     id: 'severance',
@@ -24,17 +24,17 @@ export const streams = [
     start: 1062,
     rate: 8.2,
     reason: 'This browser can’t decode the original HEVC video.',
-    source: 'HEVC Main 10 · 4K HDR',
-    output: 'H.264 · 1080p',
-    audio: 'AAC stereo · Direct',
-    subs: 'English · WebVTT',
+    source: 'HEVC Main 10\u{2003}4K HDR',
+    output: 'H.264\u{2003}1080p',
+    audio: 'AAC stereo\u{2003}Direct',
+    subs: 'English\u2003WebVTT',
   },
 ]
 export const jobs = [
   { name: 'Scan library', source: 'Movies and series', icon: ScanSearch, total: 1642, start: 1283 },
   { name: 'Match metadata', source: 'TMDB', icon: Layers, total: 1440, start: 842 },
   { name: 'Generate seek previews', source: 'FFmpeg', icon: Image, total: 1642, start: 621 },
-  { name: 'Find subtitles', source: 'OpenSubtitles · Swedish', icon: Captions, total: 1540, start: 1420 },
+  { name: 'Find subtitles', source: 'Swedish from OpenSubtitles', icon: Captions, total: 1540, start: 1420 },
 ]
 export const issues = [
   {
