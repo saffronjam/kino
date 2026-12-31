@@ -7,14 +7,21 @@ export type LibraryEntry = {
   offset: number
   filters?: Filters
   search?: SearchState
+  expandedSessions: Set<string>
   seasons: Map<string, { complete: boolean; folded: boolean }>
   tile?: { href: string; index: number }
   fromLibrary?: boolean
+  playbackOrigin?: 'activity' | 'history'
 }
 
 const routeName = () => location.hash.slice(1) || 'home'
-const entry = (route: string): LibraryEntry => ({ route, offset: 0, seasons: new Map() })
-const cards = '.mosaic-photo, .episode-card, .view-play'
+const entry = (route: string): LibraryEntry => ({
+  route,
+  offset: 0,
+  seasons: new Map(),
+  expandedSessions: new Set(),
+})
+const cards = '.mosaic-photo, .episode-card, .view-play, .view-title'
 
 // Only an opaque ID goes in browser history. The search, filters and folded
 // seasons belong to this viewer and last only until reload or sign-out.
@@ -46,6 +53,10 @@ export function useLibraryHistory(user?: string) {
         next = entry(route)
         next.filters = tabs.current.get(route)
         next.fromLibrary = /^(home|movies|series|title)(\/|$)/.test(old.route)
+        if (route.startsWith('admin/history/')) {
+          if (old.route === 'admin/history') next.playbackOrigin = 'history'
+          if (old.route === 'admin/activity' || old.route === 'admin') next.playbackOrigin = 'activity'
+        }
         register(next)
       }
       const target = next

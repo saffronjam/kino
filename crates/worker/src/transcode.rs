@@ -8,6 +8,7 @@ use axum::{
 use futures::TryStreamExt;
 use kino_media::{ffmpeg, probe::*};
 use kino_protocol::{Block, Command, Source};
+use serde_json::json;
 use std::path::Path;
 use tokio::{fs, io::AsyncReadExt, net::TcpListener};
 
@@ -142,6 +143,64 @@ fn seek_playlist_ready(index: &str, seconds: f64, preroll: f64) -> bool {
     index.lines().any(|line| line == "#EXT-X-ENDLIST") || seconds - preroll >= target + 0.5
 }
 
+fn error_class(line: &str) -> &'static str {
+    if line.contains("cuda_error_out_of_memory") {
+        "cuda_memory"
+    } else if line.contains("timestamp") || line.contains("dts") || line.contains("pts") {
+        "timestamp"
+    } else if line.contains("audio")
+        || line.contains("ac3")
+        || line.contains("aac")
+        || line.contains("aist#")
+    {
+        "audio"
+    } else if line.contains("video") || line.contains("h264") || line.contains("hevc") {
+        "video"
+    } else if line.contains("http") || line.contains("input/output") {
+        "io"
+    } else {
+        "other"
+    }
+}
+
+// Keep draining stderr even on a noisy source, but never store raw messages
+// which can contain source paths or private proxy URLs.
+async fn diagnostics(
+    mut stderr: tokio::process::ChildStderr,
+    playout: String,
+    job: String,
+    out: mpsc::Sender<Report>,
+) {
+    let mut reported = std::collections::HashSet::new();
+    let mut buffer = [0; 4096];
+    let mut line = Vec::new();
+    while let Ok(n) = stderr.read(&mut buffer).await {
+        for &byte in &buffer[..n] {
+            if byte == b'\n' {
+                let class = error_class(&String::from_utf8_lossy(&line).to_ascii_lowercase());
+                if reported.insert(class)
+                    && out
+                        .try_send(Report {
+                            job: job.clone(),
+                            diagnostic: class.into(),
+                            ..Default::default()
+                        })
+                        .is_err()
+                {
+                    tracing::warn!("Dropped FFmpeg diagnostic");
+                }
+                playback::record(&playout, &job, "ffmpeg_error", json!({"class":class}));
+                line.clear();
+            } else if line.len() < 4096 {
+                line.push(byte);
+            }
+        }
+        if n == 0 {
+            break;
+        }
+    }
+}
+
 pub async fn run(
     mut client: Client,
     d: Device,
@@ -253,7 +312,19 @@ pub async fn run(
         "part%d.m4s",
         "index.m3u8",
     ]);
-    let mut child = c.spawn()?;
+    let mut child = c.stderr(std::process::Stdio::piped()).spawn()?;
+    playback::record(
+        &cmd.playout,
+        &cmd.job,
+        "ffmpeg_start",
+        json!({"accelerated":accelerated}),
+    );
+    tokio::spawn(diagnostics(
+        child.stderr.take().unwrap(),
+        cmd.playout.clone(),
+        cmd.job.clone(),
+        out.clone(),
+    ));
     let mut count = 0;
     let mut last = String::new();
     let mut first_segment = None;
@@ -264,6 +335,12 @@ pub async fn run(
         time::sleep(Duration::from_millis(120)).await;
         let status = child.try_wait()?;
         if let Some(s) = status {
+            playback::record(
+                &cmd.playout,
+                &cmd.job,
+                "ffmpeg_exit",
+                json!({"code":s.code()}),
+            );
             ensure!(s.success(), "FFmpeg exited with {s}");
         }
         if let Ok(index) = fs::read_to_string(dir.join("index.m3u8")).await {
@@ -288,6 +365,16 @@ pub async fn run(
                         if pause { libc::SIGSTOP } else { libc::SIGCONT },
                     );
                 }
+                playback::record(
+                    &cmd.playout,
+                    &cmd.job,
+                    if pause {
+                        "window_full"
+                    } else {
+                        "window_resumed"
+                    },
+                    json!({"seconds":seconds}),
+                );
                 stopped = pause;
                 if !pause {
                     tick = time::Instant::now();
@@ -320,6 +407,12 @@ pub async fn run(
                 fs::write(dir.join("published.m3u8"), &index).await?;
                 upload(&mut client, dir, &cmd.job, "published.m3u8").await?;
                 let speed = (seconds - prev) / (produced - tick).as_secs_f64().max(0.01);
+                playback::record(
+                    &cmd.playout,
+                    &cmd.job,
+                    "published",
+                    json!({"segments":count,"seconds":seconds,"speed":speed}),
+                );
                 prev = seconds;
                 tick = produced;
                 out.send(Report {
@@ -344,6 +437,16 @@ pub async fn run(
 mod tests {
     use super::*;
 
+    #[test]
+    fn classifies_ffmpeg_messages_without_forwarding_paths() {
+        assert_eq!(
+            error_class("cuda_error_out_of_memory: out of memory"),
+            "cuda_memory"
+        );
+        assert_eq!(error_class("[ac3 @ 0x123] frame decode failed"), "audio");
+        assert_eq!(error_class("non-monotonic dts"), "timestamp");
+        assert_eq!(error_class("http://private/credentials"), "io");
+    }
     #[test]
     fn first_playlist_covers_a_refresh_after_skipping_to_the_target() {
         let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n";

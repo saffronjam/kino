@@ -1,5 +1,6 @@
 mod admin;
 mod auth;
+mod history;
 mod library;
 mod pki;
 mod providers;
@@ -105,6 +106,7 @@ enum Operation {
     JoinToken,
 }
 struct Server {
+    history: history::Recorder,
     db: SqlitePool,
     dir: PathBuf,
     media: PathBuf,
@@ -232,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
     let lock = std::fs::File::create(dir.join("server.lock"))?;
     lock.try_lock()
         .context("Another server is using this state directory")?;
+    let _playback = playback::start(&dir)?;
     let media = args
         .media
         .canonicalize()
@@ -255,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
     }
     std::fs::create_dir_all(cache)?;
     let app = Arc::new(Server {
+        history: history::start(db.clone()).await?,
         db,
         dir,
         media,
@@ -289,6 +293,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/api/stream/{sid}/{job}/{file}", get(stream::serve))
         .route("/api/admin", post(admin::action))
+        .route("/api/admin/history", post(history::query))
         .route("/api/events", get(admin::events))
         .nest("/api/tv", tv::routes(&app))
         .fallback(get(assets))
@@ -296,6 +301,7 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(app.clone(), security))
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
+    tokio::spawn(history::retention(app.clone()));
     tokio::spawn(library::watch(app.clone()));
     tokio::spawn(stream::maintenance(app.clone()));
     tracing::info!(
@@ -303,6 +309,7 @@ async fn main() -> anyhow::Result<()> {
         args.bind,
         args.worker_bind
     );
+    let history = app.history.clone();
     let rpc = tonic::transport::Server::builder()
         .tls_config(app.pki.tls.clone())?
         .add_service(SchedulerServer::new(stream::Rpc(app)))
@@ -312,5 +319,6 @@ async fn main() -> anyhow::Result<()> {
         result = axum::serve(listener, router) => result?,
         result = shutdown_signal() => result?,
     }
+    history.flush().await;
     Ok(())
 }

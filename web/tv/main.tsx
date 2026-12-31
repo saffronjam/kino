@@ -27,6 +27,34 @@ declare const KINO_SAMSUNG: boolean
 // tab using Tizen's fallback font first causes a second layout and paint.
 const fontReady = document.fonts.load('550 26px DM').catch(() => undefined)
 const platform = KINO_SAMSUNG ? samsung(window as unknown as SamsungWindow) : browser
+
+// The mark is already moving in the HTML shell. Load and paint Home
+// underneath it, and let the first remote press through immediately.
+function playIntro() {
+  const intro = document.getElementById('kino-intro')
+  if (!intro) return
+  const flights = intro.getAnimations({ subtree: true })
+  if (!flights.length || document.hidden) return intro.remove()
+  function dismiss() {
+    window.removeEventListener('keydown', dismiss, true)
+    window.removeEventListener('pointerdown', dismiss, true)
+    document.removeEventListener('visibilitychange', dismiss)
+    intro?.remove()
+  }
+  window.addEventListener('keydown', dismiss, true)
+  window.addEventListener('pointerdown', dismiss, true)
+  document.addEventListener('visibilitychange', dismiss)
+  void Promise.allSettled(flights.map((flight) => flight.finished)).then(() => {
+    if (!intro.isConnected) return
+    const fade = intro.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 220,
+      easing: 'ease-in-out',
+      fill: 'forwards',
+    })
+    fade.onfinish = dismiss
+  })
+}
+
 const sections = ['Home', 'Movies', 'Series'] as const
 const utilities = ['Search', 'Account'] as const
 const nav = [...sections, ...utilities] as const
@@ -549,7 +577,8 @@ function Library({ client }: { client: TVClient }) {
                 inert={page !== section}
                 aria-hidden={page !== section}
               >
-                {(page === section || tabs[page]) && panels[page]}
+                {(page === section || tabs[page]) &&
+                  (page === 'Account' ? panels[page] : <div className="library-sheet">{panels[page]}</div>)}
               </div>
             ))}
           </div>
@@ -616,4 +645,5 @@ function Library({ client }: { client: TVClient }) {
     </>
   )
 }
+playIntro()
 createRoot(document.getElementById('root')!).render(<App />)

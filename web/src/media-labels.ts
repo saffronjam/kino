@@ -23,7 +23,7 @@ export function containerLabel(container: string) {
   return container.toLowerCase() === 'webm' ? 'WebM' : container.toUpperCase()
 }
 
-function languageLabel(value: string) {
+export function languageLabel(value: string) {
   const language = value.trim()
   const code = language.toLowerCase()
   if (!code || code === 'und') return ''

@@ -1,4 +1,5 @@
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser'
+import { localTimestamp } from './date-time'
 import type { Preferences } from './settings'
 export type Account = {
   serverVersion: string
@@ -42,6 +43,7 @@ export type Media = {
   issue: string
 }
 export type Stream = {
+  playout: string
   id: string
   media: string
   cover?: string | null
@@ -130,4 +132,4 @@ export function duration(seconds: number) {
     ? Math.ceil(seconds) + 's'
     : (mins >= 60 ? Math.floor(mins / 60) + 'h ' : '') + (mins % 60) + 'm'
 }
-export const date = (seconds: number) => new Date(seconds * 1000).toLocaleString()
+export const date = (seconds: number) => localTimestamp(seconds * 1000)

@@ -147,6 +147,8 @@ pub async fn action(
                 (1..=64).contains(&cfg.streams)
                     && (12..=300).contains(&cfg.ahead)
                     && (1..=1440).contains(&cfg.scan_minutes)
+                    && cfg.history_days <= 36500
+                    && cfg.event_days <= 36500
                     && ["en", "sv"].contains(&cfg.language.as_str())
                     && cfg.order.len() == 3
                     && Settings::default()
@@ -196,11 +198,17 @@ pub async fn action(
                 .ok_or(Error::Bad("Expected pause state"))?;
             a.library.set_paused(paused).await?;
         }
+        "numbering" | "reset-numbering" | "episode-options" => {
+            if let Some(result) = library::numbering::change(&a, op, key, &v["value"]).await? {
+                return Ok(Json(result));
+            }
+        }
         "matches" | "resolve" => {
-            let info: String = sqlx::query_scalar("SELECT info FROM sourced_media WHERE id=?")
-                .bind(key)
-                .fetch_one(&a.db)
-                .await?;
+            let (path, info): (String, String) =
+                sqlx::query_as("SELECT path,info FROM sourced_media WHERE id=?")
+                    .bind(key)
+                    .fetch_one(&a.db)
+                    .await?;
             let mut m: kino_media::Media = serde_json::from_str(&info)?;
             require(m.duration > 0., "Cannot identify unreadable video")?;
             let title = field(&v, "title").trim();
@@ -224,7 +232,12 @@ pub async fn action(
                     "TMDB is not configured",
                 )?;
                 providers::tmdb::Resolver::default()
-                    .metadata(&a, &mut m)
+                    .metadata(
+                        &a,
+                        &mut m,
+                        &path,
+                        &providers::tmdb::Rules::load(&a.db).await?,
+                    )
                     .await
                     .map_err(|_| Error::Bad("Could not load this title from TMDB"))?;
                 library::artwork::prepare(&a, &m, &mut Default::default(), None).await?;
@@ -267,6 +280,10 @@ pub async fn action(
     .fetch_all(&a.db)
     .await?;
     let sources = sources::load(&a.db).await?;
+    let rules: Vec<(String, String, String, String, bool)> =
+        sqlx::query_as("SELECT id,label,source,mode,file='' FROM episode_rules ORDER BY label")
+            .fetch_all(&a.db)
+            .await?;
     let rows: Vec<(String, String, String, String, i64)> =
         sqlx::query_as("SELECT id,name,inventory,policy,expires FROM workers WHERE revoked=0")
             .fetch_all(&a.db)
@@ -277,6 +294,6 @@ pub async fn action(
     }
     let integrations = providers::status(&a).await;
     Ok(Json(
-        json!({"users":users,"workers":workers,"tickets":tickets,"integrations":integrations,"review":review,"settings":&*a.settings.read().await,"media":a.media,"sources":sources}),
+        json!({"rules":rules,"users":users,"workers":workers,"tickets":tickets,"integrations":integrations,"review":review,"settings":&*a.settings.read().await,"media":a.media,"sources":sources}),
     ))
 }

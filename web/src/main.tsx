@@ -675,7 +675,7 @@ function App() {
       />
     )
   if (page === 'admin' && acc.user.admin)
-    return <Admin page={id || 'activity'} user={acc.user.id} serverVersion={acc.serverVersion} />
+    return <Admin view={view} user={acc.user.id} serverVersion={acc.serverVersion} />
   if (page === 'play' && title)
     return (
       <Player

@@ -17,6 +17,7 @@ message Report {
   double speed = 8;
   // Source timestamp of the first keyframe when copying video after a seek.
   optional double keyframe = 9;
+  string diagnostic = 10; // Allowlisted FFmpeg error category, never raw stderr.
 }
 message Command {
   enum Action { START = 0; CANCEL = 1; WINDOW = 2; PROBE = 3; }
@@ -35,6 +36,7 @@ message Command {
   bool copy_video = 13;
   string decode = 14;
   uint32 video_index = 15;
+  string playout = 16; // Stable across seeks, new streams and worker failover.
 }
 message Source {string job=1; uint64 start=2; uint64 end=3;}
 message Block {string job=1; string name=2; bytes data=3;}

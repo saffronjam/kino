@@ -14,11 +14,12 @@ type Props = {
   value: string
   options: string[]
   onChange: (value: string) => void
+  renderOption?: (option: string) => ReactNode
   icon?: ReactNode
   openOnArrow?: boolean
 }
 
-export function Dropdown({ label, value, options, onChange, icon, openOnArrow = true }: Props) {
+export function Dropdown({ label, value, options, onChange, icon, renderOption, openOnArrow = true }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -106,7 +107,7 @@ export function Dropdown({ label, value, options, onChange, icon, openOnArrow = 
         onBlur={() => setOpen(false)}
       >
         {icon}
-        <span>{value}</span>
+        <span>{renderOption ? renderOption(value) : value}</span>
         <ChevronDown size={16} />
       </button>
       {open && (
@@ -130,7 +131,7 @@ export function Dropdown({ label, value, options, onChange, icon, openOnArrow = 
               }}
               onClick={() => choose(i)}
             >
-              {option}
+              {renderOption ? renderOption(option) : option}
               {option === value && <Check size={16} />}
             </div>
           ))}

@@ -182,16 +182,40 @@ nav button:focus,
   --line-height: 4px;
   --line-scale: 0.4;
   margin-right: auto;
+  isolation: isolate;
 }
 .library-tabs::before {
+  bottom: -9px;
   will-change: transform;
 }
-.library-tabs:focus-within {
-  --line-scale: 0.63;
+/* The underline marks the open page. A single sliding pill takes its
+   place while the remote is moving between tabs. */
+.library-tabs::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--tab-width);
+  z-index: -1;
+  border-radius: 100px;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(var(--offset, 0%));
+  transition:
+    transform 200ms cubic-bezier(0.22, 0.85, 0.24, 1),
+    opacity 140ms ease;
 }
-.library-tabs button[aria-current],
-.library-tabs button:focus {
+.library-tabs:focus-within::before {
+  opacity: 0;
+}
+.library-tabs:focus-within::after {
+  opacity: 1;
+}
+.library-tabs button[aria-current] {
   color: white;
+}
+.library-tabs button:focus {
+  color: #151518;
 }
 nav > button {
   width: 66px;
@@ -227,6 +251,21 @@ nav > button:focus {
   contain: strict;
   will-change: opacity;
   transition: opacity var(--library-fade);
+}
+.library-sheet {
+  display: flow-root;
+  position: relative;
+}
+.view .library-sheet {
+  will-change: transform;
+}
+/* Tizen repaints the mosaic during focus changes if it has to promote
+   the next tile mid-scroll. Only promote tiles near the active viewport. */
+.view .tile[data-near] {
+  will-change: transform, opacity;
+}
+.view .result-sets > [inert] .tile {
+  will-change: auto;
 }
 .tab-stack > div::-webkit-scrollbar {
   display: none;
@@ -390,9 +429,12 @@ img:not([src]) {
   transform: scale(1.035);
   z-index: 1;
 }
+/* A background transition behind the cover still repaints every frame. */
+.tile,
 .tile:is(:focus, [data-retained]) {
   color: white;
-  background-color: #49494f;
+  background-color: #1f1f22;
+  transition-property: opacity, transform;
 }
 .tile:is(:focus, [data-retained]) .play-mark {
   color: #151518;
@@ -452,8 +494,13 @@ img:not([src]) {
 }
 .result-sets > [inert] {
   height: 0;
-  opacity: 0.001;
+  opacity: 0;
   pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--library-fade),
+    visibility 0s 260ms;
+  will-change: auto;
 }
 .mosaic {
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -530,6 +577,9 @@ img:not([src]) {
   opacity: 0.55;
   transition: none;
 }
+.episode-sheet {
+  will-change: transform;
+}
 .episode-rows {
   position: relative;
 }
@@ -562,6 +612,9 @@ h2 small {
   margin-left: 20px;
   letter-spacing: 0;
   font-weight: 400;
+}
+.episodes button {
+  will-change: transform, opacity;
 }
 .episodes button,
 .episodes button:focus {
@@ -808,6 +861,9 @@ h2 small {
   overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
+  .library-tabs::before,
+  .library-tabs::after,
+  .library-tabs button,
   .tab-stack > div,
   .details > div,
   .episode-surface,
@@ -834,6 +890,13 @@ h2 small {
 .error {
   background: #101012;
 }
+.playback-overlay {
+  --slide: 280ms cubic-bezier(0.22, 0.8, 0.28, 1);
+  --info-lift: 178px;
+}
+.playback-overlay[data-visible='false'] {
+  --slide: 240ms cubic-bezier(0.4, 0, 0.6, 1);
+}
 .controls {
   position: absolute;
   bottom: 0;
@@ -841,7 +904,21 @@ h2 small {
   right: 0;
   padding: 145px 5vw 6vh;
   background: linear-gradient(transparent, #070709dc 65%);
-  animation: appear 0.18s ease;
+  animation: appear var(--slide);
+  transition:
+    transform var(--slide),
+    opacity var(--slide),
+    visibility 0s;
+}
+.controls[inert] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(36px);
+  transition:
+    transform var(--slide),
+    opacity var(--slide),
+    visibility 0s 240ms;
 }
 .controls .tools {
   margin: 26px -14px 0;
@@ -853,6 +930,7 @@ h2 small {
   color: #eeeeef;
 }
 .transport button {
+  position: relative;
   width: 68px;
   height: 68px;
   padding: 0;
@@ -864,11 +942,20 @@ h2 small {
   width: 36px;
   height: 36px;
 }
+.transport button .info-lock {
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+  stroke-width: 2.5;
+}
 .transport button[data-enabled='true'] {
   color: var(--accent);
 }
 .transport button:focus,
-.transport button[aria-expanded='true'] {
+.transport button[aria-expanded='true']:not([data-locked='true']) {
   color: #ffcd7d;
   transform: scale(1.24);
 }
@@ -879,60 +966,109 @@ h2 small {
   outline: none;
   transition: background-color 140ms ease;
 }
+.transport h2 {
+  transition: transform 170ms ease-out;
+}
+.playback-overlay aside + .controls h2 {
+  max-width: calc(100% - 690px);
+}
+.transport[data-seeking='true'] h2 {
+  transform: translateY(-52px);
+}
 .controls .progress span {
-  position: relative;
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transition: transform 200ms linear;
   border-radius: inherit;
 }
-.controls .progress span::after {
+.transport[data-seeking='true'] .progress span {
+  transition: transform 170ms cubic-bezier(0.2, 0.7, 0.25, 1);
+}
+.controls .progress .playhead {
+  background: none;
+  pointer-events: none;
+}
+.playhead output {
+  position: absolute;
+  bottom: 23px;
+  transform: translateX(-50%);
+  background: var(--accent);
+  color: #151518;
+  border-radius: 100px;
+  padding: 6px 16px;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.playhead::after {
   content: '';
   position: absolute;
   top: 50%;
-  right: 0;
+  left: 0;
   width: 24px;
   height: 24px;
   border-radius: 50%;
   background: var(--accent);
-  transform: translate(50%, -50%) scale(0);
+  transform: translate(-50%, -50%) scale(0);
   transition: transform 160ms ease;
 }
 .controls .progress:focus {
   background: #ffffffa6;
 }
-.controls .progress:focus span::after {
-  transform: translate(50%, -50%) scale(1);
+.controls .progress:focus .playhead::after {
+  transform: translate(-50%, -50%) scale(1);
 }
-.controls aside {
+.playback-overlay aside {
   position: absolute;
-  bottom: calc(6vh + 178px);
+  bottom: calc(6vh + var(--info-lift));
   right: 5vw;
   z-index: 1;
   background: #18181b;
   padding: 36px;
   border-radius: 26px;
   width: 565px;
-  max-height: calc(90vh - 178px);
+  max-height: calc(90vh - var(--info-lift));
   overflow: auto;
   scroll-padding: 20px;
 }
-.controls aside button {
+.playback-overlay aside button {
   display: flex;
   width: 100%;
   justify-content: space-between;
   margin: 16px 0;
 }
-.controls aside button[aria-pressed='true']:not(:focus) {
+.playback-overlay aside button[aria-pressed='true']:not(:focus) {
   color: var(--accent);
 }
-.controls .playback-info {
+.playback-overlay .playback-info {
   width: 650px;
   padding: 32px 36px;
   font-size: 24px;
   background: #17171af5;
   border: 1px solid #ffffff20;
+  transition:
+    transform var(--slide),
+    opacity 240ms ease;
+}
+.playback-overlay[data-visible='false'] .playback-info {
+  transform: translateY(var(--info-lift));
+}
+.playback-info[data-dim='true'] {
+  opacity: 0.84;
 }
 .playback-info h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 12px;
   font-size: 32px;
+}
+.playback-info h2 svg {
+  color: var(--accent);
+  width: 28px;
+  height: 28px;
 }
 .playback-info p {
   color: #dedee0;

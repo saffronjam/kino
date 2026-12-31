@@ -1,6 +1,7 @@
 use super::*;
 pub(crate) mod artwork;
 mod control;
+pub(crate) mod numbering;
 pub(crate) mod sources;
 use kino_media::{Media, SourceKind, ffmpeg, input, inspect, naming};
 use notify::{RecursiveMode, Watcher};
@@ -69,6 +70,9 @@ pub struct Library {
 }
 impl Library {
     pub async fn enqueue(&self, action: ScanAction) {
+        self.queue(action, false).await;
+    }
+    async fn queue(&self, action: ScanAction, rules_changed: bool) {
         let mut jobs = self.jobs.lock().await;
         // A pending refresh already covers a full scan, and either covers every folder.
         let queued = |action: &ScanAction| jobs.queued.iter().any(|j| &j.action == action);
@@ -77,7 +81,7 @@ impl Library {
         }
         match &action {
             ScanAction::Source(_) => {
-                if (jobs.running && jobs.action == action)
+                if (!rules_changed && jobs.running && jobs.action == action)
                     || queued(&action)
                     || queued(&ScanAction::Scan)
                 {
@@ -303,6 +307,8 @@ async fn scan(
     let cfg = a.settings.read().await.clone();
     let mut previews = Vec::new();
     let mut resolver = providers::tmdb::Resolver::default();
+    let rules = providers::tmdb::Rules::load(&a.db).await?;
+    let tmdb = providers::status(a).await["TMDB_TOKEN"]["set"] == true;
     let mut prepared = HashSet::new();
     for (i, (p, kind)) in paths.iter().enumerate() {
         let kind = *kind;
@@ -341,6 +347,10 @@ async fn scan(
                 .bind(&uid)
                 .execute(&a.db)
                 .await?;
+            if tmdb && rules.pending(p, m) {
+                work.push((uid, path, dir, m.clone(), version, Some(info)));
+                continue;
+            }
             artwork::prepare(a, m, &mut prepared, Some((i, p))).await?;
             if cfg.previews && m.duration > 0. && !previews_present(&dir, m).await? {
                 previews.push((uid, path, dir, m.clone(), p.clone()));
@@ -364,13 +374,31 @@ async fn scan(
             m.sheets = previous.sheets;
         }
         if let Some(previous) = current
+            .as_ref()
             .filter(|old| old.identified && old.source_kind == Some(kind) && m.duration > 0.0)
         {
-            m.title = previous.title;
+            m.title.clone_from(&previous.title);
             m.year = previous.year;
             m.tmdb = previous.tmdb;
             m.identified = true;
             m.issue.clear();
+        }
+        // Publish fresh technical facts without erasing a confirmed identification during a refresh.
+        if let Some(prev) = current
+            .as_ref()
+            .filter(|x| x.source_kind == Some(kind) && x.tmdb.is_some() && m.duration > 0.)
+        {
+            m.title.clone_from(&prev.title);
+            m.year = prev.year;
+            m.tmdb = prev.tmdb;
+            m.season = prev.season;
+            m.episode = prev.episode;
+            m.episode_title.clone_from(&prev.episode_title);
+            m.overview.clone_from(&prev.overview);
+            m.genres.clone_from(&prev.genres);
+            m.cover.clone_from(&prev.cover);
+            m.backdrop.clone_from(&prev.backdrop);
+            m.issue.clone_from(&prev.issue);
         }
         for s in extras {
             let sub =
@@ -398,7 +426,7 @@ async fn scan(
         let stamp = if m.duration > 0. { "" } else { &version };
         save(a, &uid, p, stamp, &m, path.metadata()?.len()).await?;
         if m.duration > 0. {
-            work.push((uid, path, dir, m, version));
+            work.push((uid, path, dir, m, version, None));
         }
     }
     if !a.media.is_dir() {
@@ -417,15 +445,31 @@ async fn scan(
     }
     let count = work.len();
     a.library.jobs.lock().await.total = count;
-    for (i, (uid, path, dir, mut m, version)) in work.into_iter().enumerate() {
+    for (i, (uid, path, dir, mut m, version, original)) in work.into_iter().enumerate() {
         let label = path.strip_prefix(&a.media)?.display().to_string();
         stage(a, "Match metadata", i, &label).await?;
         if a.library
-            .interruptible(resolver.metadata(a, &mut m))
+            .interruptible(resolver.metadata(a, &mut m, &label, &rules))
             .await?
             .is_err()
         {
-            m.issue = "Metadata lookup failed".into();
+            m.episode_match = None;
+            if m.tmdb.is_none() {
+                m.issue = "Metadata lookup failed".into();
+            }
+        }
+        if let Some(original) = original {
+            artwork::prepare(a, &m, &mut prepared, Some((i, &label))).await?;
+            let saved = sqlx::query("UPDATE media SET info=? WHERE id=? AND info=?")
+                .bind(serde_json::to_string(&m)?)
+                .bind(&uid)
+                .bind(original)
+                .execute(&a.db)
+                .await?;
+            if saved.rows_affected() == 1 && cfg.previews && !previews_present(&dir, &m).await? {
+                previews.push((uid, path, dir, m, label));
+            }
+            continue;
         }
         if m.cover.is_none() {
             stage(a, "Extract cover", i, &label).await?;

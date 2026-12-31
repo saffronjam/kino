@@ -1,3 +1,5 @@
+import { hlsFailure, mediaFailure } from '../shared/player-errors'
+import { PlaybackTrace } from '../shared/playback-trace'
 import { useEffect, useRef, useState, useEffectEvent } from 'react'
 import {
   Activity,
@@ -40,6 +42,7 @@ export default function Player({
   restart: boolean
   admin: boolean
 }) {
+  const [trace] = useState(() => new PlaybackTrace())
   const player = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null),
     engine = useRef<Hls | null>(null),
@@ -79,6 +82,7 @@ export default function Player({
     else location.hash = 'title/' + m.id
   }
   useEffect(() => {
+    trace.event('subtitle', pos.current, sub)
     let alive = true
     setCues([])
     if (sub >= 0)
@@ -90,16 +94,22 @@ export default function Player({
         .then((t) => {
           if (alive) setCues(vtt(t))
         })
-        .catch(() => warn('Could not load subtitles'))
+        .catch(() => {
+          if (alive) {
+            trace.event('subtitle_error', pos.current, sub)
+            warn('Could not load subtitles')
+          }
+        })
     return () => {
       alive = false
     }
-  }, [sub, m.id])
+  }, [sub, m.id, trace])
   const update = (t: number) => {
     pos.current = t
     setTime(t)
   }
-  const stop = (id: string) => api('heartbeat', { id, position: pos.current, stop: true }).catch(() => {})
+  const stop = (id: string) =>
+    api('heartbeat', { id, position: pos.current, stop: true, ...trace.take() }).catch(() => {})
   function attach(p: Plan) {
     const el = video.current!
     const version = generation.current
@@ -121,7 +131,7 @@ export default function Player({
         try {
           let next: Plan
           do {
-            next = await api<Plan>('heartbeat', { id: p.stream.id, position: target })
+            next = await api<Plan>('heartbeat', { id: p.stream.id, position: target, ...trace.take() })
             if (!active() || next.stream.job !== p.stream.job) return
             if (next.stream.state === 'starting') await new Promise((resolve) => setTimeout(resolve, 100))
           } while (active() && next.stream.state === 'starting')
@@ -155,8 +165,9 @@ export default function Player({
         if (!active() || el.error) return
       }
       offset.current = start
-      void el.play().catch(() => {
-        if (!active()) return
+      void el.play().catch((error) => {
+        if (!active() || el.error) return
+        if (error?.name !== 'AbortError') trace.event('player_error', pos.current, mediaFailure(null, error))
         pause(true)
         retry(false)
         fail('')
@@ -165,6 +176,7 @@ export default function Player({
     }
     el.onloadedmetadata = ready
     if (!direct && Hls.isSupported()) {
+      trace.event('hls', target)
       const hls = new Hls({
         startPosition: 0,
         liveSyncDurationCount: 25,
@@ -173,16 +185,19 @@ export default function Player({
         backBufferLength: 20,
       })
       engine.current = hls
-      hls.loadSource(p.url)
-      hls.attachMedia(el)
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal && active() && engine.current === hls) {
+        if (!active() || engine.current !== hls) return
+        trace.event('hls_error', pos.current, hlsFailure(data))
+        if (data.fatal) {
           retry(false)
           fail('Stream interrupted. Retry from your current position.')
           load(false)
         }
       })
+      hls.loadSource(p.url)
+      hls.attachMedia(el)
     } else {
+      trace.event('html', target)
       el.src = p.url
       el.load()
     }
@@ -190,6 +205,9 @@ export default function Player({
   async function start(q: string, a = audio, skip = false, isRetry = false) {
     const version = ++generation.current
     const position = pos.current
+    if (isRetry) trace.event('retry', position)
+    if (a !== audio) trace.event('audio', position, a)
+    if (q !== quality) trace.event('quality', position)
     offset.current = null
     open('')
     load(true)
@@ -203,6 +221,7 @@ export default function Player({
       if (skip || fallback.current) caps.direct = false
       const body = {
         media: m.id,
+        resume: !restart && m.position > 0,
         position,
         audio: a,
         ...caps,
@@ -212,10 +231,11 @@ export default function Player({
       if (version !== generation.current) return
       let p: Plan
       try {
-        p = await api<Plan>('play', { ...body, quality: q })
+        p = await api<Plan>('play', { ...body, quality: q, ...trace.take() })
       } catch (e) {
         if (q === 'Auto' || current.current) throw e
-        p = await api<Plan>('play', { ...body, quality: 'Auto' })
+        trace.event('fallback', position)
+        p = await api<Plan>('play', { ...body, quality: 'Auto', ...trace.take() })
         warn('Preferred quality unavailable. Using Auto.')
         q = 'Auto'
       }
@@ -238,7 +258,9 @@ export default function Player({
   }
   function badMedia() {
     if (!current.current || attached.current !== generation.current || !video.current?.error) return
+    trace.event('player_error', pos.current, mediaFailure(video.current.error))
     if (!fallback.current && current.current.stream.mode !== 'Transcode') {
+      trace.event('fallback', pos.current)
       fallback.current = true
       void start('Auto', audio, true)
       return
@@ -249,6 +271,7 @@ export default function Player({
   }
   function seek(to: number) {
     const t = Math.max(0, Math.min(to, m.duration - 0.1))
+    trace.event('seek', pos.current, t)
     update(t)
     if (current.current?.stream.mode === 'Direct play' && offset.current !== null)
       video.current!.currentTime = t
@@ -257,7 +280,11 @@ export default function Player({
   function toggle() {
     if (error || offset.current === null) return
     const el = video.current!
-    if (el.paused) void el.play().catch(badMedia)
+    if (el.paused)
+      void el.play().catch((error) => {
+        if (!el.error && error?.name !== 'AbortError' && attached.current === generation.current)
+          trace.event('player_error', pos.current, mediaFailure(null, error))
+      })
     else el.pause()
   }
   function wake() {
@@ -284,21 +311,37 @@ export default function Player({
     engine.current?.destroy()
     clearTimeout(idle.current)
   })
+  const returnToTitle = useEffectEvent(back)
+  const resumeOnWorker = useEffectEvent((next: Plan) => attach(next))
+  const end = useEffectEvent(() => {
+    if (current.current) {
+      void stop(current.current.stream.id)
+      current.current = null
+    }
+  })
   useEffect(() => {
     begin()
-    const end = () => {
-      if (current.current) {
-        void stop(current.current.stream.id)
-        current.current = null
-      }
-    }
     const timer = setInterval(async () => {
       const p = current.current
       const version = generation.current
       if (!p || attached.current !== version) return
+      const el = video.current
+      const batch = trace.take(
+        el && offset.current !== null ? bufferedAhead(el.buffered, el.currentTime) : undefined,
+      )
       try {
-        const next = await api<Plan>('heartbeat', { id: p.stream.id, position: pos.current })
+        const next = await api<Plan>('heartbeat', {
+          id: p.stream.id,
+          position: pos.current,
+          paused: el?.paused,
+          ...batch,
+        })
         if (current.current !== p || version !== generation.current) return
+        if (next.handedOff) {
+          end()
+          returnToTitle()
+          return
+        }
         if (next.stream.state === 'error') {
           retry(false)
           load(false)
@@ -308,10 +351,12 @@ export default function Player({
         if (next.stream.job !== p.stream.job) {
           fail('')
           warn('Switched worker. Resuming playback…')
-          attach(next)
+          resumeOnWorker(next)
         } else show(next)
       } catch (e) {
         if (current.current === p && version === generation.current) {
+          trace.retry(batch.events)
+          trace.event('heartbeat_error', pos.current)
           retry(false)
           fail(message(e))
         }
@@ -324,7 +369,7 @@ export default function Player({
       window.removeEventListener('pagehide', end)
       end()
     }
-  }, [m.id])
+  }, [m.id, trace])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       wake()
@@ -345,6 +390,7 @@ export default function Player({
     return () => window.removeEventListener('keydown', key)
   })
   function setVolume(v: number) {
+    trace.event('volume', pos.current, v)
     video.current!.volume = v
     sound(v)
   }
@@ -358,7 +404,7 @@ export default function Player({
     <button
       key={key}
       onClick={() => {
-        action()
+        if (!checked) action()
         open('')
       }}
     >
@@ -382,19 +428,41 @@ export default function Player({
           fail('')
           retry(false)
           load(false)
+          trace.event('playing', pos.current)
           pause(false)
         }}
-        onPause={() => pause(true)}
+        onPause={() => {
+          if (offset.current !== null && current.current && !video.current?.ended) {
+            trace.event('pause', pos.current)
+            const batch = trace.take()
+            void api('heartbeat', {
+              id: current.current.stream.id,
+              position: pos.current,
+              paused: true,
+              ...batch,
+            }).catch(() => trace.retry(batch.events))
+          }
+          pause(true)
+        }}
+        onStalled={() => trace.event('stalled', pos.current)}
+        onSeeked={() => trace.event('seeked', pos.current)}
         onCanPlay={() => {
           if (offset.current !== null) load(false)
         }}
-        onWaiting={() => load(true)}
+        onWaiting={() => {
+          trace.event('waiting', pos.current)
+          load(true)
+        }}
         onTimeUpdate={(e) => {
-          if (offset.current !== null && e.currentTarget.readyState >= 1)
-            update(Math.min(m.duration, e.currentTarget.currentTime + offset.current))
+          if (offset.current !== null && e.currentTarget.readyState >= 1) {
+            const el = e.currentTarget
+            update(Math.min(m.duration, el.currentTime + offset.current))
+            if (!el.paused && !el.seeking) trace.advanced(pos.current)
+          }
         }}
         onEnded={() => {
           if (offset.current === null) return
+          trace.event('ended', m.duration)
           update(m.duration)
           back()
         }}
@@ -529,9 +597,16 @@ export default function Player({
           >
             <Activity />
           </button>
-          <button className="cc" aria-label="Subtitles" aria-pressed={sub >= 0} onClick={() => menu('subs')}>
-            <ClosedCaption />
-          </button>
+          {m.subtitles.length > 0 && (
+            <button
+              className="cc"
+              aria-label="Subtitles"
+              aria-pressed={sub >= 0}
+              onClick={() => menu('subs')}
+            >
+              <ClosedCaption />
+            </button>
+          )}
           <button aria-label="Playback quality" onClick={() => menu('quality')}>
             <SlidersHorizontal />
           </button>

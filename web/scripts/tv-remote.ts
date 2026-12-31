@@ -222,7 +222,12 @@ if (mode === 'screenshot') {
         } else if (url.pathname === '/key') {
           const key = await request.text()
           if (!keys.has(key)) return new Response(null, { status: 400 })
-          for (const type of ['keyDown', 'keyUp'])
+          const events = url.searchParams.has('up')
+            ? ['keyUp']
+            : url.searchParams.has('down')
+              ? ['keyDown']
+              : ['keyDown', 'keyUp']
+          for (const type of events)
             await send('Input.dispatchKeyEvent', {
               type,
               key,

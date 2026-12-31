@@ -71,6 +71,10 @@ pub struct Media {
     pub season: Option<u32>,
     pub episode: Option<u32>,
     pub episode_title: String,
+    #[serde(skip)]
+    pub explicit_episode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode_match: Option<String>,
     pub backdrop: Option<String>,
     pub overview: String,
     pub genres: Vec<String>,
@@ -155,6 +159,7 @@ pub fn naming(path: &Path, kind: SourceKind) -> Media {
         folder
     };
     if series && let Some(cap) = EPISODE.captures(title) {
+        m.explicit_episode = true;
         m.season = cap[1].parse().ok();
         m.episode = cap[2].parse().ok();
         let tag = cap.get(0).unwrap();

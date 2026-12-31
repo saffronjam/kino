@@ -1,6 +1,7 @@
 import type { Stream } from '../src/api'
 import type { Cue } from '../src/captions'
 export type Plan = {
+  handedOff?: boolean
   stream: Stream
   url: string
   offset: number

@@ -18,9 +18,10 @@ import { Dropdown } from './dropdown'
 import { Dialog } from './dialog'
 import { move, useSetting } from './settings'
 import { Toggle } from './toggle'
+import { localDate, localTime } from './date-time'
 import './performance.css'
 
-const displayTime = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString([], { hour12: false })
+const displayTime = (seconds: number) => localTime(seconds * 1000)
 type Key = keyof Metrics
 type Series = { key: Key; name: string; color: string; unit: string }
 const accent = 'var(--accent)',
@@ -82,9 +83,6 @@ function flip<T>(items: T[], value: T) {
 }
 function fixed(value: number) {
   return value.toFixed(1)
-}
-function localDate(ms: number) {
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19)
 }
 
 function Reading({ value, suffix }: { value?: number | null; suffix: string }) {

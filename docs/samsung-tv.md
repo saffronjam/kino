@@ -30,6 +30,10 @@ The TV shares your library, playback history and subtitle preferences. It has vi
 
 On TVs with local storage available, Kino keeps up to 512 recently used covers (64 MiB total) across restarts. Kino requests small images for episode rows and selects larger sizes for the mosaic. The cache key includes the image content and size. Replacing a cover updates it automatically. Returning to the last series also reuses its visible episode rows while Kino remains in memory. Kino checks the pairing before reading the cache and clears it when it detects a disconnect.
 
+## Playback diagnostics
+
+To investigate a playback problem, note the title, position and time. In the browser, open **Administration → Playback history**, filter by **Samsung TV** and select the TV session in the timeline. Expand an error for its recognized AVPlay code and any later playback signal. Track changes and an advancing playhead cannot confirm what came out of the speakers. Pausing and resuming from the saved position on another device keeps both sessions together.
+
 ## Preferences
 
 Select the person icon, then press Down. Choose playback quality, preferred subtitles or any subtitle appearance setting with OK. The preview shows the selected style on a dark or bright scene. Use Left and Right on sliders, including the red, green and blue controls for custom colors. OK applies a choice to the preview and Back cancels the current edit.
@@ -49,12 +53,12 @@ Select the person icon, then press Down. Choose playback quality, preferred subt
 | Up during playback | Focus the timeline |
 | Up from the timeline | Hide the controls, even while paused |
 | Left / Right with controls hidden | Reveal the timeline without changing the playback position |
-| Left / Right on the timeline | Skip ten seconds. Repeated presses combine into a single seek |
+| Left / Right on the timeline | Tap for 10 seconds. Hold to increase the step to 30 seconds, then a minute. The time above the cursor shows the total change |
 | Down during playback | Focus the playback buttons for subtitles, quality, audio and stream details |
 | Back | Close the open menu, leave playback or go back a page. At Home, send Kino to the background for a quick return |
 | Hold Back | Close Kino completely |
 
-Open **Info** during playback to check the player, source and output formats. For transcoded streams, Kino also shows the encoder, processing speed and server buffer. The TV buffer appears when the player reports it.
+Open **Info** during playback to check the player, source and output formats. Press OK again to lock the panel on screen. It moves down when the controls hide and dims slightly during playback. Select **Info** once more to close it. For transcoded streams, Kino also shows the encoder, processing speed and server buffer. The TV buffer appears when the player reports it.
 
 ## View the TV from your computer
 

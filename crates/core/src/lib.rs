@@ -1,3 +1,4 @@
+pub mod playback;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -117,6 +118,8 @@ pub struct Settings {
     pub streams: u32,
     pub ahead: u32,
     pub scan_minutes: u32,
+    pub history_days: u32,
+    pub event_days: u32,
     pub previews: bool,
     pub subtitles: bool,
     pub language: String,
@@ -128,6 +131,8 @@ impl Default for Settings {
             streams: 4,
             ahead: 60,
             scan_minutes: 60,
+            history_days: 0,
+            event_days: 30,
             previews: true,
             subtitles: false,
             language: "sv".into(),

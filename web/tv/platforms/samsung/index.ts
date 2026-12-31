@@ -51,7 +51,7 @@ export function samsung(win: SamsungWindow): Platform {
   return {
     name: 'Samsung TV',
     storage: localStorage,
-    subscribe: (fn) => keyboard(fn, codes),
+    subscribe: (fn, release) => keyboard(fn, release, codes),
     lifecycle,
     leave: () => tizen.application.getCurrentApplication().hide(),
     async capabilities(m) {

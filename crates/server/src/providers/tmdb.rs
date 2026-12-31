@@ -8,30 +8,105 @@ const API: &str = "https://api.themoviedb.org/3";
 const LIMIT: usize = 6;
 
 // Some releases number episodes across seasons. Season zero is specials.
-fn episode_number(m: &Media, show: &Value) -> Option<(u32, u32)> {
-    let mut number = m.episode?;
-    if let Some(season) = m.season {
-        return Some((season, number));
-    }
+fn absolute_number(mut number: u32, show: &Value) -> Option<(u32, u32)> {
     let mut seasons: Vec<_> = show["seasons"]
         .as_array()?
         .iter()
-        .filter_map(|s| {
+        .map(|s| {
             Some((
                 u32::try_from(s["season_number"].as_u64()?).ok()?,
-                u32::try_from(s["episode_count"].as_u64()?).ok()?,
+                s["episode_count"].as_u64(),
             ))
         })
-        .filter(|(season, _)| *season > 0)
-        .collect();
+        .collect::<Option<_>>()?;
     seasons.sort_unstable();
-    for (season, count) in seasons {
+    for (expected, (season, count)) in seasons.into_iter().filter(|(s, _)| *s != 0).enumerate() {
+        if expected + 1 != season as usize {
+            return None;
+        }
+        let count = u32::try_from(count?).ok()?;
         if number <= count {
             return (number > 0).then_some((season, number));
         }
         number -= count;
     }
     None
+}
+
+#[derive(Clone, Debug)]
+struct Candidate {
+    mode: &'static str,
+    season: u32,
+    number: u32,
+    data: Value,
+}
+fn numbers(m: &Media, show: &Value) -> Vec<(&'static str, u32, u32)> {
+    let mut choices = Vec::new();
+    if let Some(n) = m.episode {
+        if let Some(s) = m.season {
+            choices.push(("Season-relative", s, n));
+        }
+        if !m.explicit_episode
+            && m.season != Some(0)
+            && let Some((s, e)) = absolute_number(n, show)
+        {
+            choices.push(("Absolute", s, e));
+        }
+    }
+    choices
+}
+fn choose<'a>(m: &Media, options: &'a [Candidate], mode: &str) -> Option<&'a Candidate> {
+    if m.explicit_episode || m.season == Some(0) {
+        return options.first();
+    }
+    if mode != "Automatic" {
+        return options.iter().find(|c| c.mode == mode);
+    }
+    let mut matching = options
+        .iter()
+        .filter(|c| episode_matches(&m.episode_title, field(&c.data, "name")));
+    if let Some(hit) = matching.next() {
+        return matching
+            .all(|c| (c.season, c.number) == (hit.season, hit.number))
+            .then_some(hit);
+    }
+    let first = options.first()?;
+    if !m.episode_title.is_empty() {
+        return None;
+    }
+    options
+        .iter()
+        .all(|c| (c.season, c.number) == (first.season, first.number))
+        .then_some(first)
+}
+
+#[derive(Default)]
+pub struct Rules(Vec<(String, i64, String, String)>);
+impl Rules {
+    pub async fn load(db: &SqlitePool) -> Result<Self> {
+        Ok(Self(
+            sqlx::query_as("SELECT source,series,file,mode FROM episode_rules JOIN library_sources ON source=path AND kind='series' ORDER BY file DESC")
+                .fetch_all(db)
+                .await?,
+        ))
+    }
+    fn mode(&self, path: &str, id: Option<u64>) -> &str {
+        self.0
+            .iter()
+            .find(|(source, series, file, _)| {
+                Some(*series as u64) == id
+                    && (source.is_empty() || Path::new(path).starts_with(source))
+                    && (file.is_empty() || file == path)
+            })
+            .map_or("Automatic", |r| r.3.as_str())
+    }
+    pub fn pending(&self, path: &str, m: &Media) -> bool {
+        m.is_series()
+            && m.duration > 0.
+            && m.episode.is_some()
+            && (!m.identified || m.tmdb.is_some())
+            && m.episode_match.as_deref() != Some(self.mode(path, m.tmdb))
+    }
 }
 
 fn kind(m: &Media) -> &'static str {
@@ -173,8 +248,7 @@ pub async fn candidates(a: &App, m: &Media) -> Result<Vec<Value>> {
 
 fn episode_matches(expected: &str, name: &str) -> bool {
     let normalize = |text: &str| {
-        text.to_lowercase()
-            .chars()
+        unicode_normalization::UnicodeNormalization::nfd(text.to_lowercase().as_str())
             .filter(|c| c.is_alphanumeric())
             .collect::<String>()
     };
@@ -244,6 +318,27 @@ impl Resolver {
         Ok(v)
     }
 
+    async fn choices(
+        &mut self,
+        a: &App,
+        token: &str,
+        m: &Media,
+        show: &Value,
+    ) -> Result<Vec<Candidate>> {
+        let id = show["id"].as_u64().context("Missing series ID")?;
+        let mut options = vec![];
+        for (mode, season, number) in numbers(m, show) {
+            if let Some(data) = self.episode(a, token, id, season, number).await? {
+                options.push(Candidate {
+                    mode,
+                    season,
+                    number,
+                    data,
+                });
+            }
+        }
+        Ok(options)
+    }
     async fn lookup(&mut self, a: &App, m: &mut Media, token: &str) -> Result<Option<Value>> {
         if m.identified
             && let Some(id) = m.tmdb
@@ -287,13 +382,10 @@ impl Resolver {
                     if m.episode_title.is_empty() {
                         break;
                     }
-                    let numbers = match (m.season, m.episode) {
-                        (Some(s), Some(e)) => Some((s, e)),
-                        _ => episode_number(m, &self.title(a, m, token, id).await?),
-                    };
-                    if let Some((s, e)) = numbers
-                        && let Some(ep) = self.episode(a, token, id, s, e).await?
-                        && episode_matches(&m.episode_title, field(&ep, "name"))
+                    let details = self.title(a, m, token, id).await?;
+                    let options = self.choices(a, token, m, &details).await?;
+                    if choose(m, &options, "Automatic")
+                        .is_some_and(|c| episode_matches(&m.episode_title, field(&c.data, "name")))
                     {
                         ids.push(id);
                     }
@@ -312,15 +404,49 @@ impl Resolver {
         Ok(None)
     }
 
-    pub async fn metadata(&mut self, a: &App, m: &mut Media) -> Result<()> {
-        if m.is_series() && m.episode.is_none() {
-            m.issue = "Check episode number".into();
+    pub async fn metadata(
+        &mut self,
+        a: &App,
+        m: &mut Media,
+        path: &str,
+        rules: &Rules,
+    ) -> Result<()> {
+        if m.identified && m.tmdb.is_none() {
             return Ok(());
         }
         let Some(token) = get(a, KEYS[0]).await? else {
             return Ok(());
         };
-        let Some(v) = self.lookup(a, m, &token).await? else {
+        let mut next = m.clone();
+        if m.is_series() {
+            let raw = kino_media::naming(Path::new(path), kino_media::SourceKind::Series);
+            next.explicit_episode = raw.explicit_episode;
+            next.season = raw.season;
+            next.episode = raw.episode;
+            next.episode_title = raw.episode_title;
+            if !m.identified {
+                next.title = raw.title;
+                next.year = raw.year;
+            }
+            next.episode_match = Some(rules.mode(path, m.tmdb).into());
+        }
+        self.resolve(a, &mut next, &token, path, rules).await?;
+        *m = next;
+        Ok(())
+    }
+    async fn resolve(
+        &mut self,
+        a: &App,
+        m: &mut Media,
+        token: &str,
+        path: &str,
+        rules: &Rules,
+    ) -> Result<()> {
+        if m.is_series() && m.episode.is_none() {
+            m.issue = "Check episode number".into();
+            return Ok(());
+        }
+        let Some(v) = self.lookup(a, m, token).await? else {
             return Ok(());
         };
         let id = v["id"].as_u64().context("Invalid title")?;
@@ -334,27 +460,30 @@ impl Resolver {
             .map(|g| field(g, "name").into())
             .collect();
         let (data, key) = if m.is_series() {
-            let Some((s, e)) = episode_number(m, &v) else {
-                m.issue = "Check episode number".into();
+            let mode = rules.mode(path, Some(id));
+            m.episode_match = Some(mode.into());
+            let choices = self.choices(a, token, m, &v).await?;
+            let Some(chosen) = choose(m, &choices, mode) else {
+                m.issue = if choices.is_empty() {
+                    "Episode missing on TMDB"
+                } else {
+                    "Check episode numbering"
+                }
+                .into();
                 return Ok(());
             };
-            m.season = Some(s);
-            m.episode = Some(e);
+            m.season = Some(chosen.season);
+            m.episode = Some(chosen.number);
+            let episode = chosen.data.clone();
             if let std::collections::hash_map::Entry::Vacant(slot) = self.backdrops.entry(id) {
-                let key = if let Some(path) = v["backdrop_path"].as_str()
-                    && let Ok(bytes) = image(a, "w1280", path, 12_000_000).await
-                {
-                    Some(artwork::store(&a.dir, &bytes).await?)
+                let key = if let Some(path) = v["backdrop_path"].as_str() {
+                    Some(artwork::store(&a.dir, &image(a, "w1280", path, 12_000_000).await?).await?)
                 } else {
                     None
                 };
                 slot.insert(key);
             }
             m.backdrop = self.backdrops[&id].clone();
-            let Some(episode) = self.episode(a, &token, id, s, e).await? else {
-                m.issue = "Episode missing on TMDB".into();
-                return Ok(());
-            };
             if let Some(name) = episode["name"].as_str().filter(|name| !name.is_empty()) {
                 m.episode_title = name.to_owned();
             }
@@ -371,6 +500,27 @@ impl Resolver {
     }
 }
 
+pub async fn options(a: &App, path: &str, m: &Media) -> Result<Value> {
+    let id = m.tmdb.context("Identify the series first")?;
+    let token = get(a, KEYS[0]).await?.context("TMDB unavailable")?;
+    let mut resolver = Resolver::default();
+    let raw = kino_media::naming(Path::new(path), kino_media::SourceKind::Series);
+    let show = resolver.title(a, m, &token, id).await?;
+    let mut items = Vec::new();
+    for c in resolver.choices(a, &token, &raw, &show).await? {
+        let still = if let Some(path) = c.data["still_path"].as_str() {
+            image(a, "w300", path, 300_000)
+                .await
+                .ok()
+                .map(|bytes| format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
+        } else {
+            None
+        };
+        items.push(json!({"mode":c.mode,"season":c.season,"number":c.number,"title":c.data["name"],"still":still}));
+    }
+    Ok(json!(items))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,18 +531,63 @@ mod tests {
             {"season_number":0, "episode_count":7},
             {"season_number":1, "episode_count":4}
         ]});
+        assert_eq!(absolute_number(5, &show), Some((2, 1)));
+        assert_eq!(absolute_number(8, &show), None);
+    }
+    #[test]
+    fn fairy_tail_order() {
+        let show = json!({"seasons":([48,48,54,25,51,39,12,51]).iter().enumerate().map(|(i,n)|json!({"season_number":i+1,"episode_count":n})).collect::<Vec<_>>()});
+        for (n, s, e) in [
+            (49, 2, 1),
+            (73, 2, 25),
+            (101, 3, 5),
+            (151, 4, 1),
+            (278, 8, 1),
+            (328, 8, 51),
+        ] {
+            assert_eq!(absolute_number(n, &show), Some((s, e)));
+        }
+        let mut m = kino_media::naming(
+            Path::new("Season 01/Season 03/Fairy Tail - 073 - Rainbow Cherry Blossoms.mkv"),
+            kino_media::SourceKind::Series,
+        );
+        assert_eq!(
+            numbers(&m, &show),
+            [("Season-relative", 3, 73), ("Absolute", 2, 25)]
+        );
+        m.explicit_episode = true;
+        assert_eq!(numbers(&m, &show), [("Season-relative", 3, 73)]);
+    }
+    #[test]
+    fn conflicts_require_a_unique_title_or_rule() {
         let mut m = Media {
-            episode: Some(5),
-            ..Media::default()
+            episode_title: "Oracion".into(),
+            ..Default::default()
         };
-        assert_eq!(episode_number(&m, &show), Some((2, 1)));
-        m.episode = Some(8);
-        assert_eq!(episode_number(&m, &show), None);
-        m.season = Some(1);
-        assert_eq!(episode_number(&m, &show), Some((1, 8)));
+        let choices = [
+            Candidate {
+                mode: "Season-relative",
+                season: 2,
+                number: 4,
+                data: json!({"name":"Other"}),
+            },
+            Candidate {
+                mode: "Absolute",
+                season: 1,
+                number: 4,
+                data: json!({"name":"Oración"}),
+            },
+        ];
+        assert_eq!(choose(&m, &choices, "Automatic").unwrap().season, 1);
+        m.episode_title.clear();
+        assert!(choose(&m, &choices, "Automatic").is_none());
+        assert_eq!(choose(&m, &choices, "Season-relative").unwrap().season, 2);
+        m.explicit_episode = true;
+        assert_eq!(choose(&m, &choices, "Absolute").unwrap().season, 2);
     }
     #[test]
     fn distinguishes_series_by_episode_name() {
+        assert!(episode_matches("Oracion", "Oración"));
         assert!(episode_matches("1.23.45", "1:23:45"));
         assert!(episode_matches("Open Wide O Earth", "Open Wide, O Earth"));
         assert!(!episode_matches("Please Remain Calm", "Episode 2"));

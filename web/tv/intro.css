@@ -1,0 +1,94 @@
+#kino-intro {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  background: #101012;
+  fill: var(--accent, #ffc261);
+}
+
+/* Center the combined mark and name around x = 20 in the SVG viewBox. */
+#kino-intro g {
+  transform: translateX(-41.5px);
+}
+#kino-intro text {
+  fill: #fff;
+  font:
+    800 38px DM,
+    sans-serif;
+  letter-spacing: -0.04em;
+}
+
+/* The first rotation bends the flight path. The second turns the piece
+   about its own center, ending at the exact coordinates of the brand. */
+#kino-intro path {
+  --flight: rotate(-24deg) translate(-136px, 5px) rotate(-12deg);
+  --landing: translate(0.35px, 0) rotate(0.8deg);
+  --start: 0ms;
+}
+#kino-intro rect:first-of-type {
+  --flight: rotate(22deg) translate(49px, -100px) rotate(26deg);
+  --landing: translate(-0.15px, 0.4px) rotate(-1.5deg);
+  --start: 92ms;
+}
+#kino-intro rect:last-of-type {
+  --flight: rotate(25deg) translate(138px, 13px) rotate(-65deg);
+  --landing: translate(-0.25px, -0.3px) rotate(1.2deg);
+  --start: 174ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #kino-intro g {
+    animation: kino-slide 600ms cubic-bezier(0.35, 0.04, 0.18, 1) 1080ms both;
+  }
+  #kino-intro text {
+    animation: kino-name 720ms 1160ms both;
+  }
+  #kino-intro path,
+  #kino-intro rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation:
+      kino-flight 900ms var(--start) both,
+      kino-light 280ms ease-out var(--start) both;
+  }
+}
+@keyframes kino-slide {
+  from {
+    transform: translateX(0);
+  }
+}
+@keyframes kino-name {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+    animation-timing-function: cubic-bezier(0.23, 0.65, 0.25, 1);
+  }
+  72%,
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes kino-flight {
+  from {
+    transform: var(--flight) scale(0.68);
+    animation-timing-function: cubic-bezier(0.31, 0.12, 0.18, 1);
+  }
+  80% {
+    transform: rotate(0deg) var(--landing) scale(1.012);
+    animation-timing-function: cubic-bezier(0.25, 0.05, 0.28, 1);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes kino-light {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

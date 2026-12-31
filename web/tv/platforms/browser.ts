@@ -1,3 +1,4 @@
+import { hlsFailure, mediaFailure } from '../../shared/player-errors'
 import type Hls from 'hls.js'
 import { bufferedAhead } from '../../shared/playback'
 import { capabilities } from '../../shared/capabilities'
@@ -36,7 +37,14 @@ export function htmlPlayer(host: HTMLElement, events: VideoEvents): Engine {
     if (rejectPending) rejectPending(Error('Could not open video'))
     else events.error()
   }
-  el.onerror = fail
+  el.onstalled = () => events.diagnostic?.('stalled')
+  el.onseeked = () => events.diagnostic?.('seeked')
+  function mediaError(rejection?: unknown) {
+    if (closed) return
+    events.diagnostic?.('player_error', mediaFailure(el.error, rejection))
+    fail()
+  }
+  el.onerror = () => mediaError()
   el.onended = events.end
   el.onwaiting = () => {
     if (!el.paused) events.waiting(true)
@@ -59,6 +67,7 @@ export function htmlPlayer(host: HTMLElement, events: VideoEvents): Engine {
           maxBufferLength: 35,
         })
         hls.on(Hls.Events.ERROR, (_, data) => {
+          if (!closed) events.diagnostic?.('hls_error', hlsFailure(data))
           if (data.fatal) fail()
         })
         hls.loadSource(url)
@@ -78,17 +87,22 @@ export function htmlPlayer(host: HTMLElement, events: VideoEvents): Engine {
         )
           await new Promise((resolve) => setTimeout(resolve, 50))
       }
-      if (!closed) await el.play()
+      if (!closed)
+        await el.play().catch((e) => {
+          if (!closed && !el.error) events.diagnostic?.('player_error', mediaFailure(null, e))
+          throw e
+        })
     },
     position: () => el.currentTime,
     buffered: () => bufferedAhead(el.buffered, el.currentTime),
     play: () => {
-      void el.play().catch(fail)
+      void el.play().catch(mediaError)
     },
     pause: () => el.pause(),
     close() {
       closed = true
       rejectPending?.(Error('Closed'))
+      el.onstalled = el.onseeked = null
       el.onplaying = el.onended = el.onwaiting = el.onerror = el.onloadedmetadata = null
       hls?.destroy()
       el.pause()

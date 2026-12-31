@@ -1,3 +1,5 @@
+import type { Failure } from '../../shared/player-errors'
+import type { EngineEvent } from '../../shared/playback-trace'
 import type { Media } from '../../src/api'
 
 export type Key =
@@ -13,9 +15,10 @@ export type Key =
   | 'stop'
   | 'forward'
   | 'rewind'
-export type Listener = (key: Key) => void
+export type Listener = (key: Key, heldMs: number) => void
 export type Caps = { direct: boolean; hls: boolean; maxHeight: number }
 export type VideoEvents = {
+  diagnostic?: (kind: EngineEvent, value?: number | Failure) => void
   waiting: (loading: boolean) => void
   end: () => void
   error: () => void
@@ -33,7 +36,7 @@ export type PlayerFactory = (host: HTMLElement, events: VideoEvents) => Engine
 export interface Platform {
   name: string
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-  subscribe(listener: Listener): () => void
+  subscribe(listener: Listener, release?: (key: Key) => void): () => void
   lifecycle(onVisibility: (active: boolean) => void): () => void
   leave(): void
   capabilities(media: Media): Promise<Caps>
@@ -57,7 +60,16 @@ const keys: Record<string, Key> = {
   MediaRewind: 'rewind',
   XF86Back: 'back',
 }
-export function keyboard(fn: Listener, codes: Record<number, Key> = {}) {
+export function keyboard(fn: Listener, release?: (key: Key) => void, codes: Record<number, Key> = {}) {
+  let pressed: Key | undefined
+  let started = 0
+  function reset() {
+    if (pressed) release?.(pressed)
+    pressed = undefined
+  }
+  function up(e: KeyboardEvent) {
+    if (pressed === (codes[e.keyCode] || keys[e.key])) reset()
+  }
   const handle = (e: KeyboardEvent) => {
     const key = codes[e.keyCode] || keys[e.key]
     if (!key || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
@@ -66,10 +78,22 @@ export function keyboard(fn: Listener, codes: Record<number, Key> = {}) {
     if (editing && e.key === 'Backspace') return
     e.preventDefault()
     if (e.repeat && ['back', 'select', 'toggle', 'stop'].includes(key)) return
-    fn(key)
+    const now = performance.now()
+    if (key !== pressed) {
+      reset()
+      pressed = key
+      started = now
+    }
+    fn(key, now - started)
   }
   window.addEventListener('keydown', handle)
-  return () => window.removeEventListener('keydown', handle)
+  window.addEventListener('keyup', up)
+  window.addEventListener('blur', reset)
+  return () => {
+    window.removeEventListener('keydown', handle)
+    window.removeEventListener('keyup', up)
+    window.removeEventListener('blur', reset)
+  }
 }
 // A short OK activates the title on release. Consume repeats and the final
 // keyup even if opening the menu moved focus while the key was still down.

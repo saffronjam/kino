@@ -138,15 +138,24 @@ async fn connect(
                         let device = inv.devices.iter().find(|d| d.id == cmd.device)
                             .context("Device disappeared")?.clone();
                         let job = cmd.job.clone();
+                        let playout = cmd.playout.clone();
+                        playback::record(&playout,&job,"worker_start",serde_json::json!({
+                            "offset":cmd.offset,"audio":cmd.audio_index,"copy_audio":cmd.copy_audio,
+                            "copy_video":cmd.copy_video,"shared":a.shared.is_some()}));
                         let (tx, rx) = watch::channel(cmd.until);
                         let work = transcode::run(client.clone(),device,cmd,a.shared.clone(),rx,out.clone());
                         let name = job.clone();
-                        let abort = tasks.spawn(async move { (job, work.await) });
+                        let abort = tasks.spawn(async move {
+                            let result = work.await;
+                            playback::record(&playout,&job,if result.is_ok() {"worker_done"}else{"worker_failed"},serde_json::json!({}));
+                            (job, result)
+                        });
                         controls.insert(abort.id(), (name, abort, tx));
                     }
                     Action::Cancel | Action::Window => {
                         if let Some((_, abort, tx)) = controls.values().find(|(name,_,_)| *name == cmd.job) {
                             if cmd.action() == Action::Cancel {
+                                playback::record(&cmd.playout,&cmd.job,"worker_cancel",serde_json::json!({}));
                                 abort.abort();
                             } else {
                                 tx.send_replace(cmd.until);
@@ -197,6 +206,7 @@ async fn main() -> Result<()> {
     }
     std::fs::create_dir_all(&a.data)?;
     let (cred, key) = identity(&a).await?;
+    let _playback = playback::start(&a.data)?;
     tokio::select! {
         result = shutdown_signal() => Ok(result?),
         result = serve(a, cred, key) => result,

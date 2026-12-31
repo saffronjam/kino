@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
+  History as HistoryIcon,
   Ban,
   CirclePause,
   CirclePlay,
@@ -53,6 +54,9 @@ import { Skeleton, useLoadingDelay } from './skeleton'
 import { SessionRow, working } from './playback'
 import { codecLabel } from './media-labels'
 import { LibrarySources, useSourceHealth, type Source } from './sources'
+import type { LibraryEntry } from './library-history'
+import { PlaybackHistory } from './playback-history'
+import { EpisodeOptions, NumberingRules, type Rule as NumberingRule } from './episode-numbering'
 import { AdminTable } from './admin-table'
 import { move } from './settings'
 
@@ -61,6 +65,8 @@ type Settings = {
   streams: number
   ahead: number
   scan_minutes: number
+  history_days: number
+  event_days: number
   previews: boolean
   subtitles: boolean
   language: string
@@ -89,6 +95,7 @@ type Data = {
   workers: Worker[]
   users: [string, string, boolean, boolean][]
   tickets: [id: string, kind: 'invite' | 'recover' | 'worker' | 'bootstrap', expiry: number, label: string][]
+  rules: NumberingRule[]
   review: [string, string, string, boolean][]
   sources: Source[]
   integrations: Record<string, { set: boolean; locked: boolean; editable: boolean; error: boolean }>
@@ -117,6 +124,7 @@ type Live = {
 type Run = (action: string, id?: string, value?: unknown) => Promise<boolean>
 const pages = [
   ['activity', 'Activity', Activity, 'Server'],
+  ['history', 'Playback history', HistoryIcon],
   ['performance', 'Performance', Gauge],
   ['workers', 'Workers', Server],
   ['compatibility', 'Compatibility', Cpu],
@@ -782,6 +790,30 @@ function Config({ data, run }: { data: Settings; run: Run }) {
           />
         </Line>
       </div>
+      <h2>Playback history</h2>
+      <div className="admin-box">
+        <Line title="Viewing summaries" detail="Days to keep each viewing. Zero keeps it indefinitely.">
+          <NumberField
+            label="Viewing summary days"
+            min={0}
+            max={36500}
+            value={data.history_days}
+            save={(history_days) => set({ history_days })}
+          />
+        </Line>
+        <Line
+          title="Event details"
+          detail="Days to keep timeline events. Zero keeps them until the summary expires."
+        >
+          <NumberField
+            label="Event detail days"
+            min={0}
+            max={36500}
+            value={data.event_days}
+            save={(event_days) => set({ event_days })}
+          />
+        </Line>
+      </div>
       <h2>Encoder preference</h2>
       <p>Used when workers have equal priority. Enable devices under Workers.</p>
       <div className="admin-box">
@@ -1048,11 +1080,13 @@ function measure(live: Live, previous?: Live): Sample {
 }
 
 function ActivityView({
+  expandedSessions,
   history,
   workers,
   disconnected,
 }: {
   history: History
+  expandedSessions: Set<string>
   workers?: Worker[]
   disconnected: boolean
 }) {
@@ -1100,7 +1134,13 @@ function ActivityView({
               </div>
             )}
             {live?.sessions.map((s) => (
-              <SessionRow key={s.id} s={s} now={live.time} previous={history.previous} />
+              <SessionRow
+                expandedSessions={expandedSessions}
+                key={s.id}
+                s={s}
+                now={live.time}
+                previous={history.previous}
+              />
             ))}
           </>
         )}
@@ -1215,11 +1255,12 @@ function Review({
   const feedback = useRef<HTMLDivElement>(null)
   const lastHeight = useRef<number>(undefined)
   const eligible = m.duration > 0
+  const numbering = tmdb && !!m.tmdb && m.issue === 'Check episode numbering'
   // Warm the first rows and any other row the administrator approaches.
   // The dialog reads the row's result directly, including on reopen.
   const prepare = useCallback(() => {
-    if (tmdb && eligible && !query) search({ title: m.title, year: m.year })
-  }, [tmdb, eligible, query, m.title, m.year])
+    if (!numbering && tmdb && eligible && !query) search({ title: m.title, year: m.year })
+  }, [tmdb, eligible, query, m.title, m.year, numbering])
   useEffect(() => {
     if (preload) prepare()
   }, [preload, prepare])
@@ -1291,6 +1332,7 @@ function Review({
                 onPointerEnter={prepare}
                 onFocus={prepare}
                 onClick={() => {
+                  if (numbering) search(undefined)
                   prepare()
                   show(true)
                 }}
@@ -1302,85 +1344,102 @@ function Review({
         </td>
       </tr>
       {edit && (
-        <Dialog title={!isSeriesItem(m) ? 'Identify movie' : 'Identify series'} close={() => show(false)}>
+        <Dialog
+          title={
+            numbering && !query
+              ? 'Episode numbering'
+              : !isSeriesItem(m)
+                ? 'Identify movie'
+                : 'Identify series'
+          }
+          close={() => show(false)}
+        >
           <small>
             {path} · {Math.round(m.duration / 60)} min
           </small>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (tmdb) search({ title, year: Number(year) || null })
-              else void identify()
-            }}
-          >
-            <div className="match-fields">
-              <label>
-                Title
-                <input
-                  name="title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  required
-                  maxLength={299}
-                />
-              </label>
-              <label>
-                Year
-                <input
-                  type="number"
-                  value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  min={1800}
-                  max={9999}
-                />
-              </label>
-            </div>
-            {tmdb && (
-              <button className="button primary" disabled={saving || !title.trim()} aria-busy={pending}>
-                <BusyIcon icon={ScanSearch} size={17} />
-                Search TMDB
-              </button>
-            )}
-            <div ref={feedback} className="match-feedback" aria-live="polite">
-              {error && <p role="alert">{error}</p>}
-              {tmdb && matches && (
-                <div className="match-results">
-                  {!matches.length && (
-                    <small>No matches found. Try another title or leave the year blank.</small>
-                  )}
-                  {matches.map((match) => (
-                    <button
-                      key={match.id}
-                      disabled={saving || pending}
-                      type="button"
-                      onClick={() => identify(match)}
-                    >
-                      {match.poster ? <img src={match.poster} alt="" /> : <Clapperboard size={24} />}
-                      <span>
-                        {match.title}
-                        <small>
-                          {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </small>
-                      </span>
-                      <ChevronRight size={17} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button
-              type={tmdb ? 'button' : 'submit'}
-              className={tmdb ? 'button glass' : 'button primary'}
-              disabled={saving || !title.trim()}
-              onClick={tmdb ? () => identify() : undefined}
-              aria-busy={saving}
-            >
-              <BusyIcon icon={Save} size={16} />
-              {tmdb ? 'Save without TMDB' : 'Save'}
+          {numbering && !query && <EpisodeOptions key={id} id={id} run={run} close={() => show(false)} />}
+          {numbering && !query && (
+            <button className="text-link" onClick={() => search({ title, year: Number(year) || null })}>
+              <ScanSearch size={16} /> Identify a different series
             </button>
-          </form>
+          )}
+          {(!numbering || query) && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (tmdb) search({ title, year: Number(year) || null })
+                else void identify()
+              }}
+            >
+              <div className="match-fields">
+                <label>
+                  Title
+                  <input
+                    name="title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    required
+                    maxLength={299}
+                  />
+                </label>
+                <label>
+                  Year
+                  <input
+                    type="number"
+                    value={year}
+                    onChange={(e) => setYear(e.target.value)}
+                    min={1800}
+                    max={9999}
+                  />
+                </label>
+              </div>
+              {tmdb && (
+                <button className="button primary" disabled={saving || !title.trim()} aria-busy={pending}>
+                  <BusyIcon icon={ScanSearch} size={17} />
+                  Search TMDB
+                </button>
+              )}
+              <div ref={feedback} className="match-feedback" aria-live="polite">
+                {error && <p role="alert">{error}</p>}
+                {tmdb && matches && (
+                  <div className="match-results">
+                    {!matches.length && (
+                      <small>No matches found. Try another title or leave the year blank.</small>
+                    )}
+                    {matches.map((match) => (
+                      <button
+                        key={match.id}
+                        disabled={saving || pending}
+                        type="button"
+                        onClick={() => identify(match)}
+                      >
+                        {match.poster ? <img src={match.poster} alt="" /> : <Clapperboard size={24} />}
+                        <span>
+                          {match.title}
+                          <small>
+                            {[match.year, match.runtime && match.runtime + ' min', 'TMDB ' + match.id]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                        </span>
+                        <ChevronRight size={17} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type={tmdb ? 'button' : 'submit'}
+                className={tmdb ? 'button glass' : 'button primary'}
+                disabled={saving || !title.trim()}
+                onClick={tmdb ? () => identify() : undefined}
+                aria-busy={saving}
+              >
+                <BusyIcon icon={Save} size={16} />
+                {tmdb ? 'Save without TMDB' : 'Save'}
+              </button>
+            </form>
+          )}
         </Dialog>
       )}
     </>
@@ -1467,14 +1526,16 @@ function LibraryJobs({
 }
 
 export default function Admin({
-  page,
+  view,
   user,
   serverVersion,
 }: {
-  page: string
+  view: LibraryEntry
   user: string
   serverVersion: string
 }) {
+  const [, section, playout] = view.route.split('/')
+  const page = section || 'activity'
   const showSkeletons = useLoadingDelay()
   const [data, set] = useState<Data>(),
     [history, append] = useState<History>({ samples: [] }),
@@ -1520,8 +1581,8 @@ export default function Admin({
   }, [])
   useEffect(() => {
     run('')
-    toggle(false)
   }, [page])
+  useEffect(() => toggle(false), [view])
   const live = history.live,
     job = live?.job
   const running = job?.running,
@@ -1531,7 +1592,8 @@ export default function Admin({
     if (running !== undefined) run('')
   }, [job?.id, running, connected])
   const heading = pages.find((p) => p[0] === page)?.[1] ?? ''
-  const table = page === 'workers' || (data && ['sources', 'jobs', 'review'].includes(page))
+  const table =
+    page === 'history' || page === 'workers' || (data && ['sources', 'jobs', 'review'].includes(page))
   return (
     <div className={'admin' + (drawer ? ' menu-open' : '')} data-skeletons={showSkeletons}>
       {drawer && (
@@ -1592,8 +1654,19 @@ export default function Admin({
             <Btn click={() => run('')}>
               <RefreshCw size={16} /> Try again
             </Btn>
+          ) : page === 'history' ? (
+            <PlaybackHistory
+              id={playout}
+              origin={view.playbackOrigin}
+              viewers={data?.users.map((u) => u[1]) ?? []}
+            />
           ) : page === 'activity' ? (
-            <ActivityView history={history} workers={data?.workers} disconnected={disconnected} />
+            <ActivityView
+              expandedSessions={view.expandedSessions}
+              history={history}
+              workers={data?.workers}
+              disconnected={disconnected}
+            />
           ) : page === 'compatibility' ? (
             <Compatibility data={data} live={live} run={run} disconnected={disconnected} />
           ) : page === 'workers' ? (
@@ -1637,6 +1710,7 @@ export default function Admin({
               {page === 'review' && (
                 <AdminTable
                   title={heading}
+                  actions={<NumberingRules rules={data.rules ?? []} run={run} />}
                   columns={['File', 'Issue', 'Actions']}
                   empty={!data.review.length ? 'No files need review' : undefined}
                 >

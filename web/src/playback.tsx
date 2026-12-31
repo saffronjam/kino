@@ -1,5 +1,5 @@
 import { ArtworkImage } from './artwork'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { type Stream } from './api'
 import { codecLabel, containerLabel, subtitleLabel } from './media-labels'
@@ -11,7 +11,7 @@ const mb = (n: number) => (n / 1e6).toFixed(1) + ' MB'
 const rate = (bytes: number, seconds: number) =>
   ((bytes * 8) / 1e6 / Math.max(1, seconds)).toFixed(1) + ' Mbps'
 export const average = (s: Stream, now: number) => rate(s.bytes, now - s.opened)
-export function Facts({ rows }: { rows: Record<string, string> }) {
+export function Facts({ rows }: { rows: Record<string, ReactNode> }) {
   return (
     <dl>
       {Object.entries(rows).map(
@@ -77,16 +77,33 @@ export function PlaybackFacts({
   )
 }
 
+export function PlaybackTitle({ title }: { title: string }) {
+  const episode = title.match(/^(.+) · (S\d+E\d+)(?: · (.+))?$/)
+  if (!episode) return title
+  return (
+    <>
+      {episode[1]} <span className="episode-code">{episode[2]}</span> {episode[3]}
+    </>
+  )
+}
+
 export function SessionRow({
+  expandedSessions,
   s,
   now,
   previous,
 }: {
   s: Stream
   now: number
+  expandedSessions: Set<string>
   previous?: { time: number; sessions: Stream[] }
 }) {
-  const [opened, expand] = useState(false)
+  const [opened, expand] = useState(() => expandedSessions.has(s.playout))
+  function toggle() {
+    if (opened) expandedSessions.delete(s.playout)
+    else expandedSessions.add(s.playout)
+    expand(!opened)
+  }
   const details = useId()
   const p = s.pipeline
   const sample = previous?.sessions.find((other) => other.id === s.id)
@@ -101,7 +118,7 @@ export function SessionRow({
     <div className="session-row">
       <button
         className="session-cols session-line"
-        onClick={() => expand(!opened)}
+        onClick={toggle}
         aria-expanded={opened}
         aria-controls={details}
         aria-label={'Inspect ' + s.title}
@@ -109,7 +126,9 @@ export function SessionRow({
         <span className="session-media">
           <ArtworkImage imageKey={s.cover} size={480} />
           <span>
-            <strong>{s.title}</strong>
+            <strong>
+              <PlaybackTitle title={s.title} />
+            </strong>
             <small>{s.name}</small>
           </span>
         </span>
@@ -125,7 +144,7 @@ export function SessionRow({
             {s.mode}
           </span>
           <small>
-            {p.output_height}p · {label}
+            {p.output_height}p {label}
           </small>
         </span>
         <span className="position">
@@ -148,6 +167,9 @@ export function SessionRow({
               <p>{p.decision}</p>
               {s.worker && <p>{s.reason}</p>}
               {s.error && <p role="alert">{s.error}</p>}
+              <a className="text-link" href={'#admin/history/' + s.playout}>
+                Playback history <ChevronRight size={15} />
+              </a>
               <a className="text-link" href={'#title/' + s.media}>
                 View title <ChevronRight size={15} />
               </a>

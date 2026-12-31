@@ -10,6 +10,44 @@ type Cover = {
 
 export class MissingArtwork extends Error {}
 
+// On Tizen, registering even a small IndexedDB blob can block the UI for
+// several frames. One worker registers them in order. The cache owns the
+// resulting URLs and revokes them as usual, including cancelled loads.
+function coverUrls() {
+  const direct = (blob: Blob) => Promise.resolve(URL.createObjectURL(blob))
+  if (typeof window === 'undefined' || !window.Worker) return direct
+  const script = URL.createObjectURL(
+    new Blob(['onmessage = e => postMessage(URL.createObjectURL(e.data))'], { type: 'text/javascript' }),
+  )
+  let worker: Worker
+  try {
+    // The local Chromium preview has an opaque file origin. It cannot
+    // display blob:null URLs minted in another context.
+    if (script.startsWith('blob:null/')) return direct
+    worker = new Worker(script)
+  } catch {
+    return direct
+  } finally {
+    URL.revokeObjectURL(script)
+  }
+  const pending: Array<(url: string) => void> = []
+  worker.onmessage = ({ data }) => pending.shift()?.(data)
+  worker.onerror = worker.onmessageerror = () => {
+    worker.terminate()
+    register = direct
+    for (const resolve of pending.splice(0)) resolve('')
+  }
+  return async (blob: Blob) => {
+    const url = await new Promise<string>((resolve) => {
+      worker.postMessage(blob)
+      pending.push(resolve)
+    })
+    return url || direct(blob)
+  }
+}
+
+let register: ReturnType<typeof coverUrls> | undefined
+
 // Visible rows outrank overscan. Hidden views retain their last good images,
 // but don't compete with the active surface for network or decode work.
 export class Artwork {
@@ -22,7 +60,9 @@ export class Artwork {
 
   constructor(
     private load: (path: string, signal: AbortSignal) => Promise<Blob>,
-    private limit = 64,
+    // Keep small episode covers across a long round trip. Full-size art
+    // hits the byte budget much sooner. Only mounted rows have image nodes.
+    private limit = 512,
     private budget = 24 * 1024 * 1024,
   ) {}
 
@@ -91,7 +131,7 @@ export class Artwork {
       let warm: (() => void) | undefined
       for (const [path, entry] of this.entries) {
         if (entry.url) {
-          if (this.fade) continue
+          if (this.fade || !entry.users.size) continue
           // A single download may feed Home, both Movies grids and Search.
           // Avoid decoding and repainting all four surfaces at once.
           const url = entry.url
@@ -177,7 +217,13 @@ export class Artwork {
     try {
       const blob = await this.load(path, controller.signal)
       if (controller.signal.aborted || this.entries.get(path) !== entry) return
-      entry.url = URL.createObjectURL(blob)
+      register ??= coverUrls()
+      const url = await register(blob)
+      if (controller.signal.aborted || this.entries.get(path) !== entry) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      entry.url = url
       entry.bytes = blob.size
       this.bytes += blob.size
       this.trim()

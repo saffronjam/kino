@@ -74,6 +74,7 @@ async function privateLinks() {
   const sessionGate = Promise.withResolvers<void>()
   const matchesGate = Promise.withResolvers<void>()
   let searches = 0
+  let numbering: unknown
   await page.route(origin + '/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
@@ -89,6 +90,23 @@ async function privateLinks() {
           ],
         })
       }
+      if (action === 'episode-options')
+        return route.fulfill({
+          json: {
+            series: 42,
+            count: 8,
+            choices: [
+              { mode: 'Season-relative', season: 2, number: 4, title: 'The road home' },
+              { mode: 'Absolute', season: 1, number: 4, title: 'Cold water' },
+            ],
+          },
+        })
+      if (action === 'numbering') {
+        numbering = req.postDataJSON().value
+        data.review = []
+        data.rules = [['rule', 'Island', 'Series', 'Absolute', true]]
+      }
+      if (action === 'reset-numbering') data.rules = []
       if (action === 'resolve') {
         selected = req.postDataJSON().tmdb
         data.review = []
@@ -198,6 +216,36 @@ async function privateLinks() {
   await modal.getByRole('button', { name: /110 min/ }).click()
   await expect(page.getByText('No files need review')).toBeVisible()
   assert.equal(selected, 22)
+  data.review = [
+    [
+      'series',
+      'Series/Season 2/Island - 004.mkv',
+      JSON.stringify({
+        title: 'Island',
+        source_kind: 'series',
+        tmdb: 42,
+        season: 2,
+        episode: 4,
+        duration: 1800,
+        issue: 'Check episode numbering',
+      }),
+      true,
+    ],
+  ]
+  await page.reload()
+  await btn('Identify').click()
+  await expect(modal).toHaveAccessibleName('Episode numbering')
+  await expect(btn('Apply to this file')).toBeDisabled()
+  await modal.getByRole('button', { name: /Cold water/ }).click()
+  await expect(btn('Apply to this file')).toBeEnabled()
+  await modal.getByRole('switch', { name: 'Entire series' }).click()
+  await btn('Apply to series').click()
+  await expect(page.getByText('No files need review')).toBeVisible()
+  assert.deepEqual(numbering, { series: 42, count: 8, mode: 'Absolute', all: true })
+  await btn('Numbering rules').click()
+  await btn('Reset to automatic').click()
+  await expect(modal.getByText('All files use automatic numbering')).toBeVisible()
+  await page.keyboard.press('Escape')
   await page.goto(url)
   await page.unroute(origin + '/**')
   console.log('HTTPS invite and token copy, missing clipboard and denied writes passed')
@@ -677,6 +725,7 @@ try {
   const viewerPost = (path: string, data = {}) =>
     viewer.request.post(url + '/api/' + path, { headers: { Origin: url }, data })
   assert.equal((await viewerPost('admin')).status(), 403)
+  assert.equal((await viewerPost('admin/history')).status(), 403)
   for (const action of ['folders', 'sources', 'source-health', 'add-source', 'scan-source'])
     assert.equal((await viewerPost('admin', { action })).status(), 403)
   assert.equal((await viewer.request.get(url + direct.url)).status(), 403)
@@ -756,6 +805,7 @@ try {
   assert.equal((await watched()).watched, true)
   assert.equal((await watched()).position, 0)
   await request('heartbeat', { id: completed.stream.id, position: 0, stop: true })
+  await request('heartbeat', { id: completed.stream.id, position: 1 }, 400)
   assert.equal((await watched()).watched, true)
   await request('heartbeat', { id: direct.stream.id, position: 3, stop: true })
   console.log('Passkey sign-in, scan, subtitles, opt-in and direct Range passed')
@@ -1012,6 +1062,21 @@ try {
   await expect(page.locator('.session-expanded').getByText('Sent to viewer').locator('..')).not.toContainText(
     '0.0 MB',
   )
+  await page.locator('.session-expanded').getByRole('link', { name: 'Playback history' }).click()
+  await expect(page).toHaveURL(url + '/#admin/history/' + active.stream.playout)
+  await expect(page.locator('.view-device')).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: 'Session details' })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to Activity' }).click()
+  await expect(inspect).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('link', { name: 'View title' }).click()
+  await expect(btn('Profile')).toBeVisible()
+  await page.goBack()
+  await expect(inspect).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('link', { name: 'View title' }).click()
+  await btn('Profile').click()
+  await page.getByRole('link', { name: 'Administration' }).click()
+  await expect(inspect).toHaveAttribute('aria-expanded', 'false')
+  await inspect.click()
   if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-activity.jpg' })
   await page.setViewportSize({ width: 390, height: 844 })
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
@@ -1086,6 +1151,209 @@ try {
   await request('heartbeat', { id: pending.stream.id, position: 5, stop: true })
   console.log('Priority and same-quality failover passed')
   assert.equal((await admin()).workers.length, 1)
+  // Resume moves a paused viewing across players. A separate concurrent start must branch.
+  const history = async (id: string) => request('admin/history', { id })
+  const openPlayer = async (position: number, resume: boolean) =>
+    request('play', {
+      ...play,
+      direct: true,
+      position,
+      resume,
+      player: crypto.randomUUID().replaceAll('-', ''),
+    })
+  const firstView = await openPlayer(0, false)
+  const timings = []
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now()
+    await request('heartbeat', { id: firstView.stream.id, position: 0 })
+    timings.push(performance.now() - start)
+  }
+  timings.sort((a, b) => a - b)
+  console.log(
+    '20 local playback heartbeats, median',
+    timings[9].toFixed(1),
+    'ms, p95',
+    timings[18].toFixed(1),
+    'ms',
+  )
+  const audioEvent = {
+    at: Date.now() - 1300,
+    kind: 'av_audio_error',
+    seq: 1,
+    position: 3,
+    code: 'PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC',
+    fatal: false,
+    message: 'https://private',
+    value: 1,
+  }
+  await request('heartbeat', {
+    id: firstView.stream.id,
+    position: 4,
+    paused: true,
+    events: [
+      audioEvent,
+      audioEvent,
+      { kind: 'progressing', at: audioEvent.at + 1000, seq: 2, position: 4 },
+      { kind: 'pause', at: Date.now(), seq: 3, position: 4 },
+    ],
+  })
+  const secondView = await openPlayer(4, true)
+  assert.equal(firstView.stream.playout, secondView.stream.playout)
+  await request('heartbeat', { id: secondView.stream.id, position: 7 })
+  await request('heartbeat', { id: firstView.stream.id, position: 4, stop: true })
+  assert.equal((await library()).items.find((m) => m.id === movie.id)?.position, 7)
+  const concurrent = await openPlayer(7, true)
+  assert.notEqual(concurrent.stream.playout, secondView.stream.playout)
+  await request('heartbeat', { id: concurrent.stream.id, position: 8, stop: true })
+  await request('heartbeat', { id: secondView.stream.id, position: 9, stop: true })
+  await until(
+    async () => (await history(firstView.stream.playout)).sessions.length === 2,
+    'History did not group the two players',
+  )
+  const viewing = await history(firstView.stream.playout)
+  assert.equal(viewing.item.problems, 1)
+  const recorded = await request('admin/history', { session: viewing.sessions[1].id })
+  assert.equal(recorded.filter((e: { kind: string }) => e.kind === 'av_audio_error').length, 1)
+  const restarted = await openPlayer(0, false)
+  assert.notEqual(restarted.stream.playout, firstView.stream.playout)
+  await request('heartbeat', {
+    id: restarted.stream.id,
+    position: 25,
+    stop: true,
+    events: [{ kind: 'ended', at: Date.now(), seq: 1, position: 25 }],
+  })
+  await until(
+    async () => (await history(restarted.stream.playout)).item?.status === 'Completed',
+    'Missing completion',
+  )
+  const historyStart = performance.now()
+  await page.goto(url + '/#admin/history')
+  await expect(page.locator('.view-title').first()).toBeVisible()
+  console.log('History first row visible in', Math.round(performance.now() - historyStart), 'ms')
+  const panel = page.locator('.history-table')
+  const columns = () =>
+    panel.locator('th').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x))
+  const before = await columns()
+  const heldFilter = Promise.withResolvers<void>()
+  await page.route('**/api/admin/history', async (route) => {
+    if (route.request().postDataJSON().issues) await heldFilter.promise
+    await route.continue()
+  })
+  await page.getByLabel('Search playback history').fill('Summer')
+  await btn('Problems only').click()
+  await expect(panel).toHaveAttribute('aria-busy', 'true')
+  await expect(page.locator('.view-row').first()).toBeVisible()
+  heldFilter.resolve()
+  await expect(panel).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.view-row').first()).toContainText('Summer')
+  assert.deepEqual(await columns(), before)
+  await expect(page.locator('.view-row time').first()).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  if (process.env.KINO_SCREENSHOT) await page.screenshot({ path: work + '/../kino-history.png' })
+  const row = page.locator('.view-title').first()
+  await row.click()
+  await expect(page).toHaveURL(/#admin\/history\/[^/]+$/)
+  const playbackPage = page.locator('.playback-details')
+  await expect(modal).toHaveCount(0)
+  await expect(playbackPage.getByRole('heading', { level: 1 })).toContainText('Summer')
+  const tabs = playbackPage.getByRole('tab')
+  const sessionPanel = playbackPage.getByRole('tabpanel')
+  await expect(tabs).toHaveCount(2)
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(sessionPanel).toHaveCount(1)
+  await expect(sessionPanel).toHaveAttribute('id', 'session-' + viewing.sessions[0].id)
+  const event = sessionPanel.locator('.view-event').first()
+  await event.locator('button').click()
+  await expect(event.locator('dl')).toBeVisible()
+  await expect(event.getByText('Video codec').locator('+ dd')).toHaveText('H.264')
+  await expect(event.getByText('Job', { exact: true }).locator('+ dd code')).toHaveCSS('font-family', /mono/)
+  await expect(sessionPanel.locator('.view-details code')).toHaveText(viewing.sessions[0].id)
+  await expect(event.locator('.disclosure')).toHaveCSS('opacity', '1')
+  await event.locator('button').click()
+  await expect(event.locator('.disclosure')).toHaveCSS('transition-property', /grid-template-rows/)
+  await expect(event.locator('dl')).toBeHidden()
+  await expect(event.locator('dl')).toHaveCount(1)
+  await event.locator('button').click()
+  await tabs.first().press('ArrowDown')
+  await expect(tabs.last()).toBeFocused()
+  await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+  await sessionPanel.getByText('AVPlay audio error').click()
+  const issue = sessionPanel.locator('.view-event[data-problem=true] dl')
+  await expect(issue).toContainText('Unsupported audio codec')
+  await expect(issue).toContainText('PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC')
+  await expect(issue).toContainText('Position advanced after 1 s')
+  await expect(issue).not.toContainText('Value')
+  assert(!JSON.stringify(recorded).includes('private'))
+  await tabs.last().click()
+  await expect(sessionPanel).toHaveAttribute('id', 'session-' + viewing.sessions[1].id)
+  await tabs.first().click()
+  await expect(sessionPanel.getByText('AVPlay audio error')).toHaveCount(0)
+  await expect(event.locator('dl')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(playbackPage).toBeVisible()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  if (process.env.KINO_SCREENSHOT) {
+    await page.screenshot({ path: work + '/../kino-history-mobile.png', animations: 'disabled' })
+  }
+  await page.getByRole('link', { name: 'Back to playback history' }).click()
+  await expect(row).toBeFocused()
+  await expect(page.getByLabel('Search playback history')).toHaveValue('Summer')
+  await expect(btn('Problems only')).toHaveAttribute('aria-pressed', 'true')
+  await page.goForward()
+  await expect(event).toBeVisible()
+  await page.reload()
+  await expect(event).toBeVisible()
+  await page.getByRole('link', { name: 'Back to playback history' }).click()
+  await expect(panel).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 940 })
+  console.log(
+    'Playback history, handoff, stale progress, concurrent starts, deduplication and restart passed',
+  )
+  // A direct-play error travels with a replacement request, but belongs to the old job.
+  const source = await openPlayer(0, false)
+  const replacementPlan = await request('play', {
+    ...play,
+    direct: true,
+    previous: source.stream.id,
+    events: [
+      { kind: 'player_error', code: 'MEDIA_ERR_DECODE', fatal: true, at: Date.now(), seq: 1, position: 2 },
+      { kind: 'fallback', at: Date.now(), seq: 2, position: 2 },
+    ],
+  })
+  await request('heartbeat', {
+    id: replacementPlan.stream.id,
+    position: 3,
+    stop: true,
+    events: [
+      {
+        kind: 'hls_error',
+        code: 'fragLoadError',
+        http_status: 503,
+        fatal: false,
+        at: Date.now(),
+        seq: 3,
+        position: 2,
+      },
+      { kind: 'playing', at: Date.now(), seq: 4, position: 3 },
+    ],
+  })
+  await until(
+    async () => (await history(source.stream.playout)).item?.problems === 2,
+    'Missing playback error history',
+  )
+  const device = (await history(source.stream.playout)).sessions[0]
+  const logged = await request('admin/history', { session: device.id })
+  assert(
+    logged.some(
+      (e: { job: string; data: { code: string } }) =>
+        e.job === source.stream.job && e.data.code === 'MEDIA_ERR_DECODE',
+    ),
+  )
+  assert(
+    logged.some(
+      (e: { job: string; data: { code: string; http_status: number } }) =>
+        e.job === replacementPlan.stream.job && e.data.code === 'fragLoadError' && e.data.http_status === 503,
+    ),
+  )
   await checkSources(page, url, work)
   const recovery = Bun.spawnSync(['target/debug/kino-server', 'recover', 'emil']).stdout.toString().trim()
   const replacement = await browser.newPage()

@@ -432,7 +432,7 @@
       }
       const buttons = new Map([...document.querySelectorAll('[data-key]')].map((b) => [b.dataset.key, b]))
       const lights = new Map()
-      function press(key) {
+      function press(key, path = '/key') {
         const button = buttons.get(key)
         if (!connected || !button) return
         clearTimeout(lights.get(key))
@@ -441,9 +441,39 @@
           key,
           setTimeout(() => button.removeAttribute('data-lit'), 185),
         )
-        input('/key', key)
+        input(path, key)
       }
       for (const [key, button] of buttons) button.onclick = () => press(key)
+      // Preserve a horizontal hold across repeats so the TV can accelerate
+      // seeks and commit only when the viewer releases the direction.
+      let direction, repeat
+      function endDirection() {
+        clearTimeout(repeat)
+        if (direction) input('/key?up', direction)
+        direction = undefined
+      }
+      function startDirection(key) {
+        if (direction === key) return
+        endDirection()
+        direction = key
+        press(key, '/key?down')
+        repeat = setTimeout(function step() {
+          press(key, '/key?down')
+          repeat = setTimeout(step, 210)
+        }, 450)
+      }
+      for (const key of ['ArrowLeft', 'ArrowRight']) {
+        const button = buttons.get(key)
+        button.onpointerdown = (e) => {
+          if (e.button !== 0) return
+          button.setPointerCapture(e.pointerId)
+          startDirection(key)
+        }
+        button.onpointerup = button.onpointercancel = endDirection
+        button.onclick = (e) => {
+          if (!e.detail) press(key)
+        }
+      }
       const enter = buttons.get('Enter')
       let holding
       function cancelHold() {
@@ -475,8 +505,12 @@
       enter.onclick = (e) => {
         if (!e.detail) press('Enter')
       }
-      window.onblur = cancelHold
+      window.onblur = () => {
+        cancelHold()
+        endDirection()
+      }
       window.onkeyup = (e) => {
+        if (e.key === direction) endDirection()
         if (e.key === 'Enter' && (holding !== undefined || enter.hasAttribute('data-lit'))) release()
       }
       window.onkeydown = (e) => {
@@ -490,7 +524,8 @@
         const key = e.key === ' ' ? 'MediaPlayPause' : e.key
         if (!buttons.has(key)) return
         e.preventDefault()
-        if (key === 'Enter' && !e.repeat) hold()
+        if (key === 'ArrowLeft' || key === 'ArrowRight') startDirection(key)
+        else if (key === 'Enter' && !e.repeat) hold()
         else if (!e.repeat || key.startsWith('Arrow')) press(key)
       }
     </script>

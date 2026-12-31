@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use tokio::{sync::mpsc, time};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
+mod diagnostics;
 mod rpc;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ pub struct Pool {
     pub workers: BTreeMap<String, Worker>,
     pub sessions: BTreeMap<String, Session>,
     turn: usize,
+    closed: std::collections::VecDeque<diagnostics::Closed>,
 }
 #[derive(Clone, Serialize, Default)]
 pub struct Pipeline {
@@ -106,6 +108,17 @@ impl Pipeline {
 }
 #[derive(Clone, Serialize, Default)]
 pub struct Session {
+    pub playout: String,
+    #[serde(skip)]
+    player: String,
+    #[serde(skip)]
+    generation: i64,
+    #[serde(skip)]
+    history: history::Recorder,
+    #[serde(skip)]
+    paused: bool,
+    #[serde(skip)]
+    handed_off: bool,
     pub id: String,
     pub job: String,
     pub worker: String,
@@ -165,7 +178,11 @@ impl Pool {
         let active: Vec<_> = self
             .sessions
             .values()
-            .filter(|x| x.working() && x.id != s.id)
+            .filter(|x| {
+                x.working()
+                    && x.id != s.id
+                    && !(x.paused && x.playout == s.playout && x.player != s.player)
+            })
             .collect();
         if active.len() >= cfg.streams as usize {
             return None;
@@ -248,6 +265,7 @@ impl Pool {
         s.buffer = 0.;
         s.speed = 0.;
         s.error.clear();
+        s.log("assign", json!({"worker":s.worker,"worker_name":s.pipeline.worker_name,"mode":s.mode,"quality":s.quality,"codec":s.pipeline.audio,"channels":s.pipeline.channels,"output_height":s.pipeline.output_height,"encoder":s.pipeline.encoder,"offset":s.cmd.offset,"shared":s.pipeline.shared,"video":s.pipeline.video,"container":s.pipeline.container,"height":s.pipeline.height,"copy_audio":s.pipeline.copy_audio,"copy_video":s.pipeline.copy_video,"filters":s.pipeline.filters,"kbps":s.pipeline.video_kbps}));
         self.workers[&s.worker]
             .send
             .try_send(Ok(s.cmd.clone()))
@@ -257,6 +275,7 @@ impl Pool {
         if let Some(w) = self.workers.get(&s.worker) {
             let _ = w.send.try_send(Ok(Command {
                 job: s.job.clone(),
+                playout: s.cmd.playout.clone(),
                 action: Action::Cancel.into(),
                 ..Default::default()
             }));
@@ -270,6 +289,7 @@ impl Pool {
             .filter(|s| s.worker == id && s.working())
         {
             s.state = "failed".into();
+            s.log("worker_disconnected", json!({}));
             s.error = "Worker disconnected".into();
         }
     }
@@ -277,6 +297,7 @@ impl Pool {
 pub async fn play(
     State(a): State<App>,
     Extension(viewer): Extension<auth::Viewer>,
+    headers: HeaderMap,
     Json(v): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = viewer.user;
@@ -300,7 +321,21 @@ pub async fn play(
         .as_f64()
         .unwrap_or_default()
         .clamp(0., (m.duration - 0.1).max(0.));
+    let player = diagnostics::player(&user.session, media, &v);
+    let known: Option<(String, i64)> =
+        sqlx::query_as("SELECT playout,started FROM player_sessions WHERE id=?")
+            .bind(&player)
+            .fetch_optional(&a.db)
+            .await?;
+    let saved: Option<String> = if position > 0. && v["resume"] == true {
+        sqlx::query_scalar("SELECT playout FROM progress WHERE user=? AND media=? AND position>0 AND abs(position-?)<1 AND playout IS NOT NULL")
+        .bind(&user.id).bind(media).bind(position).fetch_optional(&a.db).await?
+    } else {
+        None
+    };
+    let playout = id();
     let make = |height: u32, kbps: u32, copy_video: bool, copy_audio: bool| Command {
+        playout: playout.clone(),
         source: path.clone(),
         size: size as u64,
         height: height.max(2) & !1,
@@ -314,6 +349,12 @@ pub async fn play(
         ..Default::default()
     };
     let mut s = Session {
+        player,
+        generation: history::millis(),
+        history: a.history.clone(),
+        paused: false,
+        handed_off: false,
+        playout: playout.clone(),
         id: id(),
         job: id(),
         worker: String::new(),
@@ -354,7 +395,45 @@ pub async fn play(
         .is_some_and(|x| x.login == s.login)
     {
         s.id = previous.to_owned();
+        if let Some(prior) = pool
+            .sessions
+            .get(previous)
+            .filter(|x| x.media == s.media && !x.handed_off)
+        {
+            s.player.clone_from(&prior.player);
+        }
     }
+    // A suspended client may wake after another player has taken over.
+    // Avoid reattaching it to a concurrently active viewing.
+    let ongoing = pool
+        .sessions
+        .values()
+        .find(|x| x.player == s.player && !x.handed_off)
+        .map(|x| (x.playout.clone(), x.generation))
+        .or_else(|| pool.recent_player(&s.player))
+        .or(known);
+    if let Some((pid, generation)) = ongoing {
+        if pool
+            .sessions
+            .values()
+            .any(|x| x.playout == pid && x.player != s.player && !x.paused && !x.handed_off)
+        {
+            // Derive a distinct player key for this branch. Its following
+            // heartbeats refer to the new stream handle.
+            s.player = id();
+        } else {
+            s.playout = pid;
+            s.generation = generation;
+        }
+    } else if let Some(pid) = saved
+        && !pool
+            .sessions
+            .values()
+            .any(|x| x.playout == pid && !x.paused && !x.handed_off)
+    {
+        s.playout = pid;
+    }
+    s.cmd.playout.clone_from(&s.playout);
     let mut options = vec![];
     let mut plans = Vec::new();
     if v["direct"] == true && s.cmd.audio_index == m.audio.first().map_or(u32::MAX, |t| t.index) {
@@ -412,23 +491,90 @@ pub async fn play(
     if v["inspect"] == true {
         return Ok(Json(json!({"options":options})));
     }
-    let (name, mode, cmd) = chosen.ok_or(Error::Bad(
+    // A replacement request flushes the previous player's pending events.
+    // Attribute direct-play failures to the original job, before assigning a fallback.
+    let reported = if let Some(prior) = pool.sessions.get(previous).filter(|prior| {
+        prior.login == s.login && prior.player == s.player && prior.playout == s.playout
+    }) {
+        prior.client_events(&v);
+        true
+    } else {
+        false
+    };
+    let mut label = m.title.clone();
+    if let (Some(season), Some(ep)) = (m.season, m.episode) {
+        label.push_str(&format!(" · S{season:02}E{ep:02}"));
+    }
+    if !m.episode_title.is_empty() {
+        label.push_str(&format!(" · {}", m.episode_title))
+    }
+    s.history.record(&s.playout,&s.player,&s.job,s.position,"open",json!({"user":s.user,"media":media,"title":label,"device":diagnostics::device(viewer.tv,&headers),"duration":m.duration}));
+    if chosen.is_none() {
+        if !reported {
+            s.client_events(&v);
+        }
+        s.log(
+            "no_compatible_stream",
+            json!({"media":media,"position":position,"tv":viewer.tv}),
+        );
+    }
+    let (name, mode, mut cmd) = chosen.ok_or(Error::Bad(
         "No compatible stream. Check the browser, worker capacity and enabled encoders.",
     ))?;
     if let Some(old) = pool.sessions.remove(&s.id) {
+        old.log("replaced", json!({"position":old.position}));
+        pool.remember(&old);
         pool.stop(&old);
         cleanup(&a, &old.job);
         // A distinct session ID prevents late heartbeats from stopping a replacement.
         s.id = id();
     }
+    // A handoff can use the paused decoder's slot even at capacity.
+    let paused: Vec<_> = pool
+        .sessions
+        .values()
+        .filter(|x| x.playout == s.playout && x.player != s.player && x.paused && !x.handed_off)
+        .cloned()
+        .collect();
+    for other in paused {
+        pool.stop(&other);
+        other.log("handoff", json!({}));
+        let old = pool.sessions.get_mut(&other.id).unwrap();
+        old.handed_off = true;
+        old.state = "stopped".into();
+    }
     s.mode = mode.into();
     s.quality = name.into();
     s.pipeline = Pipeline::plan(&m, audio, &cmd, mode, &v);
+    cmd.playout.clone_from(&s.playout);
     s.cmd = cmd;
     if mode != "Direct play" {
-        require(pool.assign(&mut s, &cfg), "Worker unavailable")?;
+        if !pool.assign(&mut s, &cfg) {
+            if !reported {
+                s.client_events(&v);
+            }
+            s.log(
+                "worker_unavailable",
+                json!({"media":media,"position":position}),
+            );
+            return Err(Error::Bad("Worker unavailable"));
+        }
     } else {
         s.reason = "The browser supports the original file".into();
+    }
+    let language = audio.map(|t| t.language.as_str()).filter(|lang| {
+        matches!(lang.len(), 2 | 3) && lang.bytes().all(|c| c.is_ascii_alphabetic())
+    });
+    s.log(
+        "play",
+        json!({"media":media, "season":m.season, "episode":m.episode, "tmdb":m.tmdb,
+        "tv":viewer.tv,"mode":mode,"quality":name,"auto":requested=="Auto","position":position,
+        "video":m.video,"height":m.height,"audio":audio.map(|t|t.index),"codec":s.pipeline.audio,
+        "language":language,"channels":s.pipeline.channels,"copy_audio":s.cmd.copy_audio,"output_height":s.cmd.height,
+        "container":m.container,"worker_name":s.pipeline.worker_name,"kbps":s.cmd.kbps,"worker":s.worker,"encoder":s.pipeline.encoder}),
+    );
+    if !reported {
+        s.client_events(&v);
     }
     let mut view = s.view();
     view["options"] = json!(options);
@@ -451,6 +597,7 @@ pub async fn end_access(a: &App, user: &str, login: Option<&str>) {
         .map(|(_, s)| s)
         .collect();
     for session in ended {
+        session.log("access_ended", json!({}));
         pool.stop(&session);
         cleanup(a, &session.job);
     }
@@ -463,44 +610,72 @@ pub async fn heartbeat(
     let u = viewer.user;
     let sid = field(&v, "id");
     let mut pool = a.pool.lock().await;
-    let s = pool
-        .sessions
-        .get_mut(sid)
-        .filter(|s| s.login == u.session)
-        .ok_or(Error::Bad("Playback session expired"))?;
+    let Some(s) = pool.sessions.get_mut(sid).filter(|s| s.login == u.session) else {
+        pool.late_heartbeat(&u.session, &v);
+        return Err(Error::Bad("Playback session expired"));
+    };
+    if s.handed_off {
+        if v["stop"] == true {
+            let old = pool.sessions.remove(sid).unwrap();
+            pool.stop(&old);
+            cleanup(&a, &old.job);
+            return Ok(Json(json!({})));
+        }
+        let mut view = s.view();
+        view["handedOff"] = json!(true);
+        return Ok(Json(view));
+    }
     s.last = now();
+    if let Some(paused) = v["paused"].as_bool() {
+        s.paused = paused;
+    }
     s.position = v["position"]
         .as_f64()
         .unwrap_or(s.position)
         .clamp(0., s.duration);
     s.buffer = (s.seconds + s.cmd.offset - s.position).max(0.);
+    s.client_events(&v);
+    let finished = s.position > 0. && s.duration - s.position <= 1.0;
+    s.log(
+        if v["stop"] == true {
+            "stop"
+        } else {
+            "heartbeat"
+        },
+        json!({
+        "finished":finished,"position":s.position,"client_buffer":v["buffer"].as_f64(),"server_buffer":s.buffer,
+        "speed":s.speed,"state":s.state,"bytes":s.bytes}),
+    );
     let s = s.clone();
     if v["stop"] == true {
         pool.sessions.remove(sid);
+        pool.remember(&s);
         pool.stop(&s);
         cleanup(&a, &s.job);
     } else if let Some(w) = pool.workers.get(&s.worker) {
         let _ = w.send.try_send(Ok(Command {
             job: s.job.clone(),
+            playout: s.cmd.playout.clone(),
             action: Action::Window.into(),
             until: s.position - s.cmd.offset + a.settings.read().await.ahead as f64,
             ..Default::default()
         }));
     }
     drop(pool);
-    let finished = s.position > 0. && s.duration - s.position <= 1.0;
     let pos = if finished { 0. } else { s.position };
     // A paused player on another device can keep sending the same position.
     sqlx::query(
-        "INSERT INTO progress(user,media,position,updated,watched) VALUES(?,?,?,unixepoch(),?)
+        "INSERT INTO progress(user,media,position,updated,watched,playout,generation) VALUES(?,?,?,unixepoch(),?,?,?)
          ON CONFLICT(user,media) DO UPDATE SET position=excluded.position, updated=excluded.updated,
-         watched=progress.watched OR excluded.watched,
-         dismissed=CASE WHEN progress.position=excluded.position THEN progress.dismissed ELSE 0 END",
+         watched=progress.watched OR excluded.watched,playout=excluded.playout,generation=excluded.generation,
+         dismissed=CASE WHEN progress.position=excluded.position THEN progress.dismissed ELSE 0 END WHERE excluded.generation>=progress.generation",
     )
     .bind(&s.user)
     .bind(&s.media)
     .bind(pos)
     .bind(finished)
+    .bind((!finished).then_some(&s.playout))
+    .bind(s.generation)
     .execute(&a.db)
     .await?;
     Ok(Json(s.view()))
@@ -561,7 +736,9 @@ async fn send_media(a: App, s: Session, file: String, req: Request) -> Result<Re
     let job = s.job.clone();
     let path = if s.worker.is_empty() {
         require(file == "original", "Invalid stream")?;
-        source(&a, &s.cmd.source).await?
+        source(&a, &s.cmd.source)
+            .await
+            .inspect_err(|_| s.log("source_error", json!({})))?
     } else {
         require(output(&file), "Unknown segment")?;
         let path = a.dir.join("streams").join(&job).join(&file);
@@ -586,17 +763,25 @@ async fn send_media(a: App, s: Session, file: String, req: Request) -> Result<Re
         res.headers_mut()
             .insert("content-type", mime.parse().unwrap());
     }
+    let expected = res
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok()?.parse().ok());
+    let delivery = diagnostics::Delivery::new(&s, file, res.status().as_u16(), expected);
     let (parts, body) = res.into_parts();
     let mut stream = Body::new(body).into_data_stream();
     let bytes = async_stream::stream! {
+        let mut delivery = delivery;
         while let Some(value) = stream.try_next().await.transpose() {
             if let Ok(b) = &value {
                 let mut p = a.pool.lock().await;
                 let Some(s) = p.sessions.get_mut(&sid).filter(|s| s.job == job) else { break; };
                 s.bytes += b.len() as u64;
-            }
+                delivery.bytes += b.len() as u64;
+            } else { delivery.failed=true; }
             yield value;
         }
+        delivery.complete=true;
     };
     Ok(Response::from_parts(parts, Body::from_stream(bytes)))
 }
@@ -620,6 +805,10 @@ pub async fn maintenance(a: App) {
         for key in ids {
             let mut s = pool.sessions.remove(&key).unwrap();
             if now() - s.last > 35 {
+                pool.remember(&s);
+                if !s.handed_off {
+                    s.log("expired", json!({"position":s.position}));
+                }
                 pool.stop(&s);
                 cleanup(&a, &s.job);
                 continue;
@@ -629,6 +818,7 @@ pub async fn maintenance(a: App) {
                 && s.seconds < s.position - s.cmd.offset + cfg.ahead as f64 - 4.
             {
                 s.state = "failed".into();
+                s.log("worker_timeout", json!({}));
                 s.error = "Worker timed out".into();
             }
             if s.state == "failed" {
@@ -636,6 +826,7 @@ pub async fn maintenance(a: App) {
                 cleanup(&a, &s.job);
                 s.attempts.push((s.worker.clone(), s.device.clone()));
                 if !pool.assign(&mut s, &cfg) {
+                    s.log("worker_unavailable", json!({}));
                     s.state = "error".into();
                 }
             }

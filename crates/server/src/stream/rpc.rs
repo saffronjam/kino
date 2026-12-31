@@ -127,20 +127,38 @@ impl Scheduler for Rpc {
                     w.probing = false;
                 }
                 if let Ok(s) = assigned(&mut pool, &wid, &msg.job) {
+                    if matches!(
+                        msg.diagnostic.as_str(),
+                        "audio" | "video" | "timestamp" | "io" | "other" | "cuda_memory"
+                    ) {
+                        let mut details = json!({"class":msg.diagnostic});
+                        if msg.diagnostic == "cuda_memory" {
+                            details["code"] = json!("CUDA_ERROR_OUT_OF_MEMORY");
+                        }
+                        s.log("ffmpeg_error", details);
+                    }
                     if let Some(start) = msg.keyframe
                         && s.cmd.copy_video
                         && s.state == "starting"
                         && (0.0..=s.cmd.offset).contains(&start)
                     {
                         s.cmd.offset = start;
+                        s.log("keyframe", json!({"offset":start}));
                     }
                     match msg.state.as_str() {
                         "failed" => {
+                            s.log("worker_failed", json!({}));
                             s.error = msg.detail.chars().take(200).collect();
                             s.state = "failed".into();
                         }
-                        "done" => s.state = "done".into(),
+                        "done" => {
+                            s.log("worker_done", json!({}));
+                            s.state = "done".into();
+                        }
                         "running" => {
+                            if s.state == "starting" {
+                                s.log("stream_ready", json!({"seconds":msg.seconds}));
+                            }
                             s.state = msg.state;
                             s.seconds = msg.seconds;
                             s.buffer = (s.seconds + s.cmd.offset - s.position).max(0.);
@@ -172,18 +190,33 @@ impl Scheduler for Rpc {
         if src.start > src.end || src.end >= cmd.size {
             return Err(denied());
         }
-        let mut file = fs::File::open(source(&a, &cmd.source).await.map_err(fault)?)
-            .await
-            .map_err(fault)?;
-        file.seek(std::io::SeekFrom::Start(src.start))
-            .await
-            .map_err(fault)?;
+        let open = async {
+            let mut file = fs::File::open(source(&a, &cmd.source).await?).await?;
+            file.seek(std::io::SeekFrom::Start(src.start)).await?;
+            Ok::<_, anyhow::Error>(file)
+        };
+        let mut file = open.await.map_err(|e| {
+            playback::record(
+                &cmd.playout,
+                &src.job,
+                "source_error",
+                json!({"start":src.start}),
+            );
+            fault(e)
+        })?;
         let (tx, rx) = mpsc::channel(4);
         tokio::spawn(async move {
             let mut left = src.end - src.start + 1;
+            let start = std::time::Instant::now();
             while left > 0 {
                 let mut buf = vec![0; left.min(128 * 1024) as usize];
                 if let Err(e) = file.read_exact(&mut buf).await {
+                    playback::record(
+                        &cmd.playout,
+                        &src.job,
+                        "source_error",
+                        json!({"offset":src.end+1-left}),
+                    );
                     let _ = tx.send(Err(fault(e))).await;
                     break;
                 }
@@ -207,6 +240,12 @@ impl Scheduler for Rpc {
                     break;
                 }
             }
+            playback::record(
+                &cmd.playout,
+                &src.job,
+                "source_read",
+                json!({"start":src.start,"bytes":src.end-src.start+1-left,"elapsed_ms":start.elapsed().as_millis(),"complete":left==0}),
+            );
         });
         Ok(Reply::new(ReceiverStream::new(rx)))
     }
@@ -214,7 +253,11 @@ impl Scheduler for Rpc {
         let (wid, _) = self.peer(&r).await?;
         let mut body = r.into_inner();
         let first = body.message().await?.ok_or_else(denied)?;
-        assigned(&mut *self.0.pool.lock().await, &wid, &first.job)?;
+        let playout = assigned(&mut *self.0.pool.lock().await, &wid, &first.job)?
+            .cmd
+            .playout
+            .clone();
+        let start = std::time::Instant::now();
         let name = if first.name == "published.m3u8" {
             "index.m3u8"
         } else {
@@ -251,6 +294,12 @@ impl Scheduler for Rpc {
         }
         assigned(&mut *self.0.pool.lock().await, &wid, &first.job)?.upload_bytes += bytes as u64;
         fs::rename(tmp, dir.join(name)).await.map_err(fault)?;
+        playback::record(
+            &playout,
+            &first.job,
+            "upload",
+            json!({"file":name,"bytes":bytes,"elapsed_ms":start.elapsed().as_millis()}),
+        );
         Ok(Reply::new(Ack {}))
     }
     async fn renew(&self, r: Call<Csr>) -> RpcResult<Reply<Renewal>> {

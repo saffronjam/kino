@@ -58,7 +58,9 @@ Movies/Summer (2026)/Summer (2026).sv.srt
 Series/Island (2024)/Season 01/Island (2024) S01E03 - Cold Water.mkv
 ```
 
-In a **Series** source, Kino also understands names like `Island - 003 - Cold Water.mkv`. A season folder supplies the season number. Otherwise Kino counts through regular TMDB seasons in order, skipping specials. Use explicit season and episode numbers when your files follow a different order.
+In a **Series** source, Kino also understands names like `Island - 003 - Cold Water.mkv`. An explicit S02E03 takes priority. For a bare number, Kino checks the nearest season folder and also counts through TMDB’s regular seasons, skipping specials. Missing local files never shift that count. Without TMDB, Kino keeps the numbering from the filename and folder.
+
+Kino uses the episode title to distinguish competing matches. Viewers see the confirmed TMDB season and episode. The original path stays in Administration and Kino leaves the files in place. If the evidence conflicts, open **Review queue → Identify**. Choose the numbering for this file, or enable **Entire series** to apply it to the same TMDB series in this source. File choices take priority over a series choice. Use **Numbering rules** to remove a choice. Kino rechecks the affected source and reuses existing previews.
 
 Under **Administration**, check **Library jobs** for scan progress and **Review queue** for issues with available files. After a scan, missing paths disappear from the queue and its count. **Users → Create invite** gives a new viewer a private signup link. Each viewer can adjust playback quality and preview subtitle styles under **Preferences**.
 
@@ -107,6 +109,33 @@ Remote workers make two outbound connections. They do not need an inbound port.
 | `KINO_WORKER_URL` on the server | The server advertises this address to workers, for example `https://kino.internal.example.org:7443`. Route it directly to the mutual TLS listener. Only workers need access. |
 
 Choose the signing provider before first start. Kino pins the trust configuration in server state. The default provider stores the signing key there. For [OpenBao](../AGENTS.md#separate-hosts-and-secrets), the server authenticates with a JWT and asks OpenBao to sign the worker's certificate. The private key stays on the worker.
+
+## Playback history
+
+In **Administration → Playback history**, filter by title, viewer, device, date or reported problems. Each row opens a dedicated page for that viewing. The newest device session is selected by default. Choose a session to see its events in chronological order. Expand an event to inspect playback, buffering, audio and worker details. **Back to playback history** restores your filters and position in the list.
+
+For a playback error, read the reason in the timeline and expand the row for the recognized player code, HTTP status when available and playback impact. Recovery shows the next playback signal or observed progress in the same device session. A retry alone cannot confirm recovery. A continuing playhead cannot confirm audible sound.
+
+You can also open the page from an expanded live stream in **Activity**. In that case, **Back to Activity** returns to the expanded stream while it remains active.
+
+A playout follows a viewer watching one title. Resuming at the saved position continues it across devices when the previous player paused or closed. A restart or independent concurrent player starts a new playout. Quality changes, seeks and worker failover can create new jobs within a device session. Time watched is estimated from playback positions and elapsed time.
+
+**Administration → Settings → Playback history** keeps summaries indefinitely and event details for 30 days by default. Zero disables the corresponding time limit. Removing a summary also removes its events. Cleanup runs at startup and hourly and leaves watched status and resume positions intact. These records start when the updated server runs. Restrict access to server state and backups because they include viewer identities and viewing activity.
+
+## Playback diagnostics
+
+The server and each worker write private JSON lines to `/state/logs/playback.jsonl` in their own state volumes. Each process keeps the current file and four archives of up to 8 MiB each (40 MiB total). Rotation continues across restarts. Treat these files as viewing history. They contain media IDs, episode numbers, playback positions and times. Kino excludes session cookies, stream URLs, filenames and raw decoder messages.
+
+Start with a server `play` event near the reported time. Check the media ID or TMDB ID, season and episode, then use its `playout` value to follow that viewing across both logs. Each new stream or worker assignment has its own `job`. Direct play has no worker. To list recent starts and inspect one playout, run these commands where the corresponding state volume is mounted.
+
+```sh
+jq -c 'select(.event=="play") | [.time_ms,.playout,.data]' /state/logs/playback.jsonl | tail
+jq -c --arg id 'PLAYOUT_ID' 'select(.playout==$id)' /state/logs/playback*.jsonl | jq -sc 'sort_by(.time_ms)[]'
+```
+
+The server records delivery status, byte counts and buffer samples. Workers record FFmpeg errors by category, publication and encode window changes. Players send up to 32 pending events with play, heartbeat and stop requests. For `client` events, `data.seq` orders actions within a device session and `data.at` gives the device clock in Unix milliseconds. The server and worker use their own clocks for `time_ms`. Positions are in seconds. A seek records its target in `data.value`.
+
+On Samsung, `av_audio_track` records the native track index when available, with `-1` for no reported audio stream. AVPlay can lose sound without reporting an error. A sudden disconnect, a full logging queue or an app killed before the next heartbeat can leave gaps.
 
 ## Upgrades
 

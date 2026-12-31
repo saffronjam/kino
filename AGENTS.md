@@ -78,6 +78,12 @@ Generated files live under `target/` for Rust, `web/node_modules/` for Bun depen
 
 Use Kino-styled dialogs for confirmations and text prompts. Keep the keyboard focus inside each dialog and return it to the opener on dismissal. Use an icon followed by text for action buttons.
 
+Prefer visual hierarchy to middle-dot separators. Use spacing, weight, quieter secondary text and aligned columns to distinguish related values, including devices and playback details.
+
+Transition visible state changes smoothly and respect reduced motion. For example, ease the color, background and border of **Problems only** when toggled. Keep current results visible until replacements arrive, hold columns steady and animate expansions and collapses in both directions.
+
+Display dates in local ISO order (YYYY-MM-DD) and times on a 24-hour clock (HH:mm or HH:mm:ss). Use tabular numbers for aligned timestamps. No AM/PM or clock-format preference.
+
 Do not use tooltips anywhere in Kino, including the TV client and prototype. Avoid HTML `title` attributes and SVG `<title>` elements. Give icon controls accessible names with `aria-label`. Show details inline or on request.
 
 Keep recipe descriptions above the commands in `justfile`. Use flags for optional behavior. Update `Cargo.lock` and `web/bun.lock` alongside changes to their respective dependencies. The scripts under `scripts/` handle multi-process setup and cleanup for the recipes.

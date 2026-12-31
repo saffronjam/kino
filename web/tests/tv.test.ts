@@ -1,3 +1,4 @@
+import { PlaybackTrace } from '../shared/playback-trace'
 import { expect, test } from 'bun:test'
 import { defaultPreferences } from '../src/settings'
 import { Artwork } from '../tv/artwork'
@@ -16,7 +17,7 @@ test('directional navigation prefers the nearest tile in the same row', () => {
   expect(distance(column, { ...column, top: 120, bottom: 200 }, 'down')).toBe(20)
 })
 
-function fixture() {
+function fixture(track?: number) {
   const calls: string[] = []
   let prepare = () => {},
     seek = () => {}
@@ -38,6 +39,7 @@ function fixture() {
       calls.push('seek ' + ms)
       seek = ready
     },
+    getCurrentStreamInfo: track === undefined ? undefined : () => [{ type: 'AUDIO', index: track }],
     getCurrentTime: () => 12345,
   }
   const host = {
@@ -51,6 +53,10 @@ function fixture() {
     append() {},
   } as unknown as HTMLElement
   const player = nativePlayer(av, host, {
+    diagnostic: (kind, value) =>
+      calls.push(
+        kind + (value === undefined ? '' : ' ' + (typeof value === 'object' ? JSON.stringify(value) : value)),
+      ),
     waiting: () => calls.push('loading'),
     end: () => calls.push('end'),
     error: () => calls.push('error'),
@@ -70,7 +76,7 @@ test('Samsung prepares and seeks in milliseconds before starting playback', asyn
   f.player.play()
   f.events().onstreamcompleted()
   f.player.close()
-  expect(f.calls.slice(2)).toEqual(['play', 'pause', 'play', 'end', 'close', 'remove'])
+  expect(f.calls.slice(2)).toEqual(['seeked 12.345', 'play', 'pause', 'play', 'end', 'close', 'remove'])
 })
 test('Back during preparation cancels playback and ignores late TV events', async () => {
   const f = fixture()
@@ -329,4 +335,45 @@ test('hidden TV tiles share a download and wait to decode until visible', async 
   expect(shown[1]).toBe(shown[0])
   expect(loads).toBe(1)
   cache.clear()
+})
+
+test('native diagnostics report safe error categories and ignore closed players', async () => {
+  const f = fixture(3)
+  const opened = f.player.open('https://kino.example.org/video', false, 0, 45)
+  f.prepare()
+  await opened
+  f.events().onevent('PLAYER_MSG_HTTP_ERROR_CODE', '503')
+  f.events().onerrormsg('PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC')
+  f.events().onerrormsg('PLAYER_ERROR_AUDIO_secret?url=private')
+  f.events().onerror('PLAYER_ERROR_CONNECTION_FAILED')
+  f.player.close()
+  f.events().onevent('PLAYER_MSG_HTTP_ERROR_CODE', '404')
+  expect(f.calls.slice(2)).toEqual([
+    'av_audio_track 3',
+    'av_http {"http_status":503,"fatal":false}',
+    'av_audio_error {"code":"PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC","fatal":false}',
+    'av_audio_error {"fatal":false}',
+    'av_connection_error {"code":"PLAYER_ERROR_CONNECTION_FAILED","fatal":true}',
+    'error',
+    'close',
+    'remove',
+  ])
+})
+
+test('playout events survive a failed heartbeat, stay ordered and are bounded', () => {
+  const trace = new PlaybackTrace()
+  trace.event('avplay', 0)
+  const first = trace.take()
+  trace.event('pause', 2)
+  trace.retry(first.events)
+  const second = trace.take()
+  expect(second.player).toBe(first.player)
+  expect(second.player).toMatch(/^[a-f0-9]{32}$/)
+  expect(second.events.map((e) => e.seq)).toEqual([1, 2])
+  expect(trace.take().events).toEqual([])
+  for (let i = 0; i < 50; i++) trace.event('seek', i, i + 10)
+  const batch = trace.take()
+  expect(batch.events.length).toBe(32)
+  expect(batch.events.at(-1)?.value).toBe(59)
+  expect(new PlaybackTrace().take().player).not.toBe(first.player)
 })

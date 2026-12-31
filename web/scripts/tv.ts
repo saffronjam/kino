@@ -1,5 +1,8 @@
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { KinoMark } from '../src/brand'
 
 const [mode, server] = process.argv.slice(2)
 const preview = mode === 'preview'
@@ -36,6 +39,15 @@ await build({
     KINO_SAMSUNG: String(!preview),
   },
 })
+// Start the three pieces before the TV loads the platform and React bundles.
+// The 16:9 viewBox centers the 40 x 40 header mark before the name arrives.
+const intro = `<svg id="kino-intro" xmlns="http://www.w3.org/2000/svg" viewBox="-140 -70 320 180" aria-hidden="true">
+<style>${await Bun.file('tv/intro.css').text()}</style>
+<g>
+${renderToStaticMarkup(createElement(KinoMark))}
+<text x="46" y="33.6">Kino</text>
+</g>
+</svg>`
 writeFileSync(
   out + '/index.html',
   `<!doctype html>
@@ -43,8 +55,9 @@ writeFileSync(
 <meta name="viewport" content="width=1920">
 <title>Kino</title><link rel="stylesheet" href="app.css">
 <link rel="preload" href="app.js" as="script">
+</head><body>${intro}<div id="root"></div>
 ${preview ? '' : '<script src="$WEBAPIS/webapis/webapis.js"></script>'}
-</head><body><div id="root"></div><script src="app.js"></script></body></html>`,
+<script src="app.js"></script></body></html>`,
 )
 if (!preview) {
   const version = (await Bun.file('../Cargo.toml').text()).match(/^version = "(\d+\.\d+\.\d+)"/m)?.[1]

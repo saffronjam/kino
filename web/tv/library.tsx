@@ -24,7 +24,7 @@ type Visibility = (visible: boolean, near: boolean, box: DOMRectReadOnly) => voi
 const visibility = new WeakMap<Element, Visibility>()
 const observers = new WeakMap<Element, IntersectionObserver>()
 function observe(el: Element, notify: Visibility) {
-  const root = el.closest('.tab-stack > div, .episode-surface') || document.documentElement
+  const root = el.closest('.tab-stack > div') || document.documentElement
   let observer = observers.get(root)
   if (!observer) {
     observer = new IntersectionObserver(
@@ -46,6 +46,16 @@ function observe(el: Element, notify: Visibility) {
   }
 }
 
+// A slow disk read can leave several rows waiting. Rank them at dispatch
+// time so the next slot follows focus, even if the viewer reversed direction.
+function episodePriority(image: HTMLImageElement) {
+  const focus = document.activeElement
+  const row = focus?.closest('.episodes')
+  if (row?.contains(image)) return focus?.contains(image) ? 4 : 3
+  if (row?.previousElementSibling?.contains(image) || row?.nextElementSibling?.contains(image)) return 2
+  return 1
+}
+
 export function Photo({
   item,
   client,
@@ -55,20 +65,30 @@ export function Photo({
   item: Title
   client: TVClient
   eager?: boolean
-  size?: 'full' | 'small' | 'mosaic'
+  size?: 'full' | 'small' | 'mosaic' | 'episode'
 }) {
   const ref = useRef<HTMLImageElement>(null)
   const active = useRef('')
   const mosaic = size === 'mosaic'
   const key = cover(item)
-  const path = key && artwork(key, size === 'small' ? 480 : 'original')
+  const path = key && artwork(key, size === 'small' || size === 'episode' ? 480 : 'original')
   useLayoutEffect(() => {
     const image = ref.current
     if (!image || !key || !path) return
     let release: (() => void) | undefined
     let rank = 1
+    const tile = image.closest('.tile')
+    let releaseTimer = 0
+    function retire() {
+      tile?.removeAttribute('data-near')
+      image?.removeAttribute('src')
+      release?.()
+      release = undefined
+    }
     const update = (visible: boolean, near: boolean, box?: DOMRectReadOnly) => {
       if (visible) {
+        clearTimeout(releaseTimer)
+        tile?.setAttribute('data-near', '')
         rank = near ? 1 : 2
         if (release) return
         active.current = mosaic && box ? tileSource(key, box.width, box.height) : path
@@ -78,26 +98,34 @@ export function Photo({
             image.src = src
           },
           () => {
-            if (!image.closest('[inert]')) return rank
+            if (!image.closest('[inert]')) return size === 'episode' ? episodePriority(image) : rank
             if (!eager || !image.closest('.tab-stack[data-warm]')) return 0
             // Give the first screen of each library tab the same priority
             // as overscan. The alternate watched grid can trickle in later.
             return rank === 2 && image.closest('.result-sets > div:not([inert])') ? 1 : 0.5
           },
         )
-      } else {
-        image.removeAttribute('src')
-        release?.()
-        release = undefined
+      } else if (release) {
+        // Keep recently decoded pixels through a quick direction reversal.
+        // Leave pending requests free to cancel as soon as the tile departs.
+        if (tile && image.hasAttribute('src')) releaseTimer = window.setTimeout(retire, 1200)
+        else retire()
       }
+    }
+    // Episode rows already have a bounded window. Keep their images ready
+    // until the row leaves it, including when we reverse direction.
+    if (size === 'episode') {
+      update(true, true)
+      return () => release?.()
     }
     if (!mosaic && eager && client.artwork.has(path)) update(true, false)
     const stop = observe(image, update)
     return () => {
       stop()
-      release?.()
+      clearTimeout(releaseTimer)
+      retire()
     }
-  }, [client, key, path, eager, mosaic])
+  }, [client, key, path, eager, mosaic, size])
   if (!path) return null
   return (
     <img
@@ -298,20 +326,80 @@ function episodeRows(show: Series) {
   return { rows, height: top }
 }
 
+type EpisodeProps = {
+  client: TVClient
+  select: (m: Media) => void
+  open: OpenPopup
+}
+
+const EpisodeRow = memo(function EpisodeRow({
+  row,
+  client,
+  select,
+  open,
+}: EpisodeProps & {
+  row: ReturnType<typeof episodeRows>['rows'][number]
+}) {
+  const { top, episodes } = row
+  if (row.title)
+    return (
+      <h2 style={{ top }}>
+        {row.title}
+        <small>
+          {row.watched} of {episodes.length} watched
+        </small>
+        <button
+          className="more-actions"
+          aria-label={row.title + ' actions'}
+          aria-haspopup="menu"
+          onClick={actions(open, { title: row.title, episodes })}
+        >
+          <Ellipsis />
+        </button>
+      </h2>
+    )
+  return (
+    <div className="tiles episodes" style={{ top }}>
+      {episodes.map((m) => (
+        <button
+          key={m.id}
+          data-id={m.id}
+          data-watch=""
+          onContextMenu={actions(open, m)}
+          onClick={() => select(m)}
+        >
+          <div className="still" data-watched={m.watched}>
+            <Photo client={client} item={m} size="episode" />
+            {m.watched && (
+              <span className="check" role="img" aria-label="Watched">
+                <Check strokeWidth={3} />
+              </span>
+            )}
+            <WatchProgress media={m} />
+          </div>
+          <strong>
+            {m.episode_title && m.episode != null ? m.episode + '. ' : ''}
+            {episodeName(m)}
+          </strong>
+          <small>{duration(m.duration)}</small>
+        </button>
+      ))}
+    </div>
+  )
+})
+
 export const Episodes = memo(function Episodes({
   show,
   client,
   select,
   back,
   open,
-}: {
+}: EpisodeProps & {
   show: Series
-  client: TVClient
-  select: (m: Media) => void
   back: () => void
-  open: OpenPopup
 }) {
   const { rows, height } = useMemo(() => episodeRows(show), [show])
+  const viewport = innerHeight
   const [offset, setOffset] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -321,63 +409,26 @@ export const Episodes = memo(function Episodes({
     return () => pane.removeEventListener('scroll', onScroll)
   }, [])
   return (
-    <>
+    <div className="episode-sheet">
       <button className="back" onClick={back}>
         <ArrowLeft /> Series
       </button>
       <h1>{show.title}</h1>
       <div className="episode-rows" ref={ref} style={{ height }}>
         {rows.map((row) => {
-          const { top, episodes } = row
-          if (top < offset - rowHeight * 3 || top > offset + innerHeight + rowHeight * 2) return null
-          if (row.title)
-            return (
-              <h2 key={row.title} style={{ top }}>
-                {row.title}
-                <small>
-                  {row.watched} of {episodes.length} watched
-                </small>
-                <button
-                  className="more-actions"
-                  aria-label={row.title + ' actions'}
-                  aria-haspopup="menu"
-                  onClick={actions(open, { title: row.title, episodes })}
-                >
-                  <Ellipsis />
-                </button>
-              </h2>
-            )
+          if (row.top < offset - rowHeight * 3 || row.top > offset + viewport + rowHeight * 3) return null
           return (
-            <div key={episodes[0].id} className="tiles episodes" style={{ top }}>
-              {episodes.map((m) => (
-                <button
-                  key={m.id}
-                  data-id={m.id}
-                  data-watch=""
-                  onContextMenu={actions(open, m)}
-                  onClick={() => select(m)}
-                >
-                  <div className="still" data-watched={m.watched}>
-                    <Photo client={client} item={m} size="small" eager />
-                    {m.watched && (
-                      <span className="check" role="img" aria-label="Watched">
-                        <Check strokeWidth={3} />
-                      </span>
-                    )}
-                    <WatchProgress media={m} />
-                  </div>
-                  <strong>
-                    {m.episode_title && m.episode != null ? m.episode + '. ' : ''}
-                    {episodeName(m)}
-                  </strong>
-                  <small>{duration(m.duration)}</small>
-                </button>
-              ))}
-            </div>
+            <EpisodeRow
+              key={row.title ?? row.episodes[0].id}
+              row={row}
+              client={client}
+              select={select}
+              open={open}
+            />
           )
         })}
       </div>
-    </>
+    </div>
   )
 })
 
